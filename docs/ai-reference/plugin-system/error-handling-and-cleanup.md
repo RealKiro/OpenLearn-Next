@@ -60,7 +60,9 @@ Error
 ```
 
 **桥接层透传（Issue IKWCBU）**：HTTP 状态码不在 JSON body 里，因此
-`FrontendAPIService` 会把 `response.status` 合并进信封（`{ success, result, error, code, status }`）；
+`FrontendAPIService` 会把 `response.status` 合并进信封（`{ success, result, error, code, status }`）。
+但 `api.*` 是通用同源透传，body 不保证是信封：**仅当 body 是普通对象且没有同名 `status` 时**才合并；
+数组/原始值原样返回，业务字段 `status`（插件状态、数据库健康状态等）不会被 HTTP status 覆盖。
 `PluginSandboxIframeView` 的 view 通道在 reject 的 `Error` 上挂 `error.status` / `error.code`。
 插件前端不应再从本地化文案里做字符串嗅探。
 

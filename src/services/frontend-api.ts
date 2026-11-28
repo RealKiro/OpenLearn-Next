@@ -51,7 +51,16 @@ export class FrontendAPIService implements IFrontendAPI {
       const data = (await response.json()) as FrontendApiResponse<T>;
       // HTTP 状态码不随 JSON body 返回；不透传的话插件只能看到 body 里的
       // success/error，无法区分「参数错（400）」「权限不足（403）」「服务端故障（500）」。
-      if (typeof response.status === 'number') {
+      //
+      // 但 api.* 是通用同源透传，body 不保证是信封：数组/原始值不能被对象展开，
+      // 业务字段 status（如插件状态、数据库健康状态）也不能被 HTTP status 覆盖。
+      if (
+        typeof response.status === 'number' &&
+        data !== null &&
+        typeof data === 'object' &&
+        !Array.isArray(data) &&
+        !Object.prototype.hasOwnProperty.call(data, 'status')
+      ) {
         return { ...data, status: response.status };
       }
       return data;

@@ -209,14 +209,14 @@ if (event.source !== frame.contentWindow || !isPluginFrameMessage(event.data)) r
 判定是 if/else 链，**没有 allow-list 数组**；兜底：
 `throw new Error(\`Unsupported sandbox bridge op "${op}"\`)`。
 
-| op                                               | 宿主实现                                                                                                                                                     | 备注                                                 |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| `api.get` / `api.post` / `api.del`               | 先 `checkMethodPolicy(FRONTEND_API_TOKEN, op.slice(4), args, ctx.caps)`，拒绝即 `throw new Error(denied)`；再走父页面 `fetch`（`credentials:'same-origin'`） | **返回整个 `{success, result, error}` 信封**，不拆包 |
-| `storage.get` / `storage.set` / `storage.delete` | key 拼成 `` `${ctx.manifest.id}:${String(args[0])}` `` 后交给宿主 `IStorageService`                                                                          | 落父页面 localStorage，见 §6                         |
-| `command.invoke`                                 | `ctx.frontendApi.post('/api/plugins/<pluginId>/sandbox-command', {type, payload})`                                                                           | 返回完整信封，含 `code` / `status`；见 §7            |
-| `ui.register`                                    | `registerExtensionPoint(slot, {...config, pluginId, origin:'runtime'})`                                                                                      | **只能注册数据型配置**，见 §8                        |
-| `ui.toast`                                       | `ctx.uiService?.showToast(message, message, 'info')`                                                                                                         | 标题与正文**是同一个字符串**，type 硬编码 `'info'`   |
-| `context.get`                                    | `{ lessonId: state.selectedLesson, classId: state.liveClassSelectedClassId }`                                                                                | 快照，**不推送变化**                                 |
+| op                                               | 宿主实现                                                                                                                                                     | 备注                                                                             |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `api.get` / `api.post` / `api.del`               | 先 `checkMethodPolicy(FRONTEND_API_TOKEN, op.slice(4), args, ctx.caps)`，拒绝即 `throw new Error(denied)`；再走父页面 `fetch`（`credentials:'same-origin'`） | **返回整个 `{success, result, error}` 信封**，不拆包                             |
+| `storage.get` / `storage.set` / `storage.delete` | key 拼成 `` `${ctx.manifest.id}:${String(args[0])}` `` 后交给宿主 `IStorageService`                                                                          | 落父页面 localStorage，见 §6                                                     |
+| `command.invoke`                                 | `ctx.frontendApi.post('/api/plugins/<pluginId>/sandbox-command', {type, payload})`                                                                           | 返回完整信封，含 `code`；仅普通对象且无同名 `status` 时附加 HTTP `status`，见 §7 |
+| `ui.register`                                    | `registerExtensionPoint(slot, {...config, pluginId, origin:'runtime'})`                                                                                      | **只能注册数据型配置**，见 §8                                                    |
+| `ui.toast`                                       | `ctx.uiService?.showToast(message, message, 'info')`                                                                                                         | 标题与正文**是同一个字符串**，type 硬编码 `'info'`                               |
+| `context.get`                                    | `{ lessonId: state.selectedLesson, classId: state.liveClassSelectedClassId }`                                                                                | 快照，**不推送变化**                                                             |
 
 ```{important}
 `api.*` 走的是**父页面**的 fetch，带着宿主的完整会话 Cookie。
@@ -385,7 +385,7 @@ scaffold 模板里也没有任何 `.html` 视图文件、没有那行 `<script s
 | 未登记 op | `Unsupported sandbox bridge op "<op>"` | `Unsupported op "<op>"` |
 | `api.*` 路径 | 原样透传 | 若不以 `api/plugins/` 开头，**自动前缀** `/api/plugins/<pluginId>/` |
 | `api.*` 凭证 | `credentials: 'same-origin'` | `credentials: 'include'` |
-| `command.invoke` 返回 | 整个 `{success,result,error,code,status}` 信封 | **拆包**：成功给 `json.result`；失败 reject `Error`，并把 `status`（HTTP）与 `code`（业务错误码）挂到 Error 上 |
+| `command.invoke` 返回 | 整个 `{success,result,error,code,status}` 信封；仅普通对象且无同名 `status` 时附加 HTTP `status` | **拆包**：成功给 `json.result`；失败 reject `Error`，并把 `status`（HTTP）与 `code`（业务错误码）挂到 Error 上 |
 | `storage.*` 落点 | `edu_os_plugin:__app__:<manifest.id>:<key>` | `ol_pv_<pluginId>_<key>` |
 | 能力门禁 | ✅ `checkMethodPolicy` | ❌ **完全没有** |
 | `ui.toast` type | 硬编码 `'info'` | 白名单 `success|warning|error`，否则 `'info'` |
