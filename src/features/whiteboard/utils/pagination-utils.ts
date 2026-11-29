@@ -7,16 +7,34 @@
 
 import { isVisibleElementType } from '../core/element-capabilities';
 
-export interface WhiteboardPageItem {
-  id: string;
-  title: string;
-  order: number;
+/**
+ * 页面与教学环节的绑定字段（读取兼容三种历史形态）。
+ *
+ * 判定优先级：`segmentIds`（含 `[]`）> `segmentId` > `excludedSegmentIds` > 缺省可见。
+ */
+export interface PageSegmentBinding {
+  /**
+   * 显式绑定环节（新模型，权威）。
+   * - `['a', 'b']`：只在这两个环节可见；
+   * - `[]`：未分配，任何环节都不可见（与字段缺省区分）；
+   * - 缺省：所有环节可见（缺省即全挂，新环节自动继承）。
+   */
+  segmentIds?: readonly string[] | null;
+  /** @deprecated 单环节绑定（!44），读取兼容；单绑写入时作为镜像字段保留。 */
   segmentId?: string | null;
   /**
-   * 无 segmentId 的共享页在这些环节的大纲中隐藏。
+   * @deprecated 共享页在这些环节的大纲中隐藏（#557），读取兼容。
    * 教师在某一环节删除共享页时只写入当前环节，不从 page_meta 摘掉这条记录，
    * 避免其它环节因共用全局下标而一起丢页。
    */
+  excludedSegmentIds?: readonly string[] | null;
+}
+
+export interface WhiteboardPageItem extends PageSegmentBinding {
+  id: string;
+  title: string;
+  order: number;
+  segmentIds?: string[];
   excludedSegmentIds?: string[];
 }
 
@@ -47,12 +65,69 @@ export function belongsToPage(el: WhiteboardElementLike, targetPage: number, pag
   }
 }
 
+/** 页作用域：不改变存储形态，只把三种历史绑定收敛成统一语义。 */
+export type PageScope = { kind: 'all' } | { kind: 'none' } | { kind: 'segments'; ids: string[] };
+
+function normalizeSegmentIds(ids: readonly string[]): string[] {
+  return [...new Set(ids.filter((id) => typeof id === 'string' && id.length > 0))];
+}
+
+/**
+ * 解析页面的环节作用域。
+ * `all` 表示缺省全挂（含被 `excludedSegmentIds` 部分隐藏的旧共享页）。
+ */
+export function resolvePageScope(page: PageSegmentBinding): PageScope {
+  if (page.segmentIds != null) {
+    const ids = normalizeSegmentIds(page.segmentIds);
+    return ids.length > 0 ? { kind: 'segments', ids } : { kind: 'none' };
+  }
+  if (page.segmentId) return { kind: 'segments', ids: [page.segmentId] };
+  return { kind: 'all' };
+}
+
+/** 显式多绑页：页内容在多个环节共享（元素级 segmentId 不再参与可见性过滤）。 */
+export function isSharedPage(page: PageSegmentBinding): boolean {
+  const scope = resolvePageScope(page);
+  return scope.kind === 'segments' && scope.ids.length > 1;
+}
+
+/** 写入页面时使用的绑定字段（与 `WhiteboardPageItem` 的结构兼容）。 */
+export type PageBindingFields = {
+  segmentIds?: string[];
+  segmentId?: string;
+  excludedSegmentIds?: string[];
+};
+
+/**
+ * 写入显式绑定。单绑同时保留 legacy `segmentId` 镜像，
+ * 让旧客户端与回滚后的旧代码仍能按环节正确展示。
+ */
+export function writePageBinding<T extends PageSegmentBinding>(page: T, segmentIds: readonly string[]): T {
+  const ids = normalizeSegmentIds(segmentIds);
+  const next: PageSegmentBinding = { ...page, segmentIds: ids };
+  delete next.segmentId;
+  delete next.excludedSegmentIds;
+  if (ids.length === 1) next.segmentId = ids[0];
+  return next as T;
+}
+
+/** 复制页面时的绑定字段（原样继承，含历史形态）。 */
+export function copyPageBinding(source: PageSegmentBinding): PageBindingFields {
+  const fields: PageBindingFields = {};
+  if (source.segmentIds != null) fields.segmentIds = [...source.segmentIds];
+  if (source.segmentId) fields.segmentId = source.segmentId;
+  if (source.excludedSegmentIds?.length) fields.excludedSegmentIds = [...source.excludedSegmentIds];
+  return fields;
+}
+
 /**
  * 当前环节是否应展示这一页。
- * 未指定环节时展示全部；指定环节时展示本环节页，以及尚未从本环节隐藏的共享页（无 segmentId）。
+ * 未指定环节时展示全部；指定环节时以 `segmentIds` 为权威，
+ * 否则按旧的单绑 / 共享页隐藏规则判定。
  */
-export function isPageVisibleInSegment(page: WhiteboardPageItem, activeSegmentId?: string | null): boolean {
+export function isPageVisibleInSegment(page: PageSegmentBinding, activeSegmentId?: string | null): boolean {
   if (!activeSegmentId) return true;
+  if (page.segmentIds != null) return page.segmentIds.includes(activeSegmentId);
   if (page.excludedSegmentIds?.includes(activeSegmentId)) return false;
   return !page.segmentId || page.segmentId === activeSegmentId;
 }
@@ -107,12 +182,13 @@ export function createPageItem(
   segmentId?: string | null,
 ): { newPages: WhiteboardPageItem[]; newIndex: number; newPage: WhiteboardPageItem } {
   const nextIdx = pages.length;
-  const newPage: WhiteboardPageItem = {
+  const basePage: WhiteboardPageItem = {
     id: `page-${now}-${nextIdx}`,
     title: customTitle || `P${nextIdx + 1} · 备课页面`,
     order: nextIdx,
-    ...(segmentId ? { segmentId } : {}),
   };
+  // 无环节上下文时不写绑定，保持「缺省即全挂」的通用页语义
+  const newPage = segmentId ? writePageBinding(basePage, [segmentId]) : basePage;
   const newPages = [...pages, newPage];
   return { newPages, newIndex: nextIdx, newPage };
 }
@@ -138,10 +214,10 @@ export function duplicatePageItem(
   if (!targetPage) return null;
   const newIdx = idx + 1;
   const newPage: WhiteboardPageItem = {
+    ...copyPageBinding(targetPage),
     id: `page-${now}-${newIdx}`,
     title: `${targetPage.title} (副本)`,
     order: newIdx,
-    ...(targetPage.segmentId ? { segmentId: targetPage.segmentId } : {}),
   };
   const newPages = [
     ...pages.slice(0, newIdx),
@@ -174,7 +250,7 @@ export function movePageItem(
   return { newPages: nextPages, targetIndex: targetIdx };
 }
 
-export type SegmentPageDeleteAction = 'remove' | 'exclude' | 'refuse';
+export type SegmentPageDeleteAction = 'remove' | 'exclude' | 'detach' | 'refuse';
 
 export interface SegmentPageDeletePlan {
   action: SegmentPageDeleteAction;
@@ -188,9 +264,10 @@ export interface SegmentPageDeletePlan {
 /**
  * 规划「删除当前环节的一页」。
  *
- * 页面身份是 `pages[].id`（以及可选的 segmentId），不是全局下标。
- * - 已绑定其它环节：拒绝，避免下标串页。
- * - 已绑定当前环节：只从 page_meta 摘掉这一条。
+ * 页面身份是 `pages[].id`（以及绑定字段），不是全局下标。
+ * - 显式 `segmentIds` 为权威：多绑页只摘下当前环节（detach），页仍在其它环节存活；
+ *   仅绑定当前环节或显式 `[]` 时按这一条记录删除。
+ * - 已绑定其它环节（旧 segmentId / 新 segmentIds）：拒绝，避免下标串页。
  * - 无 segmentId 的共享页：在当前环节写入 excludedSegmentIds，记录仍留给其它环节。
  *   直接 splice 会挪动后续下标，其它环节大纲里的「第 N 页」会跟着消失。
  * - 未指定环节：保持旧行为，按这一条记录从全局列表删除。
@@ -204,6 +281,40 @@ export function planDeleteSegmentPage(
   if (!targetPage) {
     return { action: 'refuse', nextPages: [...pages], targetPage: null, targetIndex: pageIndex, reason: 'missing' };
   }
+
+  const removeRecord = (): SegmentPageDeletePlan => {
+    if (pages.length <= 1) {
+      return {
+        action: 'refuse',
+        nextPages: [...pages],
+        targetPage: null,
+        targetIndex: pageIndex,
+        reason: 'last-page',
+      };
+    }
+    const nextPages = pages
+      .filter((page) => page.id !== targetPage.id)
+      .map((page, index) => ({ ...page, order: index }));
+    return { action: 'remove', nextPages, targetPage, targetIndex: pageIndex };
+  };
+
+  if (targetPage.segmentIds != null) {
+    if (!activeSegmentId) return removeRecord();
+    if (!targetPage.segmentIds.includes(activeSegmentId)) {
+      return {
+        action: 'refuse',
+        nextPages: [...pages],
+        targetPage: null,
+        targetIndex: pageIndex,
+        reason: 'other-segment',
+      };
+    }
+    const remaining = targetPage.segmentIds.filter((id) => id !== activeSegmentId);
+    if (remaining.length === 0) return removeRecord();
+    const nextPages = pages.map((page, index) => (index === pageIndex ? writePageBinding(page, remaining) : page));
+    return { action: 'detach', nextPages, targetPage, targetIndex: pageIndex };
+  }
+
   if (activeSegmentId && targetPage.segmentId && targetPage.segmentId !== activeSegmentId) {
     return {
       action: 'refuse',
@@ -233,18 +344,7 @@ export function planDeleteSegmentPage(
     return { action: 'exclude', nextPages, targetPage, targetIndex: pageIndex };
   }
 
-  if (pages.length <= 1) {
-    return {
-      action: 'refuse',
-      nextPages: [...pages],
-      targetPage: null,
-      targetIndex: pageIndex,
-      reason: 'last-page',
-    };
-  }
-
-  const nextPages = pages.filter((page) => page.id !== targetPage.id).map((page, index) => ({ ...page, order: index }));
-  return { action: 'remove', nextPages, targetPage, targetIndex: pageIndex };
+  return removeRecord();
 }
 
 function readElementPageFields(raw: string): {

@@ -1120,6 +1120,7 @@ export interface WhiteboardPagebarActionSlotProps {
     id: string;
     title: string;
     order: number;
+    segmentIds?: string[];
     segmentId?: string | null;
     excludedSegmentIds?: string[];
   }>;
@@ -1134,6 +1135,7 @@ export interface WhiteboardPageDrawerActionSlotProps {
     id: string;
     title: string;
     order: number;
+    segmentIds?: string[];
     segmentId?: string | null;
     excludedSegmentIds?: string[];
   }>;

@@ -54,6 +54,7 @@ import {
 } from './utils/auto-tiling';
 import { parseElementData } from './utils/element-cache';
 import { resolveCanvasReadOnlyPolicy, resolveFullscreenView, resolveSegmentFollow } from './core/view-model';
+import type { WhiteboardPageItem } from './utils/pagination-utils';
 import {
   isVisibleElementType,
   getDefaultElementSize,
@@ -242,20 +243,8 @@ export interface WhiteboardDragState {
   initialSegmentId?: string | null;
 }
 
-export interface WhiteboardPageItem {
-  id: string;
-  title: string;
-  order: number;
-  segmentId?: string | null;
-  /** 共享页（无 segmentId）在这些环节的大纲中隐藏。见 pagination-utils.isPageVisibleInSegment。 */
-  excludedSegmentIds?: string[];
-}
-
-export const DEFAULT_WHITEBOARD_PAGES: WhiteboardPageItem[] = [
-  { id: 'page-0', title: 'P1 · 引入导入', order: 0 },
-  { id: 'page-1', title: 'P2 · 核心讲解', order: 1 },
-  { id: 'page-2', title: 'P3 · 互动练习', order: 2 },
-];
+export type { WhiteboardPageItem } from './utils/pagination-utils';
+export { DEFAULT_WHITEBOARD_PAGES } from './utils/pagination-utils';
 
 /**
  * 元素类型的缺省尺寸表 —— 渲染与自动平铺共用同一份，避免两处尺寸规则漂移。

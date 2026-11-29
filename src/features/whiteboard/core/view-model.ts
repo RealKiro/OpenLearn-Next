@@ -33,7 +33,9 @@ export function resolveInitialPageIndex({ initialPage, activeSegmentId, pages }:
     return target;
   }
   if (activeSegmentId) {
-    const segmentIndex = pages.findIndex((page) => page.segmentId === activeSegmentId);
+    const segmentIndex = pages.findIndex(
+      (page) => page.segmentIds?.includes(activeSegmentId) || page.segmentId === activeSegmentId,
+    );
     if (segmentIndex !== -1) {
       return segmentIndex;
     }

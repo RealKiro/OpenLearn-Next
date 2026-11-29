@@ -212,4 +212,45 @@ describe('useWhiteboardPages segment delete isolation (Issue #557)', () => {
     const copyCall = onElementAdd.mock.calls[0]?.[1] as { pageId?: string };
     expect(copyCall.pageId).toEqual(expect.stringContaining('page-'));
   });
+
+  it('detaching a multi-bound page in segment A keeps the page and its elements', () => {
+    const pages = [
+      { id: 'multi', title: '共用页', order: 0, segmentIds: ['seg-a', 'seg-b'] },
+      { id: 'tail', title: '尾页', order: 1 },
+    ];
+    const elements = [
+      { id: 'meta', type: 'page_meta', data: JSON.stringify({ pages }) },
+      { id: 'a-body', type: 'text', data: JSON.stringify({ page: 0, pageId: 'multi', segmentId: 'seg-a' }) },
+    ];
+    const onElementDelete = vi.fn();
+    const onElementUpdate = vi.fn();
+
+    const { result } = renderHook(() =>
+      useWhiteboardPages({
+        elements,
+        safeElements: elements,
+        activeSegmentId: 'seg-a',
+        lessonId: 'lesson-1',
+        userRole: 'teacher',
+        socketRef: { current: null },
+        onElementDelete,
+        onElementUpdate,
+        setDialog: (dialog) => {
+          dialog?.onConfirm();
+        },
+      }),
+    );
+
+    act(() => {
+      result.current.handleDeletePage(0);
+    });
+
+    expect(onElementDelete).not.toHaveBeenCalled();
+    expect(result.current.pages.map((page) => page.id)).toEqual(['multi', 'tail']);
+    expect(result.current.pages[0].segmentIds).toEqual(['seg-b']);
+    expect(result.current.pages[0].segmentId).toBe('seg-b');
+    expect(onElementUpdate).toHaveBeenCalledWith('meta', {
+      pages: expect.arrayContaining([expect.objectContaining({ id: 'multi', segmentIds: ['seg-b'] })]),
+    });
+  });
 });

@@ -35,6 +35,28 @@ describe('getPagesForSegment', () => {
     expect(getPagesForSegment(targeted[1], 1, pages, targeted).map((x) => x.page.id)).toEqual(['p3']);
   });
 
+  it('显式多绑页在绑定的每个环节都可见', () => {
+    const pages = [
+      { id: 'p0', segmentIds: ['a', 'b'] },
+      { id: 'p1', segmentIds: ['b'] },
+      { id: 'p2', segmentIds: [] },
+    ];
+    expect(getPagesForSegment(segs[0], 0, pages, segs).map((x) => x.page.id)).toEqual(['p0']);
+    expect(getPagesForSegment(segs[1], 1, pages, segs).map((x) => x.page.id)).toEqual(['p0', 'p1']);
+  });
+
+  it('显式 [] 未分配页不出现在任何环节', () => {
+    const pages = [{ id: 'p0' }, { id: 'p1', segmentIds: [] }];
+    expect(getPagesForSegment(segs[0], 0, pages, segs).map((x) => x.page.id)).toEqual(['p0']);
+    expect(getPagesForSegment(segs[1], 1, pages, segs).map((x) => x.page.id)).toEqual(['p0']);
+  });
+
+  it('targetPages 也遵守 segmentIds：绑定其它环节或未分配的页不展示', () => {
+    const pages = [{ id: 'p0', segmentIds: ['b'] }, { id: 'p1', segmentIds: [] }, { id: 'p2' }];
+    const targeted = [{ id: 'a', targetPages: [0, 1, 2] }];
+    expect(getPagesForSegment(targeted[0], 0, pages, targeted).map((x) => x.page.id)).toEqual(['p2']);
+  });
+
   it('targetPages 越界或已隐藏的下标被忽略', () => {
     const pages = [{ id: 'p0', excludedSegmentIds: ['a'] }, { id: 'p1' }];
     const targeted = [{ id: 'a', targetPages: [0, 1, 9] }];

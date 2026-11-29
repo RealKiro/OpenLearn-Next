@@ -233,6 +233,16 @@ describe('resolveInitialPageIndex：首帧页优先级', () => {
   });
 });
 
+describe('resolveInitialPageIndex：显式多绑页作为环节首页', () => {
+  it('segmentIds 多绑页也能作为首帧落点', () => {
+    const multiPages: WhiteboardPageItem[] = [
+      { id: 'p0', title: 'P1', order: 0 },
+      { id: 'p1', title: 'P2', order: 1, segmentIds: ['seg-a', 'seg-b'] },
+    ];
+    expect(resolveInitialPageIndex({ initialPage: undefined, activeSegmentId: 'seg-b', pages: multiPages })).toBe(1);
+  });
+});
+
 describe('resolveDeferredInitialPage：异步恢复页只应用一次', () => {
   const cases: Array<{
     name: string;

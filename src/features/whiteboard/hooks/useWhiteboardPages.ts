@@ -294,10 +294,14 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
 
       const pageToDelete = plan.targetPage;
       if (!pageToDelete) return;
-      const pageElements = selectElementsOnPage(safeElements, pageToDelete, plan.targetIndex, {
-        activeSegmentId,
-        mode: plan.action,
-      });
+      // detach（多绑页摘下当前环节）不清理元素：内容仍属于该页，会随页保留在其它环节。
+      const pageElements =
+        plan.action === 'remove' || plan.action === 'exclude'
+          ? selectElementsOnPage(safeElements, pageToDelete, plan.targetIndex, {
+              activeSegmentId,
+              mode: plan.action,
+            })
+          : [];
 
       const performDelete = () => {
         if (onElementDelete) {

@@ -11,8 +11,11 @@ import {
   filterCurrentPageElements,
   getSegmentVisiblePages,
   isPageVisibleInSegment,
+  isSharedPage,
   planDeleteSegmentPage,
+  resolvePageScope,
   selectElementsOnPage,
+  writePageBinding,
   planElementPageRemap,
 } from '../utils/pagination-utils';
 
@@ -46,6 +49,8 @@ describe('Interactive Whiteboard Pagination System', () => {
 
     it('attaches segmentId to newly created page when specified', () => {
       const { newPage } = createPageItem(DEFAULT_WHITEBOARD_PAGES, 'P4 · 探究活动', Date.now(), 'seg-explore');
+      expect(newPage.segmentIds).toEqual(['seg-explore']);
+      // 单绑双写：旧客户端 / 回滚版本仍按 segmentId 正确展示
       expect(newPage.segmentId).toBe('seg-explore');
       expect(newPage.title).toBe('P4 · 探究活动');
     });
@@ -82,6 +87,18 @@ describe('Interactive Whiteboard Pagination System', () => {
       expect(newPage.segmentId).toBe('seg-explore');
       expect(newPages[3].title).toBe('P3 · 互动练习');
       expect(newPages[3].order).toBe(3);
+    });
+
+    it('copies explicit segmentIds when duplicating a shared page', () => {
+      const pages: WhiteboardPageItem[] = [
+        { id: 'shared', title: '共用页', order: 0, segmentIds: ['seg-a', 'seg-b'] },
+        { id: 'tail', title: '尾页', order: 1 },
+      ];
+      const result = duplicatePageItem(pages, 0);
+      expect(result).not.toBeNull();
+      expect(result!.newPage.segmentIds).toEqual(['seg-a', 'seg-b']);
+      // 多绑页不写 legacy 单绑镜像
+      expect(result!.newPage.segmentId).toBeUndefined();
     });
 
     it('returns null if target index is invalid', () => {
@@ -220,6 +237,66 @@ describe('Interactive Whiteboard Pagination System', () => {
     });
   });
 
+  describe('页面归属模型（segmentIds 权威，兼容三种历史形态）', () => {
+    const pages: WhiteboardPageItem[] = [
+      { id: 'multi', title: '多绑页', order: 0, segmentIds: ['seg-a', 'seg-b'] },
+      { id: 'none', title: '未分配页', order: 1, segmentIds: [] },
+      { id: 'legacy-bound', title: '旧单绑页', order: 2, segmentId: 'seg-b' },
+      { id: 'legacy-shared', title: '旧共享页', order: 3 },
+      { id: 'legacy-excluded', title: '旧隐藏页', order: 4, excludedSegmentIds: ['seg-a'] },
+    ];
+
+    it('segmentIds 决定可见性，优先级高于旧字段', () => {
+      const multi = { ...pages[0], segmentId: 'seg-a', excludedSegmentIds: ['seg-b'] };
+      expect(isPageVisibleInSegment(multi, 'seg-a')).toBe(true);
+      expect(isPageVisibleInSegment(multi, 'seg-b')).toBe(true);
+      expect(isPageVisibleInSegment(multi, 'seg-c')).toBe(false);
+    });
+
+    it('显式 [] 是未分配桶：任何环节都不可见，但无环节上下文可见', () => {
+      expect(isPageVisibleInSegment(pages[1], 'seg-a')).toBe(false);
+      expect(isPageVisibleInSegment(pages[1], 'seg-b')).toBe(false);
+      expect(isPageVisibleInSegment(pages[1], null)).toBe(true);
+      expect(getSegmentVisiblePages(pages, 'seg-a').map((p) => p.id)).toEqual(['multi', 'legacy-shared']);
+    });
+
+    it('旧共享页与旧隐藏页的语义保持不变', () => {
+      expect(getSegmentVisiblePages(pages, 'seg-a').map((p) => p.id)).toEqual(['multi', 'legacy-shared']);
+      expect(getSegmentVisiblePages(pages, 'seg-b').map((p) => p.id)).toEqual([
+        'multi',
+        'legacy-bound',
+        'legacy-shared',
+        'legacy-excluded',
+      ]);
+    });
+
+    it('resolvePageScope 把三种形态收敛为 all / none / segments', () => {
+      expect(resolvePageScope(pages[0])).toEqual({ kind: 'segments', ids: ['seg-a', 'seg-b'] });
+      expect(resolvePageScope(pages[1])).toEqual({ kind: 'none' });
+      expect(resolvePageScope(pages[2])).toEqual({ kind: 'segments', ids: ['seg-b'] });
+      expect(resolvePageScope(pages[3])).toEqual({ kind: 'all' });
+      expect(resolvePageScope(pages[4])).toEqual({ kind: 'all' });
+    });
+
+    it('isSharedPage 只认显式多绑，旧共享页不误判', () => {
+      expect(isSharedPage(pages[0])).toBe(true);
+      expect(isSharedPage(pages[1])).toBe(false);
+      expect(isSharedPage(pages[2])).toBe(false);
+      expect(isSharedPage(pages[3])).toBe(false);
+    });
+
+    it('writePageBinding 单绑双写、多绑只写新字段并清掉旧字段', () => {
+      const single = writePageBinding(pages[3], ['seg-a']);
+      expect(single.segmentIds).toEqual(['seg-a']);
+      expect(single.segmentId).toBe('seg-a');
+
+      const multi = writePageBinding(pages[4], ['seg-a', 'seg-b']);
+      expect(multi.segmentIds).toEqual(['seg-a', 'seg-b']);
+      expect(multi.segmentId).toBeUndefined();
+      expect(multi.excludedSegmentIds).toBeUndefined();
+    });
+  });
+
   describe('planDeleteSegmentPage (Issue #557 删除只作用于当前环节)', () => {
     const sharedPages: WhiteboardPageItem[] = [
       { id: 'page-n0', title: '第 1 页', order: 0 },
@@ -286,6 +363,44 @@ describe('Interactive Whiteboard Pagination System', () => {
       expect(plan.action).toBe('refuse');
       expect(plan.reason).toBe('other-segment');
       expect(plan.nextPages.map((p) => p.id)).toEqual(['b-0', 'a-0']);
+    });
+
+    it('多绑页删除只摘下当前环节，页与内容保留在其它环节', () => {
+      const pages: WhiteboardPageItem[] = [
+        { id: 'multi', title: '共用页', order: 0, segmentIds: ['seg-a', 'seg-b'] },
+        { id: 'tail', title: '尾页', order: 1 },
+      ];
+      const plan = planDeleteSegmentPage(pages, 0, 'seg-a');
+      expect(plan.action).toBe('detach');
+      expect(plan.nextPages.map((p) => p.id)).toEqual(['multi', 'tail']);
+      expect(plan.nextPages[0].segmentIds).toEqual(['seg-b']);
+      // 只剩一个绑定时回填 legacy 镜像
+      expect(plan.nextPages[0].segmentId).toBe('seg-b');
+      expect(plan.nextPages[0].excludedSegmentIds).toBeUndefined();
+
+      expect(getSegmentVisiblePages(plan.nextPages, 'seg-a').map((p) => p.id)).toEqual(['tail']);
+      expect(getSegmentVisiblePages(plan.nextPages, 'seg-b').map((p) => p.id)).toEqual(['multi', 'tail']);
+    });
+
+    it('仅绑定当前环节的显式页按记录删除', () => {
+      const pages: WhiteboardPageItem[] = [
+        { id: 'own', title: '本环节页', order: 0, segmentIds: ['seg-a'] },
+        { id: 'b', title: 'B 页', order: 1, segmentIds: ['seg-b'] },
+      ];
+      const plan = planDeleteSegmentPage(pages, 0, 'seg-a');
+      expect(plan.action).toBe('remove');
+      expect(plan.nextPages.map((p) => p.id)).toEqual(['b']);
+    });
+
+    it('未分配页在指定环节下拒绝删除；无环节上下文时按记录删除', () => {
+      const pages: WhiteboardPageItem[] = [
+        { id: 'none', title: '未分配', order: 0, segmentIds: [] },
+        { id: 'tail', title: '尾页', order: 1 },
+      ];
+      expect(planDeleteSegmentPage(pages, 0, 'seg-a').action).toBe('refuse');
+      const globalPlan = planDeleteSegmentPage(pages, 0, null);
+      expect(globalPlan.action).toBe('remove');
+      expect(globalPlan.nextPages.map((p) => p.id)).toEqual(['tail']);
     });
 
     it('hides an excluded shared page from the current segment canvas only', () => {
