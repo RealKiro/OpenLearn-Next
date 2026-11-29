@@ -993,6 +993,84 @@ function InsightDeck({
   );
 }
 
+// ── 右栏：课堂工具 ─────────────────────────────────────────────────────────
+
+/**
+ * 右栏的第三个信息块：把「档案入口」和「调整本节课程」放在这里，
+ * 既恢复低频入口的可发现性，也让右栏高度更接近左栏，减少大面积留白。
+ */
+function ClassToolsDeck({
+  lessonId,
+  onOpenSessionManager,
+  onEditLesson,
+  lang,
+}: {
+  lessonId?: string;
+  onOpenSessionManager?: () => void;
+  onEditLesson?: (id: string) => void;
+  lang: string;
+}) {
+  const zh = lang === 'zh';
+  const actions: {
+    key: string;
+    icon: typeof FolderKanban;
+    title: string;
+    desc: string;
+    onClick: () => void;
+  }[] = [];
+
+  if (onOpenSessionManager) {
+    actions.push({
+      key: 'archive',
+      icon: FolderKanban,
+      title: zh ? '课堂会话与档案' : 'Sessions & archive',
+      desc: zh ? '历史与归档' : 'Past classes & archive',
+      onClick: onOpenSessionManager,
+    });
+  }
+  if (lessonId && onEditLesson) {
+    actions.push({
+      key: 'edit',
+      icon: Edit3,
+      title: zh ? '调整本节课程' : 'Adjust this lesson',
+      desc: zh ? '环节与节奏' : 'Segments & pacing',
+      onClick: () => onEditLesson(lessonId),
+    });
+  }
+
+  if (actions.length === 0) return null;
+
+  return (
+    <section className="bg-surface border border-theme rounded-2xl shadow-3xs p-3">
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <span className="text-2xs font-bold text-subtle">{zh ? '课堂工具' : 'Class tools'}</span>
+        <span className="text-2xs text-muted">{zh ? '档案与课程' : 'Archive & lesson'}</span>
+      </div>
+      <div className={`grid gap-2 ${actions.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+        {actions.map((action) => {
+          const Icon = action.icon;
+          return (
+            <button
+              key={action.key}
+              type="button"
+              onClick={action.onClick}
+              className="group h-12 w-full min-w-0 rounded-xl border border-theme bg-surface px-2.5 flex items-center gap-2 hover:border-primary-theme hover:bg-surface-secondary transition-all cursor-pointer"
+            >
+              <span className="w-6 h-6 rounded-lg bg-primary-theme-light border border-primary-theme/40 text-primary-theme flex items-center justify-center shrink-0">
+                <Icon size={13} />
+              </span>
+              <span className="min-w-0 flex-1 text-left">
+                <span className="block text-2xs font-bold text-main truncate">{action.title}</span>
+                <span className="block text-2xs text-muted truncate">{action.desc}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 // ── 主组件 ─────────────────────────────────────────────────────────────────
 
 export function ClassroomEntryPortal({
@@ -1627,6 +1705,12 @@ export function ClassroomEntryPortal({
           <div className="xl:col-span-4 flex flex-col gap-4 min-w-0">
             <LessonBlueprint lessonTitle={currentLesson?.title ?? ''} timelineSegments={timelineSegments} lang={lang} />
             <InsightDeck students={students} onlineStudentIds={onlineStudentIds} lang={lang} />
+            <ClassToolsDeck
+              lessonId={currentLesson?.id}
+              onOpenSessionManager={onOpenSessionManager}
+              onEditLesson={onEditLesson}
+              lang={lang}
+            />
           </div>
         </div>
       </div>

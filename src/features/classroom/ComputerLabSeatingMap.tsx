@@ -1,15 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Monitor,
-  Users,
-  Wifi,
-  WifiOff,
-  LayoutGrid,
-  RefreshCw,
-  AlertCircle,
-  CheckCircle2,
-  HelpCircle,
-} from 'lucide-react';
+import { Monitor, Users, Wifi, WifiOff, LayoutGrid, RefreshCw, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
 
 /**
@@ -148,22 +138,21 @@ export function ComputerLabSeatingMap({
 
   if (!data.lab) {
     return (
-      <div className="bg-surface border border-theme rounded-2xl p-5 shadow-sm">
-        <div className="flex items-center gap-2 mb-2">
-          <LayoutGrid size={16} className="text-primary-theme" />
-          <h3 className="text-sm font-black text-main">{zh ? '机房座位图' : 'Computer Lab Seating Map'}</h3>
-        </div>
-        <div className="flex flex-col items-center justify-center py-8 text-center">
-          <HelpCircle size={32} className="text-muted mb-3" />
-          <p className="text-xs text-muted font-medium">
-            {zh ? '该班级尚未分配机房' : 'No computer lab assigned to this class'}
-          </p>
-          <p className="text-2xs text-subtle mt-1">
-            {zh
-              ? '请在「班级管理」→「座位安排」中为该班级分配机房并设置座位'
-              : 'Go to Classes → Seating to assign a lab and configure seats'}
-          </p>
-        </div>
+      <div className="bg-surface border border-theme rounded-xl px-3 py-2 flex items-center gap-2.5 min-w-0">
+        <LayoutGrid size={14} className="text-primary-theme shrink-0" />
+        <span className="text-xs font-bold text-main shrink-0">{zh ? '机房座位图' : 'Seating Map'}</span>
+        <span
+          className="text-2xs text-muted truncate"
+          title={
+            zh
+              ? '该班级尚未分配机房，请在「班级管理 → 座位安排」中为该班级分配机房并设置座位'
+              : 'No computer lab assigned. Assign one in Classes → Seating.'
+          }
+        >
+          {zh
+            ? '该班级尚未分配机房 · 请在「班级管理 → 座位安排」中设置'
+            : 'No lab assigned · set it in Classes → Seating'}
+        </span>
       </div>
     );
   }
