@@ -352,17 +352,27 @@ export function resolveSafeLayouts(raw?: ThemeLayoutsSpec | null): ResolvedTheme
       : 'tabs';
 
   const wb = raw.whiteboard;
+  // 缺省值统一引用 DEFAULT_LAYOUTS.whiteboard，避免默认布局在多处字面量间漂移
+  const wbDefaults = DEFAULT_LAYOUTS.whiteboard;
   const rawToolbarPosition = wb?.toolbarPosition;
   const rawPageBarPosition = wb?.pageBarPosition;
   const rawOutlineDrawer = wb?.outlineDrawer;
   const rawPropertyPanel = wb?.propertyPanel;
   const whiteboardLayout: ResolvedThemeLayouts['whiteboard'] = {
-    toolbarPosition: isOneOf(rawToolbarPosition, WHITEBOARD_TOOLBAR_POSITIONS) ? rawToolbarPosition : 'top',
-    pageBarPosition: isOneOf(rawPageBarPosition, WHITEBOARD_PAGE_BAR_POSITIONS) ? rawPageBarPosition : 'top',
-    outlineDrawer: isOneOf(rawOutlineDrawer, WHITEBOARD_OUTLINE_DRAWER_MODES) ? rawOutlineDrawer : 'overlay',
-    propertyPanel: isOneOf(rawPropertyPanel, WHITEBOARD_PROPERTY_PANEL_POSITIONS) ? rawPropertyPanel : 'side',
-    showGrid: typeof wb?.showGrid === 'boolean' ? wb.showGrid : true,
-    showMinimap: typeof wb?.showMinimap === 'boolean' ? wb.showMinimap : true,
+    toolbarPosition: isOneOf(rawToolbarPosition, WHITEBOARD_TOOLBAR_POSITIONS)
+      ? rawToolbarPosition
+      : wbDefaults.toolbarPosition,
+    pageBarPosition: isOneOf(rawPageBarPosition, WHITEBOARD_PAGE_BAR_POSITIONS)
+      ? rawPageBarPosition
+      : wbDefaults.pageBarPosition,
+    outlineDrawer: isOneOf(rawOutlineDrawer, WHITEBOARD_OUTLINE_DRAWER_MODES)
+      ? rawOutlineDrawer
+      : wbDefaults.outlineDrawer,
+    propertyPanel: isOneOf(rawPropertyPanel, WHITEBOARD_PROPERTY_PANEL_POSITIONS)
+      ? rawPropertyPanel
+      : wbDefaults.propertyPanel,
+    showGrid: typeof wb?.showGrid === 'boolean' ? wb.showGrid : wbDefaults.showGrid,
+    showMinimap: typeof wb?.showMinimap === 'boolean' ? wb.showMinimap : wbDefaults.showMinimap,
   };
 
   return {

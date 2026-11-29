@@ -10,6 +10,7 @@
 import type { WhiteboardPageItem } from '../utils/pagination-utils';
 import { getSegmentVisiblePages, isPageVisibleInSegment } from '../utils/pagination-utils';
 import { FULLSCREEN_READONLY_INTERACTIVE_ELEMENT_TYPES } from './element-capabilities';
+import { DEFAULT_LAYOUTS } from '../../../../packages/core/themes/theme-spec';
 import type { ResolvedThemeLayouts } from '../../../../packages/core/themes/theme-spec';
 
 // ── 页面 ──────────────────────────────────────────────────────────────────
@@ -316,10 +317,12 @@ export interface WhiteboardThemeLayoutPlan {
 export function resolveWhiteboardThemeLayout(
   layout?: Partial<WhiteboardThemeLayout> | null,
 ): WhiteboardThemeLayoutPlan {
-  const toolbarPosition = layout?.toolbarPosition ?? 'top';
-  const pageBarPosition = layout?.pageBarPosition ?? 'top';
-  const outlineDrawer = layout?.outlineDrawer ?? 'overlay';
-  const propertyPanel = layout?.propertyPanel ?? 'side';
+  // 缺省值统一取主题契约的单一事实源，避免与 resolveSafeLayouts 各写一份
+  const defaults = DEFAULT_LAYOUTS.whiteboard;
+  const toolbarPosition = layout?.toolbarPosition ?? defaults.toolbarPosition;
+  const pageBarPosition = layout?.pageBarPosition ?? defaults.pageBarPosition;
+  const outlineDrawer = layout?.outlineDrawer ?? defaults.outlineDrawer;
+  const propertyPanel = layout?.propertyPanel ?? defaults.propertyPanel;
 
   return {
     toolbar: {
@@ -332,7 +335,7 @@ export function resolveWhiteboardThemeLayout(
     },
     outlineDrawer,
     propertyPanel,
-    showGrid: layout?.showGrid ?? true,
-    showMinimap: layout?.showMinimap ?? true,
+    showGrid: layout?.showGrid ?? defaults.showGrid,
+    showMinimap: layout?.showMinimap ?? defaults.showMinimap,
   };
 }

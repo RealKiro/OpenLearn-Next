@@ -129,6 +129,9 @@ describe('Whiteboard Extracted Components & Utilities', () => {
       const leftRoot = left.container.querySelector('[data-wb-toolbar-position="left"]') as HTMLElement;
       expect(leftRoot.className).toContain('flex-col');
       expect(leftRoot.className).toContain('border-r');
+      // 纵向轨道需容纳宿主注入内容（如课堂倒计时），不能锁死在 88px 图标宽度
+      expect(leftRoot.className).toContain('w-fit');
+      expect(leftRoot.className).toContain('max-w-[240px]');
       left.unmount();
 
       const floating = renderToolbar({ position: 'floating' });

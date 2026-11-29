@@ -221,7 +221,7 @@ export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = ({
 
   const isVertical = orientation === 'vertical';
   const rootClass = isVertical
-    ? 'flex flex-col items-stretch gap-1 p-1 bg-surface/95 backdrop-blur-md border-r border-theme/80 shrink-0 font-sans select-none text-main max-h-full w-auto max-w-[88px] overflow-y-auto no-scrollbar'
+    ? 'flex flex-col items-stretch gap-1 p-1 bg-surface/95 backdrop-blur-md border-r border-theme/80 shrink-0 font-sans select-none text-main max-h-full w-fit min-w-[52px] max-w-[240px] overflow-y-auto no-scrollbar'
     : position === 'floating'
       ? 'absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center justify-between gap-1.5 px-2 py-1 bg-surface/95 backdrop-blur-md border border-theme/80 rounded-full shadow-lg shrink-0 font-sans select-none text-main min-h-[38px] max-w-[calc(100%-1.5rem)] overflow-x-auto no-scrollbar'
       : 'flex items-center justify-between gap-1.5 px-2 py-1 bg-surface/95 backdrop-blur-md border-b border-theme/80 shrink-0 font-sans select-none text-main min-h-[38px] overflow-x-auto no-scrollbar';

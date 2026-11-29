@@ -180,6 +180,29 @@ describe('第三方主题包校验、目录共享、账号隔离与治理 (Issue
       showMinimap: true,
     });
 
+    // 1a. 合法自定义白板布局必须完整透传到 bundle.layouts.whiteboard（防序列化/构建链路丢字段）
+    const customWbZip = await buildSampleZip({
+      layouts: {
+        whiteboard: {
+          toolbarPosition: 'left',
+          pageBarPosition: 'bottom',
+          outlineDrawer: 'docked',
+          propertyPanel: 'bottom',
+          showGrid: false,
+          showMinimap: false,
+        },
+      },
+    });
+    const parsedCustomWb = await parseAndValidateThemeZip(customWbZip);
+    expect(parsedCustomWb.bundle.layouts.whiteboard).toEqual({
+      toolbarPosition: 'left',
+      pageBarPosition: 'bottom',
+      outlineDrawer: 'docked',
+      propertyPanel: 'bottom',
+      showGrid: false,
+      showMinimap: false,
+    });
+
     // 1b. Reject invalid layouts.whiteboard（枚举 / 未知字段 / 非对象）—— 安装期即拦截
     const invalidWbZip = await buildSampleZip({
       layouts: { whiteboard: { toolbarPosition: 'right' } } as unknown as ThemePackageManifest['layouts'],
