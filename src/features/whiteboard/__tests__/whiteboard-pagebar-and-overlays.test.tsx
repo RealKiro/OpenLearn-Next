@@ -148,6 +148,17 @@ describe('Whiteboard PageBar & Overlays Component Tests', () => {
       expect(handleSwitchPage).toHaveBeenCalledWith(1);
     });
 
+    it('7b. hidden 分页条仍保留大纲入口，避免 docked/overlay 大纲不可达', () => {
+      const setShowDrawer = vi.fn();
+      const { container } = render(
+        <WhiteboardPageBar {...defaultPageBarProps} position="hidden" setShowPageDrawer={setShowDrawer} />,
+      );
+
+      const pager = container.querySelector('[data-wb-pagebar-position="hidden"]') as HTMLElement;
+      fireEvent.click(within(pager).getByTitle('页面大纲与预览 (Pages Outline)'));
+      expect(setShowDrawer).toHaveBeenCalledWith(true);
+    });
+
     it('8. drawerMode=docked 时大纲改为左侧常驻面板且不使用遮罩', () => {
       const { container } = render(<WhiteboardPageBar {...defaultPageBarProps} showPageDrawer drawerMode="docked" />);
 

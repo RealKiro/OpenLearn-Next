@@ -39,7 +39,7 @@ export interface WhiteboardPageBarProps {
   position?: 'top' | 'bottom' | 'hidden';
   /** 悬浮工具栏与底部分页条同时启用时上移避让 */
   avoidFloatingToolbar?: boolean;
-  /** 大纲形态：底部浮层（现有）或左侧常驻面板 */
+  /** 大纲形态：底部浮层（现有）或左侧无遮罩面板（按大纲按钮开合） */
   drawerMode?: 'overlay' | 'docked';
   /** 是否在大纲里展示缩略图预览块 */
   showMinimap?: boolean;
@@ -287,6 +287,17 @@ export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
           className="absolute top-3 right-3 z-20 flex items-center gap-1 bg-surface/90 backdrop-blur-md px-2 py-1 rounded-full shadow-lg border border-theme font-sans select-none text-main"
           data-wb-pagebar-position="hidden"
         >
+          {/* 大纲入口不能随完整分页条一起消失：docked/overlay 大纲仍需可开合 */}
+          <button
+            onClick={() => setShowPageDrawer(!showPageDrawer)}
+            className="p-1 hover:bg-surface-secondary rounded-full text-muted hover:text-main transition-colors cursor-pointer"
+            title="页面大纲与预览 (Pages Outline)"
+          >
+            <LayoutGrid size={15} />
+          </button>
+
+          <div className="h-4 w-px bg-border-theme mx-0.5" />
+
           <button
             onClick={() => {
               if (currentVisibleIdx > 0) handleSwitchPage(visiblePages[currentVisibleIdx - 1].globalIdx);

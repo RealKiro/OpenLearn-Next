@@ -60,7 +60,7 @@ export interface WhiteboardLayoutSpec {
   toolbarPosition?: WhiteboardToolbarPosition;
   /** 分页胶囊位置；`hidden` 仅收起完整分页条，仍保留最小翻页控件 */
   pageBarPosition?: WhiteboardPageBarPosition;
-  /** 页面大纲形态：`overlay` 为底部浮层（现有），`docked` 为左侧常驻面板 */
+  /** 页面大纲形态：`overlay` 为底部浮层（现有），`docked` 为左侧无遮罩面板（按大纲按钮开合） */
   outlineDrawer?: WhiteboardOutlineDrawerMode;
   /** 属性检查器位置；`hidden` 不渲染 */
   propertyPanel?: WhiteboardPropertyPanelPosition;
@@ -672,8 +672,27 @@ export function validateThemeManifest(
       }
     }
   }
-  if (rawLayouts?.whiteboard) {
+  if (rawLayouts?.whiteboard !== undefined) {
     const wb = rawLayouts.whiteboard;
+    if (!wb || typeof wb !== 'object' || Array.isArray(wb)) {
+      throw new ThemeValidationError('INVALID_LAYOUT_VALUE', '白板布局 layouts.whiteboard 必须是对象');
+    }
+    const allowedKeys = new Set<string>([
+      'toolbarPosition',
+      'pageBarPosition',
+      'outlineDrawer',
+      'propertyPanel',
+      'showGrid',
+      'showMinimap',
+    ]);
+    for (const key of Object.keys(wb)) {
+      if (!allowedKeys.has(key)) {
+        throw new ThemeValidationError(
+          'INVALID_LAYOUT_KEY',
+          `白板布局包含未知字段 "${key}"（允许：${Array.from(allowedKeys).join(' / ')}）`,
+        );
+      }
+    }
     const checks: Array<[keyof WhiteboardLayoutSpec, readonly string[]]> = [
       ['toolbarPosition', WHITEBOARD_TOOLBAR_POSITIONS],
       ['pageBarPosition', WHITEBOARD_PAGE_BAR_POSITIONS],

@@ -173,7 +173,7 @@ campus-atelier/
 | ----------------- | ---------------------------- | ------------------------------ | ------------------------------------------------------------------------------------- |
 | `toolbarPosition` | `top` / `left` / `floating`  | `top`                          | 工具栏停靠：顶部横栏 / 左侧纵向轨道 / 画布底部居中悬浮胶囊                            |
 | `pageBarPosition` | `top` / `bottom` / `hidden`  | `top`                          | 分页胶囊位置；`hidden` 只收起完整分页条，仍保留「上一页 / 页码 / 下一页」最小翻页控件 |
-| `outlineDrawer`   | `overlay` / `docked`         | `overlay`                      | 页面大纲形态：底部浮层（带遮罩、点外部关闭）或左侧常驻面板（无遮罩）                  |
+| `outlineDrawer`   | `overlay` / `docked`         | `overlay`                      | 页面大纲形态：底部浮层（带遮罩、点外部关闭）或左侧无遮罩面板（按大纲按钮开合）        |
 | `propertyPanel`   | `side` / `bottom` / `hidden` | `side`                         | 属性检查器：右侧栏 / 画布下方横栏 / 不渲染                                            |
 | `showGrid`        | `boolean`                    | `true`                         | 画布网格点背景的默认显隐（用户仍可用工具栏按钮临时切换）                              |
 | `showMinimap`     | `boolean`                    | `true`                         | 页面大纲中的缩略图预览块是否显示                                                      |
@@ -181,8 +181,8 @@ campus-atelier/
 边界与安全约束：
 
 - **只动容器层**：上述字段仅改变工具栏、分页器、大纲抽屉与属性栏的 DOM 排布/显隐；画布内图元的坐标、缩放、命中测试与 Konva 渲染不受影响，也不接受任何脚本或外链。
-- **必选控件兜底**：`pageBarPosition: "hidden"` 不会移除翻页能力（最小翻页控件常驻）；工具栏无论停靠在哪里都保留撤销/重做、翻页与画布操作入口。
-- **枚举校验**：`validateThemeManifest` 对白板布局做取值枚举与布尔类型校验，非法值直接拒绝安装；运行时 `resolveSafeLayouts` 对旧包/脏数据再次回退到缺省值。
+- **必选控件兜底**：`pageBarPosition: "hidden"` 不会移除翻页能力（最小翻页控件常驻），也不会移除大纲入口（最小翻页控件内含大纲按钮，`docked` / `overlay` 大纲仍可开合）；工具栏无论停靠在哪里都保留撤销/重做、翻页与画布操作入口。
+- **枚举与字段校验**：`validateThemeManifest` 要求 `layouts.whiteboard` 必须是对象，拒绝未知字段（拼写错误不会被静默忽略），并做取值枚举与布尔类型校验，非法值直接拒绝安装；运行时 `resolveSafeLayouts` 对旧包/脏数据再次回退到缺省值。
 - **零行为漂移**：未声明 `layouts.whiteboard` 的所有主题包（含内置主题）渲染结果与新增该键之前逐像素一致；`schemaVersion` 不变。
 - **用户覆盖优先**：`showGrid` 只提供默认值，教师手动切换网格后以本次会话的本地覆盖为准，不做 effect 反向同步。
 

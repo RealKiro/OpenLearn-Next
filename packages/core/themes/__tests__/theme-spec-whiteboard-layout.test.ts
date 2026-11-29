@@ -78,6 +78,15 @@ describe('layouts.whiteboard：声明式白板容器布局', () => {
     expect(() => validateThemeManifest(withLayouts({ whiteboard: { showMinimap: 1 } }))).toThrowError(/showMinimap/);
   });
 
+  it('清单校验拒绝非对象 whiteboard 与未知字段（拼写错误不得静默忽略）', () => {
+    expect(() => validateThemeManifest(withLayouts({ whiteboard: 'left' }))).toThrowError(/必须是对象/);
+    expect(() => validateThemeManifest(withLayouts({ whiteboard: ['left'] }))).toThrowError(/必须是对象/);
+    expect(() => validateThemeManifest(withLayouts({ whiteboard: null }))).toThrowError(/必须是对象/);
+    expect(() => validateThemeManifest(withLayouts({ whiteboard: { toolbarPostion: 'left' } }))).toThrowError(
+      /未知字段 "toolbarPostion"/,
+    );
+  });
+
   it('合法白板布局通过校验并原样保留在清单中', () => {
     const manifest = validateThemeManifest(
       withLayouts({
