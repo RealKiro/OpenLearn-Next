@@ -132,6 +132,33 @@ describe('parseCoursePackage', () => {
     expect(result.ok).toBe(false);
   });
 
+  it('rejects a package whose version is newer than this platform', () => {
+    const result = parseCoursePackage({
+      format: COURSE_PACKAGE_FORMAT,
+      version: COURSE_PACKAGE_VERSION + 1,
+      meta: { name: 'x', description: '', author: '', tags: [] },
+      lesson: { title: 't', content: '', progressMode: 'manual', timeline: [] },
+      assets: [],
+      elements: [],
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain(`version=${COURSE_PACKAGE_VERSION + 1}`);
+  });
+
+  it('accepts every version up to the current one', () => {
+    for (let version = 1; version <= COURSE_PACKAGE_VERSION; version += 1) {
+      const result = parseCoursePackage({
+        format: COURSE_PACKAGE_FORMAT,
+        version,
+        meta: { name: 'x', description: '', author: '', tags: [] },
+        lesson: { title: 't', content: '', progressMode: 'manual', timeline: [] },
+        assets: [],
+        elements: [],
+      });
+      expect(result.ok, `version ${version} should still import`).toBe(true);
+    }
+  });
+
   it('rejects duplicate segment ids', () => {
     const result = parseCoursePackage({
       format: COURSE_PACKAGE_FORMAT,

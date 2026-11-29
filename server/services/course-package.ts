@@ -205,6 +205,22 @@ export function parseCoursePackage(input: unknown): CoursePackageParseResult {
       error: `不是 OpenLearn 课程包文件（format 应为 "${COURSE_PACKAGE_FORMAT}"，实际为 "${String(candidate.format)}"）`,
     };
   }
+  // 版本上限：只挡「比本平台新」的包。往下兼容（v1–v3 缺省字段走默认值、绑定字段原样透传）
+  // 是设计内的，往上是未知语义 —— 静默按 v4 解析会让教师以为导入成功，实际丢掉新字段，
+  // 所以宁可显式拒绝并提示升级平台。
+  if (
+    typeof candidate.version === 'number' &&
+    Number.isInteger(candidate.version) &&
+    candidate.version > COURSE_PACKAGE_VERSION
+  ) {
+    return {
+      ok: false,
+      error:
+        `课程包版本过新（version=${candidate.version}，本平台最高支持 ${COURSE_PACKAGE_VERSION}）。` +
+        '请升级平台后再导入，或由导出方降级导出。',
+    };
+  }
+
   const parsed = CoursePackageSchema.safeParse(candidate);
   if (!parsed.success) {
     const detail = parsed.error.issues
