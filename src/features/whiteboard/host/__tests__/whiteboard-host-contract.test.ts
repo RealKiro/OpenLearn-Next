@@ -64,6 +64,10 @@ function buildEditor(overrides: Partial<Parameters<typeof buildLessonEditorWhite
     userRole: 'teacher',
     readOnly: false,
     activeSegmentId: 'seg-a',
+    segments: [
+      { id: 'seg-a', title: '引入' },
+      { id: 'seg-b', title: '练习' },
+    ],
     hidePageBar: true,
     onPagesStateChange: vi.fn(),
     onSegmentSync: vi.fn(),

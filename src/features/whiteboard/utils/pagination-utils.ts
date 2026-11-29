@@ -38,6 +38,12 @@ export interface WhiteboardPageItem extends PageSegmentBinding {
   excludedSegmentIds?: string[];
 }
 
+/** 环节选项：大纲绑定控件与删除确认文案共用的最小投影。 */
+export interface WhiteboardSegmentOption {
+  id: string;
+  title: string;
+}
+
 export const DEFAULT_WHITEBOARD_PAGES: WhiteboardPageItem[] = [
   { id: 'page-0', title: 'P1 · 引入导入', order: 0 },
   { id: 'page-1', title: 'P2 · 核心讲解', order: 1 },
@@ -118,6 +124,112 @@ export function copyPageBinding(source: PageSegmentBinding): PageBindingFields {
   if (source.segmentId) fields.segmentId = source.segmentId;
   if (source.excludedSegmentIds?.length) fields.excludedSegmentIds = [...source.excludedSegmentIds];
   return fields;
+}
+
+/** 显式 `segmentIds: []`：页面存在，但未分配到任何环节（大纲里置顶提示）。 */
+export function isUnassignedPage(page: PageSegmentBinding): boolean {
+  return resolvePageScope(page).kind === 'none';
+}
+
+/**
+ * 绑定控件里「当前生效的环节集合」。
+ *
+ * 缺省全挂的页面按全部环节展示（扣除历史 `excludedSegmentIds`），
+ * 让教师看到的勾选状态与画布实际可见性一致；显式绑定直接返回 `segmentIds`。
+ */
+export function resolveEditableSegmentIds(page: PageSegmentBinding, allSegmentIds: readonly string[]): string[] {
+  const all = normalizeSegmentIds(allSegmentIds);
+  const scope = resolvePageScope(page);
+  if (scope.kind === 'segments') return all.filter((id) => scope.ids.includes(id));
+  if (scope.kind === 'none') return [];
+  const excluded = new Set(page.excludedSegmentIds ?? []);
+  return all.filter((id) => !excluded.has(id));
+}
+
+/**
+ * 在大纲里勾选 / 取消一个环节的页面归属。
+ *
+ * - 缺省全挂页：首次变更会物化为显式 `segmentIds`（之后新增环节不再自动继承）；
+ * - 取消到空集合时保留 `segmentIds: []`（未分配），页面与内容都不删除；
+ * - 单绑仍由 `writePageBinding` 双写 legacy `segmentId`。
+ */
+export function togglePageSegmentBinding(
+  page: WhiteboardPageItem,
+  segmentId: string,
+  allSegmentIds: readonly string[],
+): WhiteboardPageItem {
+  const all = normalizeSegmentIds(allSegmentIds);
+  if (!all.includes(segmentId)) return page;
+  const current = resolveEditableSegmentIds(page, all);
+  const next = current.includes(segmentId) ? current.filter((id) => id !== segmentId) : [...current, segmentId];
+  return writePageBinding(
+    page,
+    all.filter((id) => next.includes(id)),
+  );
+}
+
+export interface PageDeleteDialog {
+  title: string;
+  message: string;
+}
+
+/**
+ * 删除页面的确认文案（按 `planDeleteSegmentPage` 的动作生成）。
+ *
+ * 共享页 / 多绑页最容易误删：确认框必须列出真正受影响的环节标题，
+ * 让教师看到「只从本环节移除」与「从全部环节删除」的区别。
+ */
+export function buildPageDeleteDialog(
+  plan: SegmentPageDeletePlan,
+  page: WhiteboardPageItem,
+  segments: readonly WhiteboardSegmentOption[],
+  activeSegmentId: string | null | undefined,
+  elementCount: number,
+): PageDeleteDialog {
+  const titleOf = (id: string) => segments.find((seg) => seg.id === id)?.title || id;
+  const activeTitle = activeSegmentId ? titleOf(activeSegmentId) : '';
+  const contentSuffix = elementCount > 0 ? `，页面内的 ${elementCount} 个组件/笔画也会一并清理` : '';
+
+  if (plan.action === 'refuse') {
+    if (plan.reason === 'last-page') return { title: '无法删除', message: '至少需要保留一个白板页面。' };
+    if (plan.reason === 'already-excluded') {
+      return { title: '无需重复操作', message: `页面「${page.title}」已在环节「${activeTitle}」隐藏。` };
+    }
+    return {
+      title: '无法删除',
+      message: `页面「${page.title}」属于其它环节，请在对应环节的大纲中删除。`,
+    };
+  }
+
+  if (plan.action === 'detach') {
+    const remaining = (page.segmentIds ?? [])
+      .filter((id) => id !== activeSegmentId)
+      .map(titleOf)
+      .join('、');
+    return {
+      title: '从本环节移除此页',
+      message: `页面「${page.title}」将只从环节「${activeTitle}」移除，仍保留在环节「${remaining}」；页面内容不会被删除。`,
+    };
+  }
+
+  if (plan.action === 'exclude') {
+    return {
+      title: '从本环节隐藏此页',
+      message: `页面「${page.title}」将在环节「${activeTitle}」隐藏，其它环节与该页内容不受影响。`,
+    };
+  }
+
+  const explicit = page.segmentIds != null ? normalizeSegmentIds(page.segmentIds) : null;
+  const affected = explicit
+    ? explicit.map(titleOf)
+    : page.segmentId
+      ? [titleOf(page.segmentId)]
+      : segments.filter((seg) => !(page.excludedSegmentIds ?? []).includes(seg.id)).map((seg) => seg.title);
+  const scopeText = affected.length > 0 ? `（${affected.join('、')}）` : '';
+  return {
+    title: '确认删除白板页面',
+    message: `页面「${page.title}」将从全部可见环节${scopeText}删除${contentSuffix}。确定删除吗？`,
+  };
 }
 
 /**
@@ -339,7 +451,8 @@ export function planDeleteSegmentPage(
   };
 
   if (targetPage.segmentIds != null) {
-    if (!activeSegmentId) return removeRecord();
+    // 显式 `[]`（未分配）不属于任何环节，删除即整条记录移除，不能以「属于其它环节」拒绝
+    if (!activeSegmentId || targetPage.segmentIds.length === 0) return removeRecord();
     if (!targetPage.segmentIds.includes(activeSegmentId)) {
       return {
         action: 'refuse',

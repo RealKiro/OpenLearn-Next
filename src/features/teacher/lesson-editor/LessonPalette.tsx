@@ -14,6 +14,8 @@ import {
   Plus,
   Trash2,
   Edit3,
+  Link2,
+  AlertTriangle,
 } from 'lucide-react';
 import { PaletteCard } from './PaletteCard';
 import { PALETTE_GROUPS, PALETTE_ITEMS, COLOR_THEME } from './paletteConfig';
@@ -22,7 +24,14 @@ import { ExtensionPointRenderer } from '../../../plugin-host/extension-point-ren
 import { QuickInsertMenu, globalQuickInsertRegistry } from '../../quick-insert/quick-insert-menu';
 import { registerBuiltinQuickInsertItems } from '../../quick-insert/builtin-items';
 import type { WhiteboardPageItem, WhiteboardDragState } from '../../whiteboard/InteractiveWhiteboard';
-import { isPageVisibleInSegment } from '../../whiteboard/utils/pagination-utils';
+import {
+  isPageVisibleInSegment,
+  isSharedPage,
+  isUnassignedPage,
+  resolveEditableSegmentIds,
+  resolvePageScope,
+  type WhiteboardSegmentOption,
+} from '../../whiteboard/utils/pagination-utils';
 import { isPlainEnterSubmit } from '../../../utils/keyboard';
 
 export interface LessonPaletteProps {
@@ -34,9 +43,15 @@ export interface LessonPaletteProps {
   pages?: WhiteboardPageItem[];
   currentPage?: number;
   activeSegmentId?: string | null;
+  /** 课节环节清单（`{ id, title }` 投影）：展示环节绑定控件与「共用」徽标。 */
+  segments?: WhiteboardSegmentOption[];
   onSwitchPage?: (idx: number) => void;
   onAddPage?: (customTitle?: string) => void;
   onDeletePage?: (idx: number) => void;
+  /** 从全部环节删除页面；多绑页需要这个入口才能「彻底删除」。 */
+  onDeletePageGlobally?: (idx: number) => void;
+  /** 勾选 / 取消页面在某个环节的归属；勾选多个环节即为共用页。 */
+  onTogglePageSegment?: (idx: number, segmentId: string) => void;
   onRenamePage?: (idx: number, newTitle: string) => void;
   dragState?: WhiteboardDragState | null;
   onHoverDropTarget?: (target: { type: 'page'; pageIndex: number } | null) => void;
@@ -51,9 +66,12 @@ export function LessonPalette({
   pages,
   currentPage = 0,
   activeSegmentId,
+  segments,
   onSwitchPage,
   onAddPage,
   onDeletePage,
+  onDeletePageGlobally,
+  onTogglePageSegment,
   onRenamePage,
   dragState,
   onHoverDropTarget,
@@ -73,6 +91,75 @@ export function LessonPalette({
   const currentVisibleIdx = visiblePages.findIndex(({ globalIdx }) => globalIdx === currentPage);
   const visiblePos = currentVisibleIdx >= 0 ? currentVisibleIdx + 1 : currentPage + 1;
   const visibleTotal = activeSegmentId ? visiblePages.length : (pages?.length ?? 0);
+
+  // 显式 `segmentIds: []` 的页面不属于任何环节：置顶提示，避免页面「消失」后无从找回
+  const unassignedPages = useMemo(() => {
+    if (!pages) return [];
+    return pages.map((page, globalIdx) => ({ page, globalIdx })).filter(({ page }) => isUnassignedPage(page));
+  }, [pages]);
+
+  const [bindingPageIdx, setBindingPageIdx] = useState<number | null>(null);
+  const canBindPage = !!segments && segments.length > 0 && !!onTogglePageSegment;
+
+  /** 页面绑定编辑器：勾选多个环节即创建共用页，全部取消即未分配（页面与内容保留）。 */
+  const renderBindingEditor = (globalIdx: number) => {
+    const target = pages?.[globalIdx];
+    if (!target || !segments) return null;
+    const checked = resolveEditableSegmentIds(
+      target,
+      segments.map((seg) => seg.id),
+    );
+    const inheritedAll = resolvePageScope(target).kind === 'all';
+    return (
+      <div
+        data-testid="page-binding-editor"
+        className="mt-1 ml-5 rounded-lg border border-theme/60 bg-surface-secondary/60 px-2 py-1.5 flex flex-col gap-1.5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between text-[10px] text-muted">
+          <span className="font-bold">环节绑定</span>
+          {inheritedAll && <span className="text-primary-ink">默认可用于全部环节</span>}
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {segments.map((seg) => {
+            const checkedNow = checked.includes(seg.id);
+            return (
+              <button
+                key={seg.id}
+                type="button"
+                aria-pressed={checkedNow}
+                onClick={() => onTogglePageSegment?.(globalIdx, seg.id)}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-medium border transition-colors cursor-pointer ${
+                  checkedNow
+                    ? 'bg-primary-theme text-white border-primary-theme'
+                    : 'bg-surface text-muted border-theme hover:text-main hover:border-primary-theme/50'
+                }`}
+                title={seg.title || seg.id}
+              >
+                {checkedNow ? '✓ ' : ''}
+                {seg.title || seg.id}
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex items-center justify-between gap-2 text-[10px] text-muted">
+          <span>勾选多个环节即为共用页；全部取消 = 未分配（内容保留）</span>
+          {onDeletePageGlobally && (pages?.length ?? 0) > 1 && (
+            <button
+              type="button"
+              onClick={() => {
+                setBindingPageIdx(null);
+                onDeletePageGlobally(globalIdx);
+              }}
+              className="text-rose-500 hover:text-rose-600 font-bold shrink-0 cursor-pointer"
+            >
+              彻底删除
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   const toggleCollapse = () => {
     const next = !isCollapsed;
@@ -404,110 +491,228 @@ export function LessonPalette({
             </div>
           ) : (
             /* 展开列表 */
-            <div className="flex flex-col gap-1 max-h-48 overflow-y-auto pr-0.5 no-scrollbar">
+            <div className="flex flex-col gap-1 max-h-64 overflow-y-auto pr-0.5 no-scrollbar">
+              {/* 未分配页置顶：显式 segmentIds:[] 不属于任何环节，必须先让教师看见 */}
+              {unassignedPages.length > 0 && (
+                <div
+                  data-testid="unassigned-pages"
+                  className="rounded-lg border border-dashed border-amber-500/60 bg-amber-500/5 p-1.5 flex flex-col gap-1"
+                >
+                  <div className="flex items-center gap-1 text-[10px] font-bold text-amber-600">
+                    <AlertTriangle size={11} />
+                    <span>未分配 ({unassignedPages.length})</span>
+                    <span className="font-normal text-muted">
+                      {lang === 'zh' ? '任何环节都不可见' : 'Not in any segment'}
+                    </span>
+                  </div>
+                  {unassignedPages.map(({ page: p, globalIdx }) => (
+                    <div key={p.id || globalIdx} className="flex flex-col">
+                      <div
+                        data-testid="unassigned-page-row"
+                        className="rounded-lg bg-surface border border-theme/40 px-2 py-1.5 text-xs flex items-center justify-between gap-1"
+                      >
+                        <span className="truncate min-w-0" title={p.title}>
+                          {p.title}
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          {!readOnly && activeSegmentId && canBindPage && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onTogglePageSegment?.(globalIdx, activeSegmentId);
+                                onSwitchPage?.(globalIdx);
+                              }}
+                              className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500 text-white hover:bg-amber-600 transition-colors cursor-pointer"
+                              title={
+                                lang === 'zh' ? '把这一页分配到当前教学环节' : 'Assign to the active teaching segment'
+                              }
+                            >
+                              {lang === 'zh' ? '分配到当前环节' : 'Assign'}
+                            </button>
+                          )}
+                          {canBindPage && (
+                            <button
+                              type="button"
+                              aria-label={`管理「${p.title}」的环节绑定`}
+                              onClick={() => setBindingPageIdx(bindingPageIdx === globalIdx ? null : globalIdx)}
+                              className={`p-0.5 rounded hover:bg-primary-theme/10 text-muted hover:text-primary-theme cursor-pointer ${
+                                bindingPageIdx === globalIdx ? 'text-primary-theme bg-primary-theme/10' : ''
+                              }`}
+                              title={lang === 'zh' ? '管理环节绑定' : 'Manage segment binding'}
+                            >
+                              <Link2 size={11} />
+                            </button>
+                          )}
+                          {!readOnly && (pages?.length ?? 0) > 1 && (onDeletePageGlobally || onDeletePage) && (
+                            <button
+                              type="button"
+                              aria-label={`删除「${p.title}」`}
+                              onClick={() => {
+                                setBindingPageIdx(null);
+                                (onDeletePageGlobally ?? onDeletePage)?.(globalIdx);
+                              }}
+                              className="p-0.5 rounded hover:bg-rose-500/20 text-rose-500 cursor-pointer"
+                              title={lang === 'zh' ? '删除此页' : 'Delete page'}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {bindingPageIdx === globalIdx && renderBindingEditor(globalIdx)}
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {visiblePages.length === 0 ? (
                 <div className="text-2xs text-muted text-center py-2 bg-surface-secondary/50 rounded-lg border border-dashed border-theme">
-                  {lang === 'zh' ? '当前教学环节暂无独立页面' : 'No pages for this segment'}
+                  {unassignedPages.length > 0
+                    ? lang === 'zh'
+                      ? '当前教学环节暂无页面，可从上方「未分配」中分配'
+                      : 'No pages in this segment. Assign one from "Unassigned" above.'
+                    : lang === 'zh'
+                      ? '当前教学环节暂无独立页面'
+                      : 'No pages for this segment'}
                 </div>
               ) : (
                 visiblePages.map(({ page: p, globalIdx }, localIdx) => {
                   const isActive = globalIdx === currentPage;
                   const isEditing = editingPageIdx === globalIdx;
                   const isDropTarget = hoveredDropPageIdx === globalIdx;
+                  const shared = isSharedPage(p);
                   return (
-                    <div
-                      key={p.id || globalIdx}
-                      data-page-index={globalIdx}
-                      onClick={() => {
-                        if (!isEditing) onSwitchPage?.(globalIdx);
-                      }}
-                      className={`group flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-all cursor-pointer ${
-                        isDropTarget
-                          ? 'ring-2 ring-primary-theme ring-offset-1 border-dashed border-2 border-primary-theme bg-primary-theme/15 animate-pulse'
-                          : isActive
-                            ? 'bg-primary-theme text-white font-semibold shadow-xs'
-                            : 'bg-surface hover:bg-surface-secondary text-main border border-theme/40'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 truncate min-w-0 flex-1">
-                        <span
-                          className={`text-[10px] px-1 py-0.2 rounded font-mono shrink-0 ${
-                            isDropTarget
-                              ? 'bg-primary-theme text-white font-bold'
-                              : isActive
-                                ? 'bg-white/20 text-white'
-                                : 'bg-surface-secondary text-muted'
-                          }`}
-                        >
-                          P{localIdx + 1}
-                        </span>
-                        {isEditing ? (
-                          <input
-                            type="text"
-                            autoFocus
-                            value={editingPageTitle}
-                            onChange={(e) => setEditingPageTitle(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (isPlainEnterSubmit(e)) {
-                                e.preventDefault();
+                    <div key={p.id || globalIdx} className="flex flex-col">
+                      <div
+                        data-page-index={globalIdx}
+                        onClick={() => {
+                          if (!isEditing) onSwitchPage?.(globalIdx);
+                        }}
+                        className={`group flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-all cursor-pointer ${
+                          isDropTarget
+                            ? 'ring-2 ring-primary-theme ring-offset-1 border-dashed border-2 border-primary-theme bg-primary-theme/15 animate-pulse'
+                            : isActive
+                              ? 'bg-primary-theme text-white font-semibold shadow-xs'
+                              : 'bg-surface hover:bg-surface-secondary text-main border border-theme/40'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 truncate min-w-0 flex-1">
+                          <span
+                            className={`text-[10px] px-1 py-0.2 rounded font-mono shrink-0 ${
+                              isDropTarget
+                                ? 'bg-primary-theme text-white font-bold'
+                                : isActive
+                                  ? 'bg-white/20 text-white'
+                                  : 'bg-surface-secondary text-muted'
+                            }`}
+                          >
+                            P{localIdx + 1}
+                          </span>
+                          {isEditing ? (
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editingPageTitle}
+                              onChange={(e) => setEditingPageTitle(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (isPlainEnterSubmit(e)) {
+                                  e.preventDefault();
+                                  if (editingPageTitle.trim()) onRenamePage?.(globalIdx, editingPageTitle.trim());
+                                  setEditingPageIdx(null);
+                                }
+                                if (e.key === 'Escape') setEditingPageIdx(null);
+                              }}
+                              onBlur={() => {
                                 if (editingPageTitle.trim()) onRenamePage?.(globalIdx, editingPageTitle.trim());
                                 setEditingPageIdx(null);
-                              }
-                              if (e.key === 'Escape') setEditingPageIdx(null);
-                            }}
-                            onBlur={() => {
-                              if (editingPageTitle.trim()) onRenamePage?.(globalIdx, editingPageTitle.trim());
-                              setEditingPageIdx(null);
-                            }}
-                            className="px-1.5 py-0.5 text-xs bg-surface border border-primary-theme rounded text-main outline-none w-full"
-                            onClick={(e) => e.stopPropagation()}
-                          />
-                        ) : (
-                          <span className="truncate">{p.title}</span>
-                        )}
-                      </div>
-
-                      {isDropTarget && (
-                        <span className="text-[10px] font-bold text-primary-theme animate-bounce shrink-0 flex items-center gap-1 pl-1">
-                          <span>📥</span>
-                          <span>{lang === 'zh' ? '松开移入' : 'Drop'}</span>
-                        </span>
-                      )}
-
-                      {!readOnly && !isEditing && (
-                        <div
-                          className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity ml-1 shrink-0"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {onRenamePage && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingPageIdx(globalIdx);
-                                setEditingPageTitle(p.title);
                               }}
-                              className={`p-0.5 rounded hover:bg-black/10 cursor-pointer ${isActive ? 'text-white' : 'text-muted hover:text-main'}`}
-                              title="重命名"
-                            >
-                              <Edit3 size={11} />
-                            </button>
+                              className="px-1.5 py-0.5 text-xs bg-surface border border-primary-theme rounded text-main outline-none w-full"
+                              onClick={(e) => e.stopPropagation()}
+                            />
+                          ) : (
+                            <span className="truncate">{p.title}</span>
                           )}
-                          {pages.length > 1 && onDeletePage && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (window.confirm(`确定删除页面"${p.title}"吗？页面内的组件也将被清理。`)) {
-                                  onDeletePage(globalIdx);
-                                }
-                              }}
-                              className={`p-0.5 rounded hover:bg-rose-500/20 text-rose-500 cursor-pointer ${isActive ? 'text-white hover:bg-white/20' : ''}`}
-                              title="删除此页"
+                          {shared && !isEditing && (
+                            <span
+                              data-testid="shared-page-badge"
+                              className={`text-[9px] px-1 py-0.2 rounded font-bold shrink-0 ${
+                                isActive
+                                  ? 'bg-white/20 text-white'
+                                  : 'bg-sky-500/10 text-sky-600 border border-sky-500/20'
+                              }`}
+                              title={
+                                lang === 'zh'
+                                  ? `共用页：${(p.segmentIds ?? []).length} 个环节共享`
+                                  : `Shared across ${(p.segmentIds ?? []).length} segments`
+                              }
                             >
-                              <Trash2 size={11} />
-                            </button>
+                              {lang === 'zh' ? '共用' : 'Shared'}
+                            </span>
                           )}
                         </div>
-                      )}
+
+                        {isDropTarget && (
+                          <span className="text-[10px] font-bold text-primary-theme animate-bounce shrink-0 flex items-center gap-1 pl-1">
+                            <span>📥</span>
+                            <span>{lang === 'zh' ? '松开移入' : 'Drop'}</span>
+                          </span>
+                        )}
+
+                        {!readOnly && !isEditing && (
+                          <div
+                            className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity ml-1 shrink-0"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {canBindPage && (
+                              <button
+                                type="button"
+                                aria-label={`管理「${p.title}」的环节绑定`}
+                                onClick={() => setBindingPageIdx(bindingPageIdx === globalIdx ? null : globalIdx)}
+                                className={`p-0.5 rounded hover:bg-black/10 cursor-pointer ${
+                                  bindingPageIdx === globalIdx
+                                    ? isActive
+                                      ? 'text-white'
+                                      : 'text-primary-theme'
+                                    : isActive
+                                      ? 'text-white'
+                                      : 'text-muted hover:text-main'
+                                }`}
+                                title={lang === 'zh' ? '管理环节绑定' : 'Manage segment binding'}
+                              >
+                                <Link2 size={11} />
+                              </button>
+                            )}
+                            {onRenamePage && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingPageIdx(globalIdx);
+                                  setEditingPageTitle(p.title);
+                                }}
+                                className={`p-0.5 rounded hover:bg-black/10 cursor-pointer ${isActive ? 'text-white' : 'text-muted hover:text-main'}`}
+                                title="重命名"
+                              >
+                                <Edit3 size={11} />
+                              </button>
+                            )}
+                            {pages.length > 1 && onDeletePage && (
+                              <button
+                                type="button"
+                                aria-label={`从当前环节移除「${p.title}」`}
+                                onClick={() => {
+                                  setBindingPageIdx(null);
+                                  onDeletePage(globalIdx);
+                                }}
+                                className={`p-0.5 rounded hover:bg-rose-500/20 text-rose-500 cursor-pointer ${isActive ? 'text-white hover:bg-white/20' : ''}`}
+                                title={lang === 'zh' ? '从当前环节移除此页' : 'Remove from this segment'}
+                              >
+                                <Trash2 size={11} />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      {bindingPageIdx === globalIdx && renderBindingEditor(globalIdx)}
                     </div>
                   );
                 })

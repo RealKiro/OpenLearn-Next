@@ -67,6 +67,7 @@ export const WHITEBOARD_HOST_REQUIRED_KEYS: Record<WhiteboardHostKind, readonly 
     'userRole',
     'readOnly',
     'activeSegmentId',
+    'segments',
     'hidePageBar',
     'onPagesStateChange',
     'onSegmentSync',
@@ -214,6 +215,8 @@ export interface LessonEditorWhiteboardHostInput {
   userRole?: 'teacher' | 'student';
   readOnly: boolean;
   activeSegmentId?: string | null;
+  /** 课节环节清单：页面大纲的绑定控件与删除确认文案依赖它解析环节标题。 */
+  segments?: InteractiveWhiteboardProps['segments'];
   hidePageBar?: boolean;
   onPagesStateChange?: InteractiveWhiteboardProps['onPagesStateChange'];
   onSegmentSync?: InteractiveWhiteboardProps['onSegmentSync'];
@@ -233,6 +236,7 @@ export function buildLessonEditorWhiteboardHostProps(input: LessonEditorWhiteboa
     userRole: input.userRole ?? 'teacher',
     readOnly: input.readOnly,
     activeSegmentId: input.activeSegmentId,
+    segments: input.segments,
     hidePageBar: input.hidePageBar ?? true,
     onPagesStateChange: input.onPagesStateChange,
     onSegmentSync: input.onSegmentSync,
