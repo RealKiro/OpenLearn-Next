@@ -147,7 +147,7 @@ export function listPluginTables(db: OrphanDataDb, prefixes: string[]): PluginTa
   const tables: PluginTableInfo[] = [];
   for (const prefix of prefixes) {
     if (!isSafePluginDataPrefix(prefix)) continue;
-    let rows: Array<{ name: string }> = [];
+    let rows: Array<{ name: string }>;
     try {
       rows = db
         .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name LIKE ?`)
@@ -159,7 +159,7 @@ export function listPluginTables(db: OrphanDataDb, prefixes: string[]): PluginTa
       const name = row?.name;
       if (!name || seen.has(name) || !isSafePluginTableName(name) || !name.startsWith(prefix)) continue;
       seen.add(name);
-      let rowCount = 0;
+      let rowCount: number;
       try {
         const count = db.prepare(`SELECT COUNT(*) AS c FROM ${quoteIdent(name)}`).get() as { c: number } | undefined;
         rowCount = Number(count?.c ?? 0);
@@ -444,7 +444,7 @@ export function exportPluginDataToSql(db: OrphanDataDb, options: ExportPluginDat
 
   // 存储键（配置 + 业务键值）按 manifestId / pluginId 双键导出，与读写侧口径一致。
   for (const storageKey of [options.pluginId, options.manifestId]) {
-    let rows: Array<{ key: string; value: string; updated_at: number }> = [];
+    let rows: Array<{ key: string; value: string; updated_at: number }>;
     try {
       rows = db
         .prepare('SELECT key, value, updated_at FROM plugin_storage WHERE plugin_id = ?')

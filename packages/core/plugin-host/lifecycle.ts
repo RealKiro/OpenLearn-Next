@@ -421,7 +421,7 @@ export abstract class PluginHostLifecycle extends PluginHostHttp {
       const fileUrl = pathToFileURL(row.file_path);
       mod = await import(`${fileUrl.href}?t=${Date.now()}`);
     } else {
-      let sourceCode: string = '';
+      let sourceCode: string;
       if (row.file_path && fs.existsSync(row.file_path)) {
         sourceCode = fs.readFileSync(row.file_path, 'utf-8');
       } else if (row.source_code) {

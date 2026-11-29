@@ -89,7 +89,7 @@ interface DocVersionReport {
 
 function run(cwd: string): { code: number; stdout: string; stderr: string; report: DocVersionReport } {
   let code = 0;
-  let stdout = '';
+  let stdout: string;
   let stderr = '';
   try {
     stdout = execFileSync(

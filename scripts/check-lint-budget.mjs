@@ -82,7 +82,7 @@ function resolveEslint() {
 
 function runEslint() {
   const eslintBin = resolveEslint();
-  let stdout = '';
+  let stdout;
   try {
     stdout = execFileSync(process.execPath, [eslintBin, ...ESLINT_ARGS, '--format', 'json'], {
       cwd: ROOT,

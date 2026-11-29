@@ -70,7 +70,7 @@ export function PluginCenter({
 
   const requestDelete = (id: string) => {
     const plugin = plugins.find((p) => p.id === id);
-    let manifestId = id;
+    let manifestId: string;
     try {
       manifestId = JSON.parse(plugin?.manifest ?? '{}')?.id ?? id;
     } catch {

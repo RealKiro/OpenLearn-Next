@@ -438,7 +438,7 @@ export function findNeighborInDirection<T extends BoxWithId>(
     const secondaryDist = isHorizontal ? Math.abs(dy) : Math.abs(dx);
 
     // 计算次轴（正交方向）的几何重叠投影
-    let overlap = 0;
+    let overlap: number;
     if (isHorizontal) {
       const top = Math.max(current.y, item.y);
       const bottom = Math.min(current.y + current.height, item.y + item.height);

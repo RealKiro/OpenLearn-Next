@@ -1402,7 +1402,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
     const row = kernelContainer.db.prepare('SELECT manifest FROM plugins WHERE id = ?').get(pluginId) as
       { manifest: string } | undefined;
     if (!row) return null;
-    let manifest: any = {};
+    let manifest: any;
     try {
       manifest = JSON.parse(row.manifest);
     } catch {

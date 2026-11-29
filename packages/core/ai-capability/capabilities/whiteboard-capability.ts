@@ -32,7 +32,7 @@ export class WhiteboardCapability implements IWhiteboardCapability {
       systemInstruction: systemPrompt,
     });
 
-    let parsed: Record<string, unknown> = {};
+    let parsed: Record<string, unknown>;
     try {
       parsed = JSON.parse(resultText.replace(/```json|```/g, '').trim());
     } catch {

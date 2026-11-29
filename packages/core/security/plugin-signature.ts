@@ -68,7 +68,7 @@ export function computeSha256(input: Buffer | string): { hex: string; base64: st
     if (fs.existsSync(input)) {
       const fd = fs.openSync(input, 'r');
       const buf = Buffer.alloc(64 * 1024);
-      let bytesRead = 0;
+      let bytesRead: number;
       try {
         while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
           hash.update(buf.subarray(0, bytesRead));

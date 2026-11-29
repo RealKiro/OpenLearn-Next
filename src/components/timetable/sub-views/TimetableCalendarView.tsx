@@ -339,7 +339,7 @@ export const TimetableCalendarView: React.FC<TimetableCalendarViewProps> = ({
       return Object.values(latestSchedulesMap);
     }
 
-    let targetSchedules: ScheduleType[] = [];
+    let targetSchedules: ScheduleType[];
 
     if (target.startsWith('dow-')) {
       const targetDow = parseInt(target.split('-')[1], 10);
@@ -848,7 +848,7 @@ export const TimetableCalendarView: React.FC<TimetableCalendarViewProps> = ({
                       dateOverrides[day.dateStr] &&
                       (() => {
                         const val = dateOverrides[day.dateStr];
-                        let label = '';
+                        let label: string;
                         if (val.startsWith('dow-')) {
                           const dowNum = parseInt(val.split('-')[1], 10);
                           const dowNamesZh = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];

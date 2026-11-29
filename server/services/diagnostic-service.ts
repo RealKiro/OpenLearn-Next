@@ -207,7 +207,7 @@ export class DiagnosticService {
       }
 
       // 查询学生真实预习进度记录
-      let completedCount = 0;
+      let completedCount: number;
       try {
         const progRows = this.reader
           .prepare(
@@ -466,7 +466,7 @@ export class DiagnosticService {
       throw err;
     }
 
-    let dataObj: any = {};
+    let dataObj: any;
     try {
       dataObj = JSON.parse(row.data);
     } catch {
@@ -648,7 +648,7 @@ export class DiagnosticService {
       }
 
       return elements.map((el) => {
-        let parsed: any = {};
+        let parsed: any;
         try {
           parsed = JSON.parse(el.data);
         } catch {

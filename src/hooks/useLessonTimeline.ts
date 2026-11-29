@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import type { Lesson } from '../types/app';
+import type { Lesson, TimelineSegment } from '../types/app';
 
 export interface UseLessonTimelineOptions {
   selectedLesson: string | null;
@@ -49,7 +49,7 @@ export function useLessonTimeline(options: UseLessonTimelineOptions) {
     if (selectedLesson) {
       const lesson = lessons.find((l) => l.id === selectedLesson);
       if (lesson) {
-        let segments = [];
+        let segments: TimelineSegment[];
         if (lesson.timeline) {
           try {
             segments = typeof lesson.timeline === 'string' ? JSON.parse(lesson.timeline) : lesson.timeline;

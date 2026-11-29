@@ -385,7 +385,7 @@ export function PluginInstallWizard({
     // Card "Update": lock to a specific plugin row
     if (lockedTargetPluginId) {
       const local = installedPlugins.find((p) => p.id === lockedTargetPluginId);
-      let localManifest: any = null;
+      let localManifest: any;
       try {
         localManifest = local ? JSON.parse(local.manifest) : null;
       } catch {
@@ -420,7 +420,7 @@ export function PluginInstallWizard({
       }
     });
     if (fromList) {
-      let m: any = {};
+      let m: any;
       try {
         m = JSON.parse(fromList.manifest);
       } catch {

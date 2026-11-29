@@ -142,7 +142,7 @@ class ScreenResizeObserverManager {
     const isDesktop = width >= tabletBreakpoint;
     const isSmallScreen = width < 640;
 
-    let screenSize: ScreenSizeCategory = 'md';
+    let screenSize: ScreenSizeCategory;
     if (width < 640) screenSize = 'xs';
     else if (width < 768) screenSize = 'sm';
     else if (width < 1024) screenSize = 'md';

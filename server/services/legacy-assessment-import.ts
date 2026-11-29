@@ -248,7 +248,7 @@ export function importLegacyAssessments(
       report.skipped.push({ source: 'preset_poll', sourceId: poll.id, reason: 'no_correct_option' });
       continue;
     }
-    let options: string[] | null = null;
+    let options: string[] | null;
     try {
       options = parseOptions(JSON.parse(poll.options_json));
     } catch {

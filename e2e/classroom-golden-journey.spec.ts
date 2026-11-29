@@ -159,9 +159,9 @@ test.describe('师生双端一镜到底课堂全生命周期黄金旅程 E2E 测
     const stuNum = `STU_GOLDEN_${suffix}`;
     const studentName = `黄金体验生_${suffix.slice(0, 4)}`;
 
-    let lessonId = '';
-    let classId = '';
-    let studentId = '';
+    let lessonId!: string;
+    let classId!: string;
+    let studentId!: string;
 
     // 创建截图输出目录
     const screenshotDir = path.resolve(process.cwd(), 'artifacts/screenshots');

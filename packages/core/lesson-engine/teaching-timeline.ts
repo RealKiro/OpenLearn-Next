@@ -154,7 +154,7 @@ export class TeachingTimeline {
   public jump(stageTarget: number | string, activityTarget?: number | string): boolean {
     if (!this.flow || this.flow.stages.length === 0) return false;
 
-    let targetStageIdx = -1;
+    let targetStageIdx: number;
     if (typeof stageTarget === 'number') {
       targetStageIdx = stageTarget;
     } else {
@@ -169,7 +169,7 @@ export class TeachingTimeline {
     const targetStage = this.flow.stages[targetStageIdx];
 
     if (activityTarget !== undefined) {
-      let targetActIdx = -1;
+      let targetActIdx: number;
       if (typeof activityTarget === 'number') {
         targetActIdx = activityTarget;
       } else {

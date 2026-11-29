@@ -368,7 +368,7 @@ export abstract class PluginHostCore extends PluginHostBase {
    * 在恢复活跃插件之前调用，避免升级后旧行继续在宿主进程里启动。
    */
   protected coerceStoredExecutionModes(): void {
-    let rows: Array<{ id: string; manifest: string; execution_mode: string | null; file_path?: string | null }> = [];
+    let rows: Array<{ id: string; manifest: string; execution_mode: string | null; file_path?: string | null }>;
     try {
       rows = this.db.prepare('SELECT id, manifest, execution_mode, file_path FROM plugins').all() as Array<{
         id: string;

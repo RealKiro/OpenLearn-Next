@@ -29,7 +29,7 @@ export class AnalyticsCapability implements IAnalyticsCapability {
     const prompt = `Based on classroom metrics ${JSON.stringify(metrics)}, list 3 actionable teaching insights in JSON array format with fields: title, description, severity.`;
     const resultText = await this.runtimeKernel.providerGateway.generateText(prompt);
 
-    let insights: Record<string, unknown>[] = [];
+    let insights: Record<string, unknown>[];
     try {
       insights = JSON.parse(resultText.replace(/```json|```/g, '').trim());
     } catch {

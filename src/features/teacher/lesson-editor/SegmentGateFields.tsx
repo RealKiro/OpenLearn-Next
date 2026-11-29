@@ -27,7 +27,7 @@ function readPluginGateTypes(plugins: { status: string; manifest: string }[]): P
   const types: PluginGateType[] = [];
   for (const plugin of plugins) {
     if (plugin.status !== 'active') continue;
-    let manifest: { contributes?: Record<string, unknown> } = {};
+    let manifest: { contributes?: Record<string, unknown> };
     try {
       manifest = JSON.parse(plugin.manifest);
     } catch {

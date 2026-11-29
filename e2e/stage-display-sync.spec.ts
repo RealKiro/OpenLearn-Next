@@ -158,9 +158,9 @@ test.describe('大屏独立展台（StageDisplayView）投屏与实时交互同�
     const lessonTitle = `E2E 大屏展台演示课 ${suffix}`;
     const className = `E2E 大屏展台班级 ${suffix}`;
     const studentNum = `STU_STAGE_${suffix}-1`;
-    let lessonId = '';
-    let classId = '';
-    let studentId = '';
+    let lessonId!: string;
+    let classId!: string;
+    let studentId!: string;
 
     try {
       // 1. 登录管理员并准备基础数据

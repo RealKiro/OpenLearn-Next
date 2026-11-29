@@ -1904,7 +1904,7 @@ export function registerClassroomRoutes(
         const summaryData = classroomReadCache.getOrCompute(
           `exit-ticket-summary:${sessionId}`,
           () => {
-            let rows: any[] = [];
+            let rows: any[];
             try {
               rows = db
                 .prepare(
@@ -2123,7 +2123,7 @@ export function registerClassroomRoutes(
           }
 
           // ── 课堂动态流（最近 12 条，脱敏） ────────────────────────────
-          let feed: Array<{ id: string; type: string; message: string; actorName: string | null; at: number }> = [];
+          let feed: Array<{ id: string; type: string; message: string; actorName: string | null; at: number }>;
           try {
             const rows = db
               .prepare(
@@ -2143,8 +2143,7 @@ export function registerClassroomRoutes(
           }
 
           // ── 互动课件参与（提交 / 参与人数 / 完成度） ────────────────────
-          let courseware: { attempts: number; participants: number; completed: number; avgCompletion: number } | null =
-            null;
+          let courseware: { attempts: number; participants: number; completed: number; avgCompletion: number } | null;
           try {
             const row = db
               .prepare(

@@ -500,7 +500,7 @@ export class SegmentGateService {
     }[];
     const types: PluginGateType[] = [];
     for (const row of rows) {
-      let manifest: Record<string, unknown> = {};
+      let manifest: Record<string, unknown>;
       try {
         manifest = JSON.parse(row.manifest);
       } catch {

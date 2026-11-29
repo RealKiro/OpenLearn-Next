@@ -766,7 +766,7 @@
         '[id*="grade" i]',
       ];
       for (var i = 0; i < selectors.length; i++) {
-        var nodes = [];
+        var nodes;
         try {
           nodes = document.querySelectorAll(selectors[i]);
         } catch (e) {
@@ -800,7 +800,7 @@
         '[id*="ratio" i]',
       ];
       for (var i = 0; i < ratioSelectors.length; i++) {
-        var nodes = [];
+        var nodes;
         try {
           nodes = document.querySelectorAll(ratioSelectors[i]);
         } catch (e) {

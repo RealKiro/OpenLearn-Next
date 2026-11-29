@@ -258,7 +258,7 @@ export async function generateClassPDFReport(options: GeneratePDFReportOptions) 
     currentY += 6;
 
     const rankingRows = studentRanks.map((sr, index) => {
-      let tier = 'Excellent';
+      let tier: string;
       if (sr.avgScore >= 90) tier = 'Excellent (A)';
       else if (sr.avgScore >= 75) tier = 'Good (B)';
       else if (sr.avgScore >= 60) tier = 'Satisfactory (C)';
@@ -407,7 +407,7 @@ export function exportClassGradesCSV(options: {
 
   // Classify assignments
   const classifiedAssignments = assignments.map((a: any) => {
-    let category: 'quiz' | 'assignment' = 'assignment';
+    let category: 'quiz' | 'assignment';
     if (overrides[a.id]) {
       category = overrides[a.id];
     } else {
@@ -557,7 +557,7 @@ export function computeCsvPreviewData(options: {
   const performance = dashData.performance || [];
 
   const classifiedAssignments = assignments.map((a: any) => {
-    let category: 'quiz' | 'assignment' = 'assignment';
+    let category: 'quiz' | 'assignment';
     if (customCategoryOverrides[a.id]) {
       category = customCategoryOverrides[a.id];
     } else {

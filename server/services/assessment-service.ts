@@ -235,7 +235,8 @@ function hashSeed(seed: string): number {
   }
   h = Math.imul(h ^ (h >>> 16), 2246822507);
   h = Math.imul(h ^ (h >>> 13), 3266489909);
-  return (h ^= h >>> 16) >>> 0;
+  h ^= h >>> 16;
+  return h >>> 0;
 }
 
 /**
@@ -254,7 +255,8 @@ function makeSeededRandom(seed: string): () => number {
     t = Math.imul(t, 0x21f0aaad);
     t = t ^ (t >>> 15);
     t = Math.imul(t, 0x735a2d97);
-    return ((t = t ^ (t >>> 15)) >>> 0) / 4294967296;
+    t = t ^ (t >>> 15);
+    return (t >>> 0) / 4294967296;
   };
 }
 

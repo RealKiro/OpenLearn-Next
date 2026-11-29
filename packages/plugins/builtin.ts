@@ -223,7 +223,7 @@ export const BuiltinPlugin = {
     await commandBus.registerHandler(updateTimelineCmdType, {
       async execute(command) {
         const payload = command.payload as any;
-        let timelineStr = '';
+        let timelineStr: string;
         if (typeof payload.timeline === 'string') {
           timelineStr = payload.timeline;
         } else if (Array.isArray(payload.timeline)) {
@@ -356,7 +356,7 @@ export const BuiltinPlugin = {
           }
         }
 
-        let deletedSegment: any = null;
+        let deletedSegment: any;
         if (payload.segmentId) {
           const initialLen = segments.length;
           deletedSegment = segments.find((s) => s.id === payload.segmentId);
@@ -1921,7 +1921,7 @@ export const BuiltinPlugin = {
         const normalizedCompletion = normalizeCompletionRatio(completion);
 
         // 成绩来源：课件包协议（SCORM / xAPI / H5P / html）+ 上报方自报（适配器会带 protocol）
-        let protocolSource = 'official-lms';
+        let protocolSource: string;
         let coursewareId: string | null = null;
         try {
           const cw = db
@@ -1946,7 +1946,7 @@ export const BuiltinPlugin = {
         // 不能只依赖 HTTP 服务层，否则插件/内部调用可绕过。
         if (score !== undefined && score !== null) {
           const numericScore = parseFloat(score);
-          let cap = 100;
+          let cap: number;
           try {
             cap = resolveScoreConfig(db as any, coursewareId).config.raw_full_score;
           } catch {
@@ -2176,7 +2176,7 @@ export const BuiltinPlugin = {
         const requestedLimit = Number(payload.limit);
         const limit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? Math.min(requestedLimit, 2000) : 500;
 
-        let attemptIds: string[] = [];
+        let attemptIds: string[];
         if (attemptId) {
           attemptIds = [attemptId];
         } else {
@@ -2261,7 +2261,7 @@ export const BuiltinPlugin = {
           .all() as any[];
         const dataDir = resolveDataDir();
         return rows.map((row) => {
-          let protocol = 'html';
+          let protocol: string;
           try {
             protocol = resolveProtocolForStorageDir(path.resolve(dataDir, 'storage', 'courseware', row.uuid));
           } catch {

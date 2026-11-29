@@ -289,7 +289,7 @@ export function useSessionSlice({ lang, addToast, fetchStudents }: SessionSliceP
       if (!currentSession) return;
 
       const storedLocally = writeStoredTourStatus(accountKey, status);
-      let persistedOnServer = false;
+      let persistedOnServer: boolean;
       try {
         const res = await saveOnboardingStatus(status);
         persistedOnServer = Boolean(res.ok);

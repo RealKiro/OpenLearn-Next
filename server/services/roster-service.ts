@@ -173,7 +173,7 @@ export class RosterService {
 
   private parseGroupRow(row: any): ClassGroupItem | null {
     if (!row) return null;
-    let memberIds: string[] = [];
+    let memberIds: string[];
     try {
       memberIds = JSON.parse(row.member_ids || '[]');
     } catch {

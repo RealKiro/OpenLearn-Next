@@ -777,7 +777,7 @@ export const BRIDGE_SDK_CODE = `(function () {
         '[id*="grade" i]',
       ];
       for (var i = 0; i < selectors.length; i++) {
-        var nodes = [];
+        var nodes;
         try {
           nodes = document.querySelectorAll(selectors[i]);
         } catch (e) {
@@ -811,7 +811,7 @@ export const BRIDGE_SDK_CODE = `(function () {
         '[id*="ratio" i]',
       ];
       for (var i = 0; i < ratioSelectors.length; i++) {
-        var nodes = [];
+        var nodes;
         try {
           nodes = document.querySelectorAll(ratioSelectors[i]);
         } catch (e) {

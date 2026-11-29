@@ -10,7 +10,6 @@ export class MetricsEngine {
 
   public computeMetrics(events: ReadonlyArray<NormalizedAnalyticsEvent>): RawAnalyticsMetrics {
     let onlineCount = 0;
-    let activeCount = 0;
     let quizSubmits = 0;
     let quizCorrect = 0;
     let codeExecutions = 0;
@@ -58,7 +57,7 @@ export class MetricsEngine {
       }
     }
 
-    activeCount = activeStudentIds.size;
+    const activeCount = activeStudentIds.size;
     const totalStudents = Math.max(studentIds.size, 1);
     const participationRate = Math.min(100, Math.round((activeCount / totalStudents) * 100));
     const quizAccuracyRate = quizSubmits > 0 ? Math.round((quizCorrect / quizSubmits) * 100) : 0;

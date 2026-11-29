@@ -125,7 +125,7 @@ export class ResourceService {
     }
 
     if (resource.type === 'folder') {
-      let files: ResourceFolderFile[] = [];
+      let files: ResourceFolderFile[];
       try {
         files = JSON.parse(resource.content || '[]');
       } catch {
@@ -206,7 +206,7 @@ export class ResourceService {
     }
 
     // Folder 资源包
-    let files: ResourceFolderFile[] = [];
+    let files: ResourceFolderFile[];
     try {
       files = JSON.parse(resource.content || '[]');
     } catch {

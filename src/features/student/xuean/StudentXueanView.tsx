@@ -727,7 +727,7 @@ function ActivityItem({
 
   // 试题活动：引用试卷，交给内嵌 AssessmentRunner 作答。
   if (activity.type === 'quiz') {
-    let hasAssignment = false;
+    let hasAssignment: boolean;
     try {
       hasAssignment = Boolean(JSON.parse(activity.config_json ?? '{}')?.assignmentId);
     } catch {

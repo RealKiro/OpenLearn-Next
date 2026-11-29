@@ -358,7 +358,7 @@ Output pure JSON only without markdown code blocks, matching this structure:
       throw new Error('Submission or assignment not found');
     }
 
-    let grade = { score: 0, feedback: '' };
+    let grade: { score: number; feedback: string };
     let isMcqQuiz = false;
     let autoScore: number | null = null;
     let autoFeedback = '';
@@ -768,7 +768,7 @@ Provide a grade score (0-100) and brief feedback. Ensure you output in this exac
 
   public gcSoftDeletedAssignmentFiles(retentionMs: number = 7 * 24 * 60 * 60 * 1000): number {
     const cutoff = Date.now() - retentionMs;
-    let rows: Array<{ id: string; stored_path: string; asset_id?: string | null }> = [];
+    let rows: Array<{ id: string; stored_path: string; asset_id?: string | null }>;
     try {
       rows = this.db
         .prepare(

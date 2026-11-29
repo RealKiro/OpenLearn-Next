@@ -115,7 +115,7 @@ function readProcessEnvKey(env: NodeJS.ProcessEnv): string | null {
 function readDotEnvKey(cwd: string): string | null {
   const envPath = path.resolve(cwd, '.env');
   if (!fs.existsSync(envPath)) return null;
-  let content = '';
+  let content: string;
   try {
     content = fs.readFileSync(envPath, 'utf8');
   } catch {

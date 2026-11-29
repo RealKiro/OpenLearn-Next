@@ -233,7 +233,7 @@ export class PacingSignalAccumulator {
     const key = this.makeKey(sessionId, segmentId, studentId);
     const existing = this.signals.get(key);
 
-    let nextSignal: string | null = null;
+    let nextSignal: string | null;
     if (isCancelAction || (params.toggle && existing && existing.signalType === rawSignal)) {
       // 取消操作或重复点击同一选项触发 toggle 取消
       nextSignal = null;

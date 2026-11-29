@@ -282,7 +282,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     },
   });
   const text = await res.text();
-  let payload: any = null;
+  let payload: any;
   try {
     payload = text ? JSON.parse(text) : null;
   } catch {

@@ -882,7 +882,7 @@ export class ScheduleService {
     const startIdx = cleanText.indexOf('[');
     const endIdx = cleanText.lastIndexOf(']');
 
-    let jsonStr = '';
+    let jsonStr: string;
     if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
       jsonStr = cleanText.substring(startIdx, endIdx + 1).trim();
     } else {

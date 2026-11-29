@@ -499,7 +499,7 @@ export class CoursewareService {
     // 避免同一课件在别的课节/班级录入过就误标为「本课节已录入」。
     const lessonId = typeof queryParams.lessonId === 'string' ? queryParams.lessonId.trim() : '';
 
-    let isStaff = false;
+    let isStaff: boolean;
     let isAdmin = false;
     let isTeach = false;
     let effectiveStudentId = requesterStudentId;

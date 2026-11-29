@@ -63,7 +63,7 @@ export default {
     // ── 探针执行器 ──
     async function probe(id: string, expected: string, fn: () => unknown): Promise<unknown> {
       let ok = false;
-      let detail = '';
+      let detail: string;
       try {
         detail = String(await fn());
         ok = true;

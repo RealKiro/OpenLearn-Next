@@ -525,8 +525,8 @@ export function usePeerReviewData({
     };
 
     // 优先从全班作品池中选出焦点对比作品 A 和 B
-    let resolvedWorkA: SpotlightWorkItem | null = null;
-    let resolvedWorkB: SpotlightWorkItem | null = null;
+    let resolvedWorkA: SpotlightWorkItem | null;
+    let resolvedWorkB: SpotlightWorkItem | null;
 
     if (showcaseWorks.length > 0) {
       const itemA = showcaseWorks.find((w) => w.workId === selectedWorkAId) || showcaseWorks[0];

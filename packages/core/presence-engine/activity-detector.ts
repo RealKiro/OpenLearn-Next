@@ -34,7 +34,7 @@ export class ActivityDetector {
     const entity = this.store.getPresence(signal.entityId);
     if (!entity) return;
 
-    let activity = entity.activity;
+    let activity: string;
     let status = entity.status;
 
     switch (signal.type) {

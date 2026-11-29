@@ -34,7 +34,7 @@ function expandIPv6(addr: string): Array<number> | null {
     addr = `${addr.slice(0, lastColon + 1)}${high.toString(16)}:${low.toString(16)}`;
   }
 
-  let head: string[] = [];
+  let head: string[];
   let tail: string[] = [];
   const doubleColon = addr.split('::');
   if (doubleColon.length > 2) return null; // 多个 :: 非法（net.isIPv6 已兜底，防御性）

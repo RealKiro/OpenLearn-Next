@@ -633,7 +633,7 @@ export function resolveCoursewareIdFromAttempt(db: SqliteLike, attemptId: string
 /** 收集某个 attempt 到目前为止的所有分数样本（按写入顺序） */
 export function collectScoreSamples(db: SqliteLike, attemptId: string, fields?: unknown): ScoreSample[] {
   if (!attemptId) return [];
-  let rows: any[] = [];
+  let rows: any[];
   try {
     rows =
       (db
@@ -646,7 +646,7 @@ export function collectScoreSamples(db: SqliteLike, attemptId: string, fields?: 
   }
   const samples: ScoreSample[] = [];
   for (const row of rows) {
-    let payload: any = null;
+    let payload: any;
     try {
       payload = JSON.parse(row?.payload_json ?? 'null');
     } catch (e) {

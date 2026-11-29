@@ -159,9 +159,9 @@ test.describe('课后学情复盘面板（PostClassWrapupView）与结课简报�
     const lessonTitle = `E2E 课后复盘演示课 ${suffix}`;
     const className = `E2E 课后复盘班级 ${suffix}`;
     const studentNum = `STU_WRAP_${suffix}-1`;
-    let lessonId = '';
-    let classId = '';
-    let studentId = '';
+    let lessonId!: string;
+    let classId!: string;
+    let studentId!: string;
 
     try {
       // 1. 登录管理员并准备基础数据
