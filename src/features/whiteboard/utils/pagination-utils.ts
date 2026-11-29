@@ -102,13 +102,13 @@ export type PageBindingFields = {
  * 写入显式绑定。单绑同时保留 legacy `segmentId` 镜像，
  * 让旧客户端与回滚后的旧代码仍能按环节正确展示。
  */
-export function writePageBinding<T extends PageSegmentBinding>(page: T, segmentIds: readonly string[]): T {
+export function writePageBinding(page: WhiteboardPageItem, segmentIds: readonly string[]): WhiteboardPageItem {
   const ids = normalizeSegmentIds(segmentIds);
-  const next: PageSegmentBinding = { ...page, segmentIds: ids };
+  const next: WhiteboardPageItem = { ...page, segmentIds: ids };
   delete next.segmentId;
   delete next.excludedSegmentIds;
   if (ids.length === 1) next.segmentId = ids[0];
-  return next as T;
+  return next;
 }
 
 /** 复制页面时的绑定字段（原样继承，含历史形态）。 */
