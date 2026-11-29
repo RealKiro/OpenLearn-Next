@@ -36,8 +36,8 @@ describe('useWhiteboardPages segment delete isolation (Issue #557)', () => {
       result.current.handleDeletePage(1);
     });
 
-    expect(onElementDelete).toHaveBeenCalledTimes(1);
-    expect(onElementDelete).toHaveBeenCalledWith('a-p1');
+    // 隐藏共享页不删除元素：内容随页保留在其它环节
+    expect(onElementDelete).not.toHaveBeenCalled();
     expect(onElementUpdate).toHaveBeenCalledWith(
       'meta',
       expect.objectContaining({
@@ -211,6 +211,43 @@ describe('useWhiteboardPages segment delete isolation (Issue #557)', () => {
     // 复制出的元素带稳定 pageId
     const copyCall = onElementAdd.mock.calls[0]?.[1] as { pageId?: string };
     expect(copyCall.pageId).toEqual(expect.stringContaining('page-'));
+  });
+
+  it('duplicating a multi-bound page copies elements drawn in every segment', () => {
+    const pages = [
+      { id: 'multi', title: '共用页', order: 0, segmentIds: ['seg-a', 'seg-b'] },
+      { id: 'tail', title: '尾页', order: 1 },
+    ];
+    const elements = [
+      { id: 'meta', type: 'page_meta', data: JSON.stringify({ pages }) },
+      { id: 'a-body', type: 'text', data: JSON.stringify({ page: 0, pageId: 'multi', segmentId: 'seg-a' }) },
+      { id: 'b-body', type: 'text', data: JSON.stringify({ page: 0, pageId: 'multi', segmentId: 'seg-b' }) },
+    ];
+    const onElementAdd = vi.fn();
+    const onElementUpdate = vi.fn();
+
+    const { result } = renderHook(() =>
+      useWhiteboardPages({
+        elements,
+        safeElements: elements,
+        activeSegmentId: 'seg-a',
+        lessonId: 'lesson-1',
+        userRole: 'teacher',
+        socketRef: { current: null },
+        onElementAdd,
+        onElementUpdate,
+        setDialog: (dialog) => {
+          dialog?.onConfirm();
+        },
+      }),
+    );
+
+    act(() => {
+      result.current.handleDuplicatePage(0);
+    });
+
+    expect(onElementAdd).toHaveBeenCalledTimes(2);
+    expect(onElementUpdate).toHaveBeenCalledWith('meta', expect.objectContaining({ pages: expect.any(Array) }));
   });
 
   it('detaching a multi-bound page in segment A keeps the page and its elements', () => {

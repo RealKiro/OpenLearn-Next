@@ -380,14 +380,13 @@ describe('Interactive Whiteboard Pagination System', () => {
       expect(getSegmentVisiblePages(plan.nextPages, 'seg-a').map((p) => p.id)).toEqual(['page-n0']);
       expect(getSegmentVisiblePages(plan.nextPages, 'seg-b').map((p) => p.id)).toEqual(['page-n0', 'page-n1']);
 
-      const removed = selectElementsOnPage(sharedElements, plan.targetPage!, 1, {
-        activeSegmentId: 'seg-a',
-        mode: 'exclude',
-      }).map((el) => el.id);
-      expect(removed).toEqual(['a-p1']);
-      expect(removed).not.toContain('b-p1');
-      expect(removed).not.toContain('b-by-id');
-      expect(removed).not.toContain('shared-p1');
+      // 隐藏共享页只改 page_meta，不删元素；全局删页才按页身份清理整页内容
+      expect(selectElementsOnPage(sharedElements, plan.targetPage!, 1).map((el) => el.id)).toEqual([
+        'a-p1',
+        'b-p1',
+        'b-by-id',
+        'shared-p1',
+      ]);
     });
 
     it('does not remove segment B pages when deleting a segment-owned page in segment A', () => {
@@ -408,11 +407,10 @@ describe('Interactive Whiteboard Pagination System', () => {
       expect(plan.nextPages.map((p) => p.id)).toEqual(['a-1', 'b-0', 'b-1']);
       expect(getSegmentVisiblePages(plan.nextPages, 'seg-b').map((p) => p.id)).toEqual(['b-0', 'b-1']);
 
-      const removed = selectElementsOnPage(elements, plan.targetPage!, 0, {
-        activeSegmentId: 'seg-a',
-        mode: 'remove',
-      }).map((el) => el.id);
-      expect(removed).toEqual(['a-body']);
+      const removed = selectElementsOnPage(elements, plan.targetPage!, 0).map((el) => el.id);
+      // b-same-index 有 pageId 指向 b-0，不受影响；b-page-number 只落全局下标 0，
+      // 属于被删的 a-0 这一页，随页删除（否则会变成孤儿元素）。
+      expect(removed).toEqual(['a-body', 'b-page-number']);
     });
 
     it('refuses to delete a page bound to another segment', () => {
@@ -478,11 +476,6 @@ describe('Interactive Whiteboard Pagination System', () => {
 
   describe('planElementPageRemap (IKW19P ① 结构性页操作后的存量元素重映射)', () => {
     it('remove：删页后后续页缺 pageId 的元素下标整体前移并回填 pageId', () => {
-      const pages: WhiteboardPageItem[] = [
-        { id: 'a-0', title: 'A-1', order: 0, segmentId: 'seg-a' },
-        { id: 'b-0', title: 'B-1', order: 1, segmentId: 'seg-b' },
-        { id: 'b-1', title: 'B-2', order: 2, segmentId: 'seg-b' },
-      ];
       const nextPages: WhiteboardPageItem[] = [
         { id: 'b-0', title: 'B-1', order: 0, segmentId: 'seg-b' },
         { id: 'b-1', title: 'B-2', order: 1, segmentId: 'seg-b' },

@@ -137,8 +137,8 @@ fullscreenRendererRegistry.register(type, (props) => <JSX />, pluginId);
 删除走 `planDeleteSegmentPage`（`src/features/whiteboard/utils/pagination-utils.ts`），不按「第 N 页」这个全局下标去删所有环节：
 
 - 显式多绑页：只从 `segmentIds` 摘下当前环节（`detach`），页面与内容保留在其它环节；仅绑定当前环节时按记录删除。
-- 当前环节自己的页：只移除这一条，并用 `selectElementsOnPage` 清理属于该 `id`（或没有 `pageId` 时才回退到该下标）且 `segmentId` 不是其它环节的元素。
-- 共享页：不从 `pages` 里 splice（splice 会让后面的页改下标，其它环节大纲里的对应页会一起消失）。只把当前环节写入 `excludedSegmentIds`，并只删除 `segmentId` 等于当前环节的元素。其它环节的大纲和内容保持不变。
+- 当前环节自己的页：只移除这一条，并用 `selectElementsOnPage` 按页身份清理整页元素（有 `pageId` 只认页面 `id`，否则回退全局下标；元素级 `segmentId` 不参与选择）。
+- 共享页：不从 `pages` 里 splice（splice 会让后面的页改下标，其它环节大纲里的对应页会一起消失）。只把当前环节写入 `excludedSegmentIds`，**不删除任何元素**；内容随页面保留在其它环节。
 - 下标落到其它环节已绑定的页上时拒绝删除。
 
 元素级 `segmentId` 仍是溯源信息：当前仅在显式多绑页（`isSharedPage`）上不再参与可见性过滤，其余页面保持旧的隔离规则；页级绑定与元素级隔离的收敛在后续 PR 进行。

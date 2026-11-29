@@ -411,29 +411,20 @@ function readElementPageFields(raw: string): {
 }
 
 /**
- * 选出真正属于这一页、且属于本次删除范围的元素。
+ * 选出真正属于这一页的元素（全局删除 / 整页复制）。
  *
- * 有 pageId 时只认页面 id，不再用全局下标把其它环节的「第 N 页」一起选中。
- * exclude（隐藏共享页）只清理当前环节自己的元素，无 segmentId 的共享内容留给仍在展示该页的环节。
+ * 有 pageId 时只认页面 id，不再用全局下标把其它环节的「第 N 页」一起选中；
+ * 元素级 segmentId 只是溯源，不再参与选择。取消挂载 / 隐藏共享页不删除元素。
  */
 export function selectElementsOnPage<T extends WhiteboardElementLike>(
   elements: readonly T[],
   page: WhiteboardPageItem,
   pageIndex: number,
-  options: { activeSegmentId?: string | null; mode: 'remove' | 'exclude' },
 ): T[] {
-  const { activeSegmentId, mode } = options;
   return elements.filter((el) => {
     if (!isVisibleElementType(el.type)) return false;
     const fields = readElementPageFields(el.data);
-    if (fields.corrupt) {
-      return mode === 'remove' && pageIndex === 0 && !activeSegmentId;
-    }
-    if (mode === 'exclude') {
-      if (!activeSegmentId || fields.segmentId !== activeSegmentId) return false;
-    } else if (activeSegmentId && fields.segmentId && fields.segmentId !== activeSegmentId) {
-      return false;
-    }
+    if (fields.corrupt) return pageIndex === 0;
     if (fields.pageId && page.id) return fields.pageId === page.id;
     return fields.page === pageIndex;
   });
