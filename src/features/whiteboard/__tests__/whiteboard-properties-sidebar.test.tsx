@@ -357,4 +357,14 @@ describe('WhiteboardPropertiesSidebar Component Tests', () => {
     expect(handleDelete).toHaveBeenCalledWith('el-rect-1');
     expect(setSelectedShapeId).toHaveBeenCalledWith(null);
   });
+
+  it('9. 主题声明 layout=bottom 时改为画布下方横栏（不再占用右侧列）', () => {
+    const { container } = render(<WhiteboardPropertiesSidebar {...defaultProps} layout="bottom" />);
+    const root = container.firstElementChild as HTMLElement;
+
+    expect(root.dataset.wbPropertyPanel).toBe('bottom');
+    expect(root.className).toContain('w-full');
+    expect(root.className).toContain('border-t');
+    expect(root.className).not.toContain('border-l');
+  });
 });

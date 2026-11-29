@@ -47,6 +47,8 @@ export interface WhiteboardPropertiesSidebarProps {
   handleRemoveOption: (idx: number) => void;
   handleOptionChangeLocal: (idx: number, val: string) => void;
   handleOptionBlur: (idx: number, val: string) => void;
+  /** 主题声明的属性检查器位置：右侧栏或画布下方横栏 */
+  layout?: 'side' | 'bottom';
 }
 
 export const WhiteboardPropertiesSidebar: React.FC<WhiteboardPropertiesSidebarProps> = ({
@@ -75,6 +77,7 @@ export const WhiteboardPropertiesSidebar: React.FC<WhiteboardPropertiesSidebarPr
   handleRemoveOption,
   handleOptionChangeLocal,
   handleOptionBlur,
+  layout = 'side',
 }) => {
   // 保存反馈（必须在下方 early-return 之前声明：React 要求 hooks 无条件执行）
   const [saveFeedback, setSaveFeedback] = useState<'saved' | 'failed' | null>(null);
@@ -130,7 +133,12 @@ export const WhiteboardPropertiesSidebar: React.FC<WhiteboardPropertiesSidebarPr
 
   return (
     <div
-      className="w-80 h-full max-h-full bg-surface border-l border-theme flex flex-col font-sans text-xs select-none shadow-xl shrink-0 z-20 animate-in slide-in-from-right duration-200 text-main"
+      className={
+        layout === 'bottom'
+          ? 'w-full h-64 max-h-[45%] bg-surface border-t border-theme flex flex-col font-sans text-xs select-none shadow-xl shrink-0 z-20 animate-in slide-in-from-bottom duration-200 text-main'
+          : 'w-80 h-full max-h-full bg-surface border-l border-theme flex flex-col font-sans text-xs select-none shadow-xl shrink-0 z-20 animate-in slide-in-from-right duration-200 text-main'
+      }
+      data-wb-property-panel={layout}
       onPointerDown={(e) => e.stopPropagation()}
     >
       {/* 顶栏 */}

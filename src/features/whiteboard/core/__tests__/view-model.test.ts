@@ -6,6 +6,7 @@ import {
   resolveFullscreenView,
   resolveInitialPageIndex,
   resolveSegmentFollow,
+  resolveWhiteboardThemeLayout,
   type FullscreenResolutionInput,
 } from '../view-model';
 import type { WhiteboardPageItem } from '../../utils/pagination-utils';
@@ -490,5 +491,57 @@ describe('resolveFullscreenReadOnlyPolicy：全屏只读交互矩阵', () => {
     expect(policy.contentInteractive).toBe(interactive);
     expect(policy.pointerEvents).toBe(interactive ? 'auto' : 'none');
     expect(policy.showLockCover).toBe(!interactive);
+  });
+});
+
+// ── 主题声明式白板布局 ────────────────────────────────────────────────────
+
+describe('resolveWhiteboardThemeLayout：主题布局 → 容器层计划', () => {
+  it('缺省（未声明 layouts.whiteboard）复刻现有布局且不做任何换位', () => {
+    expect(resolveWhiteboardThemeLayout(null)).toEqual({
+      toolbar: { position: 'top', orientation: 'horizontal' },
+      pageBar: { position: 'top', avoidFloatingToolbar: false },
+      outlineDrawer: 'overlay',
+      propertyPanel: 'side',
+      showGrid: true,
+      showMinimap: true,
+    });
+  });
+
+  it('左侧工具栏自动改为纵向轨道，其余位置保持横向', () => {
+    expect(resolveWhiteboardThemeLayout({ toolbarPosition: 'left' }).toolbar.orientation).toBe('vertical');
+    expect(resolveWhiteboardThemeLayout({ toolbarPosition: 'floating' }).toolbar.orientation).toBe('horizontal');
+    expect(resolveWhiteboardThemeLayout({ toolbarPosition: 'top' }).toolbar.orientation).toBe('horizontal');
+  });
+
+  it('仅当悬浮工具栏与底部分页条同时启用时才上移分页条避让', () => {
+    expect(
+      resolveWhiteboardThemeLayout({ toolbarPosition: 'floating', pageBarPosition: 'bottom' }).pageBar
+        .avoidFloatingToolbar,
+    ).toBe(true);
+    expect(
+      resolveWhiteboardThemeLayout({ toolbarPosition: 'floating', pageBarPosition: 'top' }).pageBar
+        .avoidFloatingToolbar,
+    ).toBe(false);
+    expect(
+      resolveWhiteboardThemeLayout({ toolbarPosition: 'top', pageBarPosition: 'bottom' }).pageBar.avoidFloatingToolbar,
+    ).toBe(false);
+  });
+
+  it('透传大纲形态、属性栏位置与网格/缩略图开关', () => {
+    const plan = resolveWhiteboardThemeLayout({
+      toolbarPosition: 'left',
+      pageBarPosition: 'hidden',
+      outlineDrawer: 'docked',
+      propertyPanel: 'bottom',
+      showGrid: false,
+      showMinimap: false,
+    });
+
+    expect(plan.outlineDrawer).toBe('docked');
+    expect(plan.propertyPanel).toBe('bottom');
+    expect(plan.showGrid).toBe(false);
+    expect(plan.showMinimap).toBe(false);
+    expect(plan.pageBar.position).toBe('hidden');
   });
 });

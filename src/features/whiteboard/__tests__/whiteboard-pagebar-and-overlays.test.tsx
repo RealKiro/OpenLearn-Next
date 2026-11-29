@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import React from 'react';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { WhiteboardPageBar, type WhiteboardPageBarProps } from '../components/WhiteboardPageBar';
 import { WhiteboardEmptyState } from '../components/WhiteboardEmptyState';
 import { WhiteboardTilingOverlay } from '../components/WhiteboardTilingOverlay';
@@ -120,6 +120,47 @@ describe('Whiteboard PageBar & Overlays Component Tests', () => {
       expect(screen.queryByText('环节A专属页')).toBeNull();
       expect(screen.getByText('环节B专属页1')).toBeDefined();
       expect(screen.getByText('环节B专属页2')).toBeDefined();
+    });
+
+    it('6. position=bottom 时整条分页条停靠底部，并可与悬浮工具栏避让', () => {
+      const { container, rerender } = render(<WhiteboardPageBar {...defaultPageBarProps} position="bottom" />);
+      const bar = container.querySelector('[data-wb-pagebar-position="bottom"]') as HTMLElement;
+      expect(bar).toBeTruthy();
+      expect(bar.className).toContain('bottom-3');
+
+      rerender(<WhiteboardPageBar {...defaultPageBarProps} position="bottom" avoidFloatingToolbar />);
+      expect((container.querySelector('[data-wb-pagebar-position="bottom"]') as HTMLElement).className).toContain(
+        'bottom-20',
+      );
+    });
+
+    it('7. position=hidden 收起完整分页条，但保留最小翻页控件（翻页始终可用）', () => {
+      const handleSwitchPage = vi.fn();
+      const { container } = render(
+        <WhiteboardPageBar {...defaultPageBarProps} position="hidden" handleSwitchPage={handleSwitchPage} />,
+      );
+
+      expect(screen.queryByText('大纲 (3)')).toBeNull();
+      expect(screen.getByText('1 / 3')).toBeDefined();
+
+      const pager = container.querySelector('[data-wb-pagebar-position="hidden"]') as HTMLElement;
+      fireEvent.click(within(pager).getByTitle('下一页'));
+      expect(handleSwitchPage).toHaveBeenCalledWith(1);
+    });
+
+    it('8. drawerMode=docked 时大纲改为左侧常驻面板且不使用遮罩', () => {
+      const { container } = render(<WhiteboardPageBar {...defaultPageBarProps} showPageDrawer drawerMode="docked" />);
+
+      const drawer = container.querySelector('[data-wb-outline-drawer="docked"]') as HTMLElement;
+      expect(drawer).toBeTruthy();
+      expect(drawer.className).toContain('left-3');
+      expect(drawer.className).not.toContain('bg-slate-950/40');
+    });
+
+    it('9. showMinimap=false 时大纲不渲染缩略图预览块', () => {
+      render(<WhiteboardPageBar {...defaultPageBarProps} showPageDrawer showMinimap={false} />);
+
+      expect(screen.queryAllByText(/个组件\/笔画/)).toHaveLength(0);
     });
   });
 

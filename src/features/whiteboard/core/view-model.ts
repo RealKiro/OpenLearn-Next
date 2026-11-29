@@ -10,6 +10,7 @@
 import type { WhiteboardPageItem } from '../utils/pagination-utils';
 import { getSegmentVisiblePages, isPageVisibleInSegment } from '../utils/pagination-utils';
 import { FULLSCREEN_READONLY_INTERACTIVE_ELEMENT_TYPES } from './element-capabilities';
+import type { ResolvedThemeLayouts } from '../../../../packages/core/themes/theme-spec';
 
 // ── 页面 ──────────────────────────────────────────────────────────────────
 
@@ -282,5 +283,56 @@ export function resolveFullscreenReadOnlyPolicy({
     contentInteractive,
     pointerEvents: contentInteractive ? 'auto' : 'none',
     showLockCover: !contentInteractive,
+  };
+}
+
+// ── 主题声明式布局（容器层）────────────────────────────────────────────────
+
+export type WhiteboardThemeLayout = ResolvedThemeLayouts['whiteboard'];
+
+export interface WhiteboardThemeLayoutPlan {
+  toolbar: {
+    position: WhiteboardThemeLayout['toolbarPosition'];
+    /** 左侧停靠时为纵向工具轨道；其余位置保持横向单行 */
+    orientation: 'horizontal' | 'vertical';
+  };
+  pageBar: {
+    position: WhiteboardThemeLayout['pageBarPosition'];
+    /** 悬浮工具栏与底部分页条同时启用时，分页条上移避让 */
+    avoidFloatingToolbar: boolean;
+  };
+  outlineDrawer: WhiteboardThemeLayout['outlineDrawer'];
+  propertyPanel: WhiteboardThemeLayout['propertyPanel'];
+  showGrid: boolean;
+  showMinimap: boolean;
+}
+
+/**
+ * 把主题白名单布局解析为白板可执行的容器层计划（纯函数）。
+ *
+ * 缺省（主题未声明 `layouts.whiteboard`）必须与新增该键之前完全一致：
+ * 顶栏 + 顶部分页 + 浮层大纲 + 右侧属性栏 + 网格/缩略图开启。
+ */
+export function resolveWhiteboardThemeLayout(
+  layout?: Partial<WhiteboardThemeLayout> | null,
+): WhiteboardThemeLayoutPlan {
+  const toolbarPosition = layout?.toolbarPosition ?? 'top';
+  const pageBarPosition = layout?.pageBarPosition ?? 'top';
+  const outlineDrawer = layout?.outlineDrawer ?? 'overlay';
+  const propertyPanel = layout?.propertyPanel ?? 'side';
+
+  return {
+    toolbar: {
+      position: toolbarPosition,
+      orientation: toolbarPosition === 'left' ? 'vertical' : 'horizontal',
+    },
+    pageBar: {
+      position: pageBarPosition,
+      avoidFloatingToolbar: toolbarPosition === 'floating' && pageBarPosition === 'bottom',
+    },
+    outlineDrawer,
+    propertyPanel,
+    showGrid: layout?.showGrid ?? true,
+    showMinimap: layout?.showMinimap ?? true,
   };
 }

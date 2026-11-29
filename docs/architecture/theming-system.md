@@ -132,7 +132,7 @@ campus-atelier/
 - **防路径穿越与体积限制**：单个 ZIP 上限 `10 MB`、解压后总量上限 `25 MB`、最多 `64` 个文件，禁止 `..` 与符号链接；
 - **零外部网络请求**：禁止 CSS `@import`、`expression()`、`javascript:` 及任何 `http://` / `https://` 外链资源；所有字体、壁纸与徽标必须随 `.zip` 包本地携带；
 - **SVG 安全扫描**：拦截 `<script>`、`<foreignObject>`、`on*=` 事件处理器及外链 URL，静态资源服务同时附带 `X-Content-Type-Options: nosniff` 与 SVG `Content-Security-Policy: sandbox`；
-- **声明式布局安全白名单**：通过 `resolveSafeLayouts` 对登录页 (`LoginPage.tsx`)、教师端 (`TeacherView.tsx`)、学生端 (`StudentView.tsx`) 与管理后台 (`AdminPanel.tsx`) 进行区域重排与列数定制，并强制保留登录表单、导航项、管理权限等必选控件。
+- **声明式布局安全白名单**：通过 `resolveSafeLayouts` 对登录页 (`LoginPage.tsx`)、教师端 (`TeacherView.tsx`)、学生端 (`StudentView.tsx`)、管理后台 (`AdminPanel.tsx`) 与互动白板（`InteractiveWhiteboard.tsx` 容器层）进行区域重排与列数/停靠位定制，并强制保留登录表单、导航项、管理权限、画布与翻页等必选控件。白板仅允许调整 DOM 外壳的停靠位置与显隐，画布内图元仍由宿主数据与 Konva 渲染负责。
 
 ### 6.2 清单示例 (`theme.json`)
 
@@ -154,10 +154,37 @@ campus-atelier/
     "login": { "arrangement": "split-left", "order": ["brand", "auth-form", "seed-hint"] },
     "teacher": { "navPosition": "right", "contentMaxWidth": "wide" },
     "student": { "headerPosition": "top", "cardColumns": 3 },
-    "admin": { "navStyle": "sidebar-left" }
+    "admin": { "navStyle": "sidebar-left" },
+    "whiteboard": {
+      "toolbarPosition": "left",
+      "pageBarPosition": "bottom",
+      "outlineDrawer": "docked",
+      "propertyPanel": "side",
+      "showGrid": true,
+      "showMinimap": false
+    }
   }
 }
 ```
+
+### 6.2.1 白板声明式布局（`layouts.whiteboard`）
+
+| 字段              | 允许值                       | 缺省值（= 未声明时的现有布局） | 作用                                                                                  |
+| ----------------- | ---------------------------- | ------------------------------ | ------------------------------------------------------------------------------------- |
+| `toolbarPosition` | `top` / `left` / `floating`  | `top`                          | 工具栏停靠：顶部横栏 / 左侧纵向轨道 / 画布底部居中悬浮胶囊                            |
+| `pageBarPosition` | `top` / `bottom` / `hidden`  | `top`                          | 分页胶囊位置；`hidden` 只收起完整分页条，仍保留「上一页 / 页码 / 下一页」最小翻页控件 |
+| `outlineDrawer`   | `overlay` / `docked`         | `overlay`                      | 页面大纲形态：底部浮层（带遮罩、点外部关闭）或左侧常驻面板（无遮罩）                  |
+| `propertyPanel`   | `side` / `bottom` / `hidden` | `side`                         | 属性检查器：右侧栏 / 画布下方横栏 / 不渲染                                            |
+| `showGrid`        | `boolean`                    | `true`                         | 画布网格点背景的默认显隐（用户仍可用工具栏按钮临时切换）                              |
+| `showMinimap`     | `boolean`                    | `true`                         | 页面大纲中的缩略图预览块是否显示                                                      |
+
+边界与安全约束：
+
+- **只动容器层**：上述字段仅改变工具栏、分页器、大纲抽屉与属性栏的 DOM 排布/显隐；画布内图元的坐标、缩放、命中测试与 Konva 渲染不受影响，也不接受任何脚本或外链。
+- **必选控件兜底**：`pageBarPosition: "hidden"` 不会移除翻页能力（最小翻页控件常驻）；工具栏无论停靠在哪里都保留撤销/重做、翻页与画布操作入口。
+- **枚举校验**：`validateThemeManifest` 对白板布局做取值枚举与布尔类型校验，非法值直接拒绝安装；运行时 `resolveSafeLayouts` 对旧包/脏数据再次回退到缺省值。
+- **零行为漂移**：未声明 `layouts.whiteboard` 的所有主题包（含内置主题）渲染结果与新增该键之前逐像素一致；`schemaVersion` 不变。
+- **用户覆盖优先**：`showGrid` 只提供默认值，教师手动切换网格后以本次会话的本地覆盖为准，不做 effect 反向同步。
 
 ### 6.3 多账号隔离、版本更新与管理员治理
 
