@@ -141,9 +141,11 @@ describe('ClassroomTimelineSidebar', () => {
 
   it('页面组件计数只统计本环节可见的组件', () => {
     const elements = [
-      { id: 'el-a', data: JSON.stringify({ page: 0, segmentId: 'seg-1' }) },
-      { id: 'el-b', data: JSON.stringify({ page: 0, segmentId: 'seg-2' }) },
-      { id: 'el-c', data: JSON.stringify({ page: 0, segmentId: 'seg-1' }) },
+      { id: 'el-a', type: 'pen', data: JSON.stringify({ page: 0, segmentId: 'seg-1' }) },
+      { id: 'el-b', type: 'pen', data: JSON.stringify({ page: 0, segmentId: 'seg-2' }) },
+      { id: 'el-c', type: 'pen', data: JSON.stringify({ page: 0, segmentId: 'seg-1' }) },
+      // page_meta 不参与页内组件计数
+      { id: 'meta', type: 'page_meta', data: JSON.stringify({ pages: [] }) },
     ];
     render(
       <ClassroomTimelineSidebar

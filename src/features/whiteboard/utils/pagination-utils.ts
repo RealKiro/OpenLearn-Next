@@ -145,6 +145,55 @@ export function getSegmentVisiblePages(
   return pages.filter((p) => isPageVisibleInSegment(p, activeSegmentId));
 }
 
+/** 元素已解析出的页面归属字段（画布进行中的笔迹也复用同一判定）。 */
+export interface ElementPageFields {
+  page?: number;
+  pageId?: string | null;
+  segmentId?: string | null;
+}
+
+/**
+ * 已解析元素数据在当前页 + 当前环节下是否可见（单一事实源）。
+ *
+ * - 页面身份：有 `pageId` 时只认页面 `id`，否则回退全局下标；
+ * - 环节隔离：显式多绑页（共用页）不再按元素级 `segmentId` 过滤，
+ *   元素级 `segmentId` 降级为溯源；其余页面保持旧规则；
+ * - 元素无 `segmentId`（历史通用内容）在任何页面形态下都可见。
+ */
+export function isElementDataVisibleOnPage(
+  data: ElementPageFields,
+  page: WhiteboardPageItem | undefined,
+  pageIndex: number,
+  activeSegmentId?: string | null,
+): boolean {
+  const elPage = typeof data.page === 'number' ? data.page : 0;
+  if (data.pageId && page?.id) {
+    if (data.pageId !== page.id) return false;
+  } else if (elPage !== pageIndex) {
+    return false;
+  }
+  if (activeSegmentId && data.segmentId && data.segmentId !== activeSegmentId) {
+    return page ? isSharedPage(page) : false;
+  }
+  return true;
+}
+
+/**
+ * 元素在当前页 + 当前环节下是否可见。
+ * data 损坏时与历史行为一致：仅第 0 页可见。
+ */
+export function isElementVisibleOnPage(
+  el: WhiteboardElementLike,
+  page: WhiteboardPageItem | undefined,
+  pageIndex: number,
+  activeSegmentId?: string | null,
+): boolean {
+  if (!isVisibleElementType(el.type)) return false;
+  const fields = readElementPageFields(el.data);
+  if (fields.corrupt) return pageIndex === 0;
+  return isElementDataVisibleOnPage(fields, page, pageIndex, activeSegmentId);
+}
+
 /**
  * 过滤出当前页 + 当前环节 (activeSegmentId) 下应渲染的画布元素
  * 保证跨环节元素隔离（MUT-M6 的直接防线）
@@ -159,16 +208,7 @@ export function filterCurrentPageElements<T extends WhiteboardElementLike>(
   if (activeSegmentId && currentPageObj && !isPageVisibleInSegment(currentPageObj, activeSegmentId)) {
     return [];
   }
-  return elements.filter((el) => {
-    if (!belongsToPage(el, currentPage, pages)) return false;
-    try {
-      const data = JSON.parse(el.data);
-      if (activeSegmentId && data.segmentId && data.segmentId !== activeSegmentId) return false;
-      return true;
-    } catch {
-      return currentPage === 0;
-    }
-  });
+  return elements.filter((el) => isElementVisibleOnPage(el, currentPageObj, currentPage, activeSegmentId));
 }
 
 /**

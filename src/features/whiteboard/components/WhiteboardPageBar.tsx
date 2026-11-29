@@ -12,7 +12,7 @@ import {
   FileText,
 } from 'lucide-react';
 import type { WhiteboardPageItem } from '../InteractiveWhiteboard';
-import { isPageVisibleInSegment } from '../utils/pagination-utils';
+import { isElementVisibleOnPage, isPageVisibleInSegment } from '../utils/pagination-utils';
 import { isPlainEnterSubmit } from '../../../utils/keyboard';
 import { ExtensionPointRenderer } from '../../../plugin-host/extension-point-renderer';
 
@@ -307,18 +307,8 @@ export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 py-4 overflow-y-auto max-h-[50vh]">
               {visiblePages.map(({ page: p, globalIdx }, localIdx) => {
                 const isActive = globalIdx === currentPage;
-                const pageElementCount = safeElements.filter(
-                  (el) =>
-                    el.type !== 'page_meta' &&
-                    (() => {
-                      try {
-                        const d = JSON.parse(el.data);
-                        if (activeSegmentId && d.segmentId && d.segmentId !== activeSegmentId) return false;
-                        return (d.page ?? 0) === globalIdx || d.pageId === p.id;
-                      } catch {
-                        return globalIdx === 0;
-                      }
-                    })(),
+                const pageElementCount = safeElements.filter((el) =>
+                  isElementVisibleOnPage(el, p, globalIdx, activeSegmentId),
                 ).length;
 
                 return (
