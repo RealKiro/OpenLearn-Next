@@ -58,6 +58,62 @@ describe('FrontendAPIService', () => {
     expect(fetch).toHaveBeenCalledWith('/api/test/1', expect.objectContaining({ method: 'DELETE' }));
   });
 
+  it('透传 HTTP 状态码与业务错误码（此前只返回响应 body）', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      status: 403,
+      json: () => Promise.resolve({ success: false, code: 'COMMAND_CAPABILITY_DENIED', error: 'denied' }),
+    });
+
+    const result = await api.post('/api/plugins/x/sandbox-command', { type: 'x.y' });
+    expect(result).toEqual({
+      success: false,
+      code: 'COMMAND_CAPABILITY_DENIED',
+      error: 'denied',
+      status: 403,
+    });
+  });
+
+  it('对象信封无同名字段时附加 HTTP 状态码', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      status: 200,
+      json: () => Promise.resolve({ success: true, result: { ok: true } }),
+    });
+
+    const result = await api.get('/api/test');
+    expect(result).toEqual({ success: true, result: { ok: true }, status: 200 });
+  });
+
+  it('不覆盖业务 status 字段（如插件状态 / 数据库健康状态）', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      status: 200,
+      json: () => Promise.resolve({ success: true, installed: true, status: 'active' }),
+    });
+
+    const result = await api.get('/api/plugins/by-manifest/ext-demo');
+    expect(result).toEqual({ success: true, installed: true, status: 'active' });
+  });
+
+  it('数组响应保持数组，不被对象展开破坏', async () => {
+    const rows = [{ id: 1 }, { id: 2 }];
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      status: 200,
+      json: () => Promise.resolve(rows),
+    });
+
+    const result = await api.get('/api/classes/c1/students');
+    expect(Array.isArray(result)).toBe(true);
+    expect(result).toEqual(rows);
+  });
+
+  it('原始值响应保持原样', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      status: 200,
+      json: () => Promise.resolve('ok'),
+    });
+
+    await expect(api.get('/api/raw')).resolves.toBe('ok');
+  });
+
   it('returns error object on network failure', async () => {
     globalThis.fetch = vi.fn().mockRejectedValue(new Error('Network error'));
 
