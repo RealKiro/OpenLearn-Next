@@ -535,6 +535,8 @@ export type AnyExtensionSlot = ExtensionSlot | AnchorSlot | (string & {});
 | **`FloatingOverlay`（视口浮层 / HUD / 抽屉）**           | 悬浮于当前视口之上的辅助窗口，与主工作区（白板/课件）处于并列 DOM 树（如 `App.tsx` 的横向 Flex 容器 `flex h-screen`） | `student.classroom.overlay`<br/>`stage.display.overlay`<br/>`student.quick_actions.fab`           | • **铁律约束**：**严禁**写撑满整行/整列的块级面板（如 `w-full h-full`、`flex-1`）！作为 Flex Item 会将并列的主白板工作区挤占至 0 宽度（恶性 Bug：“学生端一弹浮层，白板就消失了”）。<br/>• **规范**：**必须**使用固定定位（`position: fixed`，如 `fixed right-4 bottom-4 z-50`），彻底脱离常规 Flex 流。<br/>• **多插件避让**：同槽位挂载多个插件时，视图应设计为收起态/小浮标，提供展开/拖拽避让。 |
 | **`ActionItem` / `Badge` / `Toolbar`（行内工具与徽章）** | 行内或工具栏 Flex 容器内部的小型操作按钮、指示徽章或胶囊                                                              | `classroom.topbar.action`<br/>`header.action`<br/>`course.card.badge`<br/>`editor.segment.action` | • **规范**：保持紧凑内联尺寸（如 `h-8 px-2 flex items-center`），避免破坏工具栏高度与折行。                                                                                                                                                                                                                                                                                                        |
 
+> **白板布局与槽位的关系（IKVM1N）**：白板工具栏、分页器、大纲抽屉与属性检查器的容器层停靠位置可由主题包 `layouts.whiteboard` 声明（见 [`docs/architecture/theming-system.md`](../architecture/theming-system.md) §6.2.1），可选值为工具栏 `top / left / floating`、分页条 `top / bottom / hidden`、大纲 `overlay / docked`、属性栏 `side / bottom / hidden`。槽位名称、`slotProps` 与挂载点均不随布局键改变；插件视图不得假定自己固定出现在顶部或右侧，应保持紧凑内联尺寸并让宿主容器决定方向。
+
 ### 1.1.2 浮层页面高度通信契约（window.OpenLearnPluginBridge.ui.resize）
 
 沙箱视图（`view`）运行在独立的不透明源 `<iframe>` 中，宿主无法直接根据 iframe 内部 DOM 树计算其自适应高度。为了防止浮层内容出现截断或内外双重滚动条，浮层视图必须遵循如下高度伸缩契约：

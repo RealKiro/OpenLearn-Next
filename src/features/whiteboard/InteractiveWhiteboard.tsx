@@ -104,6 +104,7 @@ import { useWhiteboardDrop } from './hooks/useWhiteboardDrop';
 import { fullscreenRendererRegistry } from './fullscreen/FullscreenRendererRegistry';
 import { QuizFullscreenView } from './fullscreen/QuizFullscreenView';
 import { WhiteboardEventPanel, useWhiteboardEventListener } from './events';
+import { resolveWhiteboardThemeLayout } from './core/view-model';
 import { paletteItemRegistry } from '../teacher/lesson-editor/palette-item-registry';
 
 /**
@@ -338,6 +339,9 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
     }, [currentGlobalTheme]);
     const themeTokens = themeManager.getTokens();
     const isDarkCanvas = currentGlobalTheme === 'dark' || currentGlobalTheme === 'chalkboard';
+    // 主题声明式白板布局：容器层排布/显隐的唯一判定入口（纯函数）
+    const themeWhiteboardLayout = useThemeStore((s) => s.resolvedLayouts.whiteboard);
+    const layoutPlan = resolveWhiteboardThemeLayout(themeWhiteboardLayout);
 
     // 订阅插件系统注册的白板自定义图元渲染器扩展 (whiteboard.renderer)
     const whiteboardRenderers = usePluginHostStore((s) => s.extensionPoints.get('whiteboard.renderer'));
@@ -403,7 +407,15 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       setDialog,
     });
 
-    const [showGrid, setShowGrid] = useState(true);
+    // 主题仅提供网格默认值；用户手动切换后以本地覆盖为准（显式派生，不依赖 effect 顺序）
+    const [gridOverride, setGridOverride] = useState<boolean | null>(null);
+    const showGrid = gridOverride ?? layoutPlan.showGrid;
+    const setShowGrid = useCallback<React.Dispatch<React.SetStateAction<boolean>>>(
+      (value) => {
+        setGridOverride((prev) => (typeof value === 'function' ? value(prev ?? layoutPlan.showGrid) : value));
+      },
+      [layoutPlan.showGrid],
+    );
     /** 平铺拖拽互换目标组件 ID（用于视觉指示与松手交换） */
     const [dragOverTileId, setDragOverTileId] = useState<string | null>(null);
     const dragOverTileIdRef = useRef<string | null>(null);
@@ -3841,423 +3853,44 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       '--wb-density'?: string;
     };
 
-    return (
-      <div className="flex-1 flex flex-row min-h-0 overflow-hidden bg-app">
-        <div
-          className="flex-1 flex flex-col min-h-0 bg-app relative min-w-0"
-          onDragOver={handleWhiteboardDragOver}
-          onDragEnter={handleWhiteboardDragEnter}
-          onDrop={handleWhiteboardDrop}
-        >
-          {canvasReadOnlyPolicy.toolbarVisible && (
-            <WhiteboardToolbar
-              tool={tool}
-              setTool={setTool}
-              setSelectedShapeId={setSelectedShapeId}
-              highlighterColor={highlighterColor}
-              setHighlighterColor={setHighlighterColor}
-              onElementAdd={onElementAdd}
-              currentPage={currentPage}
-              currentPageId={pages[currentPage]?.id}
-              activeSegmentId={activeSegmentId}
-              lessonId={lessonId}
-              safeElements={safeElements}
-              selectedShapeId={selectedShapeId}
-              showGrid={showGrid}
-              setShowGrid={setShowGrid}
-              autoTileEnabled={autoTileEnabled}
-              onToggleAutoTile={handleToggleAutoTileWithTransition}
-              readOnly={readOnly}
-              userRole={userRole}
-              isSyncing={isSyncing}
-              setIsSyncing={setIsSyncing}
-              handleClearBoard={handleClearBoard}
-              handleResetBoard={handleResetBoard}
-              handleElementDelete={handleElementDelete}
-              setDialog={setDialog}
-              setDialogInput={setDialogInput}
-              onRefresh={onRefresh}
-              classroomTools={classroomTools}
-              onExecuteTool={onExecuteTool}
-              toolbarExtras={toolbarExtras}
-            />
-          )}
+    const toolbarNode = canvasReadOnlyPolicy.toolbarVisible ? (
+      <WhiteboardToolbar
+        tool={tool}
+        setTool={setTool}
+        setSelectedShapeId={setSelectedShapeId}
+        highlighterColor={highlighterColor}
+        setHighlighterColor={setHighlighterColor}
+        onElementAdd={onElementAdd}
+        currentPage={currentPage}
+        currentPageId={pages[currentPage]?.id}
+        activeSegmentId={activeSegmentId}
+        lessonId={lessonId}
+        safeElements={safeElements}
+        selectedShapeId={selectedShapeId}
+        showGrid={showGrid}
+        setShowGrid={setShowGrid}
+        autoTileEnabled={autoTileEnabled}
+        onToggleAutoTile={handleToggleAutoTileWithTransition}
+        readOnly={readOnly}
+        userRole={userRole}
+        isSyncing={isSyncing}
+        setIsSyncing={setIsSyncing}
+        handleClearBoard={handleClearBoard}
+        handleResetBoard={handleResetBoard}
+        handleElementDelete={handleElementDelete}
+        setDialog={setDialog}
+        setDialogInput={setDialogInput}
+        onRefresh={onRefresh}
+        classroomTools={classroomTools}
+        onExecuteTool={onExecuteTool}
+        toolbarExtras={toolbarExtras}
+        position={layoutPlan.toolbar.position}
+        orientation={layoutPlan.toolbar.orientation}
+      />
+    ) : null;
 
-          <div
-            ref={containerRef}
-            data-testid="whiteboard-canvas-viewport"
-            data-wb-readonly={readOnly ? 'true' : 'false'}
-            data-wb-layout={autoTileEnabled ? 'tiled' : 'free'}
-            // overflow-auto：画布逻辑高度大于容器可视高度时由**本容器**出滚动条 ——
-            // 修复前这里是 overflow-hidden，溢出被裁掉且整条祖先链无可滚动容器，
-            // 画在下部的组件因此永远够不着（见 canvas-bounds.ts 的说明）。
-            className="wb-scoped-transition-root wb-canvas-scope flex-1 min-h-0 min-w-0 rounded-xl border border-theme/80 relative overflow-auto w-full shadow-inner transition-colors"
-            style={
-              {
-                backgroundImage: showGrid ? `radial-gradient(${themeTokens.gridDot} 1.2px, transparent 1.2px)` : 'none',
-                backgroundSize: '24px 24px',
-                backgroundColor: themeTokens.background,
-                '--wb-readonly': readOnly ? 'true' : 'false',
-                '--wb-layout': autoTileEnabled ? 'tiled' : 'free',
-                '--wb-density': readOnly ? 'compact' : 'comfortable',
-              } as WhiteboardScopeStyle
-            }
-            onDragOver={handleWhiteboardDragOver}
-            onDragEnter={handleWhiteboardDragEnter}
-            onDragLeave={handleWhiteboardDragLeave}
-            onDrop={async (e) => {
-              setIsDragOverBoard(false);
-              await handleWhiteboardDrop(e);
-            }}
-          >
-            {/*
-              流式占位：用画布逻辑尺寸撑开滚动范围。
-              只靠 absolute inset-0 的 Stage 计算 overflow 时，flex 子项的
-              min-height:auto 与滚动条占位会互相反馈，滚动条可能反复显隐。
-            */}
-            <div
-              data-testid="whiteboard-stage-sizer"
-              aria-hidden="true"
-              className="pointer-events-none"
-              style={{ width: canvasSize.width, height: canvasSize.height }}
-            />
-            {/* Drag dropzone hover hint */}
-            {isDragOverBoard && (
-              <div className="absolute inset-0 border-2 border-dashed border-indigo-500 bg-indigo-500/10 backdrop-blur-[2px] rounded-2xl flex flex-col items-center justify-center text-indigo-600 font-bold text-sm z-30 animate-in fade-in pointer-events-none">
-                <Plus size={32} className="mb-2 text-indigo-600 animate-bounce" />
-                <span>释放鼠标将组件放入当前白板页面</span>
-              </div>
-            )}
-
-            {/* Empty state hint */}
-            <WhiteboardEmptyState
-              isVisible={
-                filterCurrentPageElements(safeElements, currentPage, pages, activeSegmentId).length === 0 &&
-                !effectiveFullscreenElementId &&
-                !browserFullscreenElementId
-              }
-            />
-
-            <div
-              data-testid="whiteboard-stage-host"
-              // 这层是画布内容的实际承载者。**不能带 overflow-hidden**：
-              // 画布逻辑高度可能大于容器可视高度（见 canvas-bounds.ts），
-              // 裁掉溢出就等于把画在下部的组件永久藏起来。裁剪交给外层画布容器
-              // （overflow-auto）负责 —— 它才是滚动容器。
-              className="absolute inset-0 w-full h-full"
-              style={{ pointerEvents: isDragOverBoard ? 'none' : canvasReadOnlyPolicy.pointerEvents }}
-            >
-              <WhiteboardFullscreenOverlay
-                containerSize={containerSize}
-                browserFullscreenElementId={browserFullscreenElementId}
-                isRemoteBrowserFullscreen={isRemoteBrowserFullscreen}
-                isBrowserFullscreenDismissible={isBrowserFullscreenDismissible}
-                browserFullscreen={browserFullscreen}
-                effectiveFullscreenElementId={effectiveFullscreenElementId}
-                isRemoteFullscreen={isRemoteFullscreen}
-                isFullscreenDismissible={isFullscreenDismissible}
-                applyFullscreen={applyFullscreen}
-                safeElements={safeElements}
-                lessonId={lessonId}
-                readOnly={readOnly}
-                renderElement={renderElement}
-              >
-                <Stage
-                  width={canvasSize.width}
-                  height={canvasSize.height}
-                  onMouseDown={handleMouseDown}
-                  onMousemove={handleMouseMove}
-                  onMouseup={handleMouseUp}
-                  onContextMenu={(e) => {
-                    e.evt.preventDefault();
-                    const point = toCanvasPointFromEvent(e.evt.clientX, e.evt.clientY);
-                    if (point) {
-                      const { x, y } = point;
-
-                      const node = e.target;
-                      const targetId = node.id();
-
-                      if (targetId) {
-                        setSelectedShapeId(targetId);
-                        setContextMenu({
-                          x,
-                          y,
-                          elementId: targetId,
-                        });
-                      } else {
-                        setContextMenu({
-                          x,
-                          y,
-                        });
-                      }
-                    }
-                  }}
-                  ref={stageRef}
-                  // konva 用**内联** width/height 决定画布尺寸（内联优先于这两个 class，
-                  // 它们只在 konva 未写内联尺寸时兜底，避免画布塌成 0）
-                  className="w-full h-full cursor-crosshair"
-                >
-                  <Layer>
-                    {getCurrentPageElements().map((el) => renderElement(el))}
-                    {/* Show drawing in progress */}
-                    {renderActiveDrawing()}
-                    {/* Show remote drawings */}
-                    {renderRemoteDrawings()}
-                  </Layer>
-                </Stage>
-              </WhiteboardFullscreenOverlay>
-
-              {/* 自动平铺分割条交互层与预览框 */}
-              <WhiteboardTilingOverlay
-                autoTileEnabled={autoTileEnabled}
-                readOnly={readOnly}
-                tilingSplitters={tilingSplitters}
-                activeSplitterDrag={activeSplitterDrag}
-                activeDropZoneAction={activeDropZoneAction}
-                handleSplitterPointerDown={handleSplitterPointerDown}
-              />
-
-              {/* 原先此处会在选中组件上方浮出一层「类型 + 删除」的悬浮药丸，与组件
-                  标题栏自带的删除按钮功能重复，已移除。删除入口保留在标题栏、右键
-                  菜单与工具栏三处。 */}
-
-              {/* 选中图元浮动操作栏扩展槽 (whiteboard.selection.toolbar) */}
-              {selectedToolbarEl && selectedToolbarData && selectedToolbarPos && (
-                <div
-                  data-testid="whiteboard-selection-toolbar"
-                  style={{
-                    left: `${selectedToolbarPos.left}px`,
-                    top: `${selectedToolbarPos.top}px`,
-                    pointerEvents: 'auto',
-                  }}
-                  className="empty:hidden absolute z-30 flex items-center gap-1 bg-surface/95 backdrop-blur-md border border-theme rounded-xl shadow-lg px-1.5 py-1 text-main"
-                  onClick={(e) => e.stopPropagation()}
-                  onPointerDown={(e) => e.stopPropagation()}
-                >
-                  <ExtensionPointRenderer
-                    slot="whiteboard.selection.toolbar"
-                    slotProps={{
-                      element: selectedToolbarEl,
-                      elementId: selectedToolbarEl.id,
-                      elementType: selectedToolbarEl.type,
-                      data: selectedToolbarData,
-                      lessonId,
-                      classId,
-                      readOnly,
-                      userRole,
-                      onElementUpdate,
-                      onOpenProperties: () => setActivePropertiesElementId(selectedToolbarEl.id),
-                      onDelete: handleElementDelete,
-                    }}
-                  />
-                </div>
-              )}
-
-              {/* Elegant Right-Click Context Menu */}
-              {canvasReadOnlyPolicy.contextMenuEnabled && contextMenu && clampedContextMenuPos && (
-                <div
-                  style={{
-                    left: `${clampedContextMenuPos.left}px`,
-                    top: `${clampedContextMenuPos.top}px`,
-                    pointerEvents: 'auto',
-                  }}
-                  className="absolute bg-surface rounded-lg shadow-2xl border border-theme py-1.5 w-44 z-40 font-sans text-sm animate-in fade-in zoom-in-95 duration-100 text-main"
-                  onClick={(e) => e.stopPropagation()}
-                  onContextMenu={(e) => e.preventDefault()}
-                >
-                  {contextMenu.elementId ? (
-                    <>
-                      <div className="px-3 py-1 text-xs text-muted font-bold uppercase tracking-wider select-none">
-                        组件选项
-                      </div>
-                      <button
-                        onClick={() => {
-                          const elId = contextMenu.elementId;
-                          if (elId) {
-                            setSelectedShapeId(elId);
-                            setActivePropertiesElementId(elId);
-                          }
-                          setContextMenu(null);
-                        }}
-                        className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-main hover:bg-surface-secondary transition-colors text-xs font-semibold cursor-pointer"
-                      >
-                        <SlidersHorizontal size={14} />
-                        配置组件属性
-                      </button>
-                      <button
-                        onClick={() => {
-                          const elId = contextMenu.elementId;
-                          if (elId) {
-                            handleElementDelete(elId);
-                            if (selectedShapeId === elId) {
-                              setSelectedShapeId(null);
-                            }
-                          }
-                          setContextMenu(null);
-                        }}
-                        className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-rose-500 hover:bg-rose-500/10 transition-colors text-xs font-semibold cursor-pointer"
-                      >
-                        <Trash2 size={14} />
-                        删除此组件
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <div className="px-3 py-1 text-xs text-muted font-bold uppercase tracking-wider select-none">
-                        白板操作
-                      </div>
-                      <button
-                        onClick={() => {
-                          setTool('cursor');
-                          setContextMenu(null);
-                        }}
-                        className={`w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium hover:bg-surface-secondary transition-colors cursor-pointer ${tool === 'cursor' ? 'text-primary-theme' : 'text-main'}`}
-                      >
-                        <MousePointer2 size={14} />
-                        选择工具 (Cursor)
-                      </button>
-                      <button
-                        onClick={() => {
-                          setTool('pen');
-                          setContextMenu(null);
-                        }}
-                        className={`w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium hover:bg-surface-secondary transition-colors cursor-pointer ${tool === 'pen' ? 'text-primary-theme' : 'text-main'}`}
-                      >
-                        <PenTool size={14} />
-                        画笔工具 (Pen)
-                      </button>
-                      <button
-                        onClick={() => {
-                          setTool('highlighter');
-                          setContextMenu(null);
-                        }}
-                        className={`w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium hover:bg-surface-secondary transition-colors cursor-pointer ${tool === 'highlighter' ? 'text-primary-theme' : 'text-main'}`}
-                      >
-                        <Highlighter size={14} />
-                        高亮荧光笔 (Highlighter)
-                      </button>
-                      <button
-                        onClick={() => {
-                          setTool('rect');
-                          setContextMenu(null);
-                        }}
-                        className={`w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium hover:bg-surface-secondary transition-colors cursor-pointer ${tool === 'rect' ? 'text-primary-theme' : 'text-main'}`}
-                      >
-                        <Square size={14} />
-                        矩形工具 (Rectangle)
-                      </button>
-                      <button
-                        onClick={() => {
-                          setTool('circle');
-                          setContextMenu(null);
-                        }}
-                        className={`w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium hover:bg-surface-secondary transition-colors cursor-pointer ${tool === 'circle' ? 'text-primary-theme' : 'text-main'}`}
-                      >
-                        <CircleIcon size={14} />
-                        圆形工具 (Circle)
-                      </button>
-                      <button
-                        onClick={() => {
-                          setTool('text');
-                          setContextMenu(null);
-                        }}
-                        className={`w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium hover:bg-surface-secondary transition-colors cursor-pointer ${tool === 'text' ? 'text-primary-theme' : 'text-main'}`}
-                      >
-                        <Type size={14} />
-                        文本工具 (Text)
-                      </button>
-                    </>
-                  )}
-                  <div className="empty:hidden border-t border-theme mt-1 pt-1">
-                    <ExtensionPointRenderer
-                      slot="whiteboard.context_menu"
-                      slotProps={{
-                        target: contextMenu.elementId ? 'element' : 'canvas',
-                        element: contextMenuElement,
-                        elementId: contextMenu.elementId ?? null,
-                        elementType: contextMenuElement?.type ?? null,
-                        data: contextMenuData,
-                        point: { x: contextMenu.x, y: contextMenu.y },
-                        lessonId,
-                        classId,
-                        readOnly,
-                        userRole,
-                        onElementUpdate,
-                        onClose: () => setContextMenu(null),
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* 白板画布动态可拖拽任务卡片扩展 */}
-              <div
-                className="absolute inset-0 pointer-events-none z-20 overflow-hidden"
-                inert={isFullscreenActive ? true : undefined}
-              >
-                <ExtensionPointRenderer
-                  slot="whiteboard.canvas.widget"
-                  slotProps={{ lessonId, classId, userRole, readOnly }}
-                />
-              </div>
-
-              {/* 白板主画板左下角活跃插件悬浮坞扩展 */}
-              <div
-                className="absolute bottom-4 left-4 z-30 pointer-events-auto flex items-center gap-2"
-                inert={isFullscreenActive ? true : undefined}
-              >
-                <ExtensionPointRenderer
-                  slot="whiteboard.dock.plugin"
-                  slotProps={{ lessonId, classId, userRole, readOnly }}
-                />
-              </div>
-            </div>
-            {canvasReadOnlyPolicy.pageBarVisible && !hidePageBar && (
-              <div inert={isFullscreenActive ? true : undefined}>
-                <WhiteboardPageBar
-                  pages={pages}
-                  currentPage={currentPage}
-                  activeSegmentId={activeSegmentId}
-                  showPageDrawer={showPageDrawer}
-                  setShowPageDrawer={setShowPageDrawer}
-                  editingPageIdx={editingPageIdx}
-                  setEditingPageIdx={setEditingPageIdx}
-                  editingPageTitle={editingPageTitle}
-                  setEditingPageTitle={setEditingPageTitle}
-                  activeMenuPageIdx={activeMenuPageIdx}
-                  setActiveMenuPageIdx={setActiveMenuPageIdx}
-                  safeElements={safeElements}
-                  handleSwitchPage={handleSwitchPageWithTransition}
-                  handleRenamePage={handleRenamePage}
-                  handleDuplicatePage={handleDuplicatePage}
-                  handleMovePage={handleMovePage}
-                  handleDeletePage={handleDeletePage}
-                  handleAddPage={handleAddPage}
-                />
-              </div>
-            )}
-          </div>
-
-          <WhiteboardDialog
-            dialog={dialog}
-            dialogInput={dialogInput}
-            setDialogInput={setDialogInput}
-            setDialog={setDialog}
-          />
-
-          {assignmentDialogId && (
-            <AssignmentSubmitDialog
-              assignmentId={assignmentDialogId}
-              onClose={() => setAssignmentDialogId(null)}
-              lang="zh"
-            />
-          )}
-        </div>
-
-        {/* Whiteboard event stream debug panel — only visible to teachers (and dev). */}
-        {userRole === 'teacher' && lessonId && <WhiteboardEventPanel lessonId={lessonId} defaultCollapsed />}
-
-        {/* 注入右侧属性编辑器侧边栏 */}
+    const propertiesSidebarNode =
+      layoutPlan.propertyPanel === 'hidden' ? null : (
         <WhiteboardPropertiesSidebar
           isEditMode={isEditMode}
           selectedShapeId={selectedShapeId}
@@ -4284,7 +3917,413 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
           handleRemoveOption={handleRemoveOption}
           handleOptionChangeLocal={handleOptionChangeLocal}
           handleOptionBlur={handleOptionBlur}
+          layout={layoutPlan.propertyPanel === 'bottom' ? 'bottom' : 'side'}
         />
+      );
+
+    return (
+      <div
+        className="flex-1 flex flex-col min-h-0 overflow-hidden bg-app"
+        data-wb-theme-toolbar={layoutPlan.toolbar.position}
+        data-wb-property-panel={layoutPlan.propertyPanel}
+        data-wb-grid={showGrid ? 'on' : 'off'}
+      >
+        <div className="flex-1 flex flex-row min-h-0 min-w-0">
+          {layoutPlan.toolbar.position === 'left' && toolbarNode}
+          <div
+            className="flex-1 flex flex-col min-h-0 bg-app relative min-w-0"
+            onDragOver={handleWhiteboardDragOver}
+            onDragEnter={handleWhiteboardDragEnter}
+            onDrop={handleWhiteboardDrop}
+          >
+            {layoutPlan.toolbar.position !== 'left' && toolbarNode}
+
+            <div
+              ref={containerRef}
+              data-testid="whiteboard-canvas-viewport"
+              data-wb-readonly={readOnly ? 'true' : 'false'}
+              data-wb-layout={autoTileEnabled ? 'tiled' : 'free'}
+              // overflow-auto：画布逻辑高度大于容器可视高度时由**本容器**出滚动条 ——
+              // 修复前这里是 overflow-hidden，溢出被裁掉且整条祖先链无可滚动容器，
+              // 画在下部的组件因此永远够不着（见 canvas-bounds.ts 的说明）。
+              className="wb-scoped-transition-root wb-canvas-scope flex-1 min-h-0 min-w-0 rounded-xl border border-theme/80 relative overflow-auto w-full shadow-inner transition-colors"
+              style={
+                {
+                  backgroundImage: showGrid
+                    ? `radial-gradient(${themeTokens.gridDot} 1.2px, transparent 1.2px)`
+                    : 'none',
+                  backgroundSize: '24px 24px',
+                  backgroundColor: themeTokens.background,
+                  '--wb-readonly': readOnly ? 'true' : 'false',
+                  '--wb-layout': autoTileEnabled ? 'tiled' : 'free',
+                  '--wb-density': readOnly ? 'compact' : 'comfortable',
+                } as WhiteboardScopeStyle
+              }
+              onDragOver={handleWhiteboardDragOver}
+              onDragEnter={handleWhiteboardDragEnter}
+              onDragLeave={handleWhiteboardDragLeave}
+              onDrop={async (e) => {
+                setIsDragOverBoard(false);
+                await handleWhiteboardDrop(e);
+              }}
+            >
+              {/*
+              流式占位：用画布逻辑尺寸撑开滚动范围。
+              只靠 absolute inset-0 的 Stage 计算 overflow 时，flex 子项的
+              min-height:auto 与滚动条占位会互相反馈，滚动条可能反复显隐。
+            */}
+              <div
+                data-testid="whiteboard-stage-sizer"
+                aria-hidden="true"
+                className="pointer-events-none"
+                style={{ width: canvasSize.width, height: canvasSize.height }}
+              />
+              {/* Drag dropzone hover hint */}
+              {isDragOverBoard && (
+                <div className="absolute inset-0 border-2 border-dashed border-indigo-500 bg-indigo-500/10 backdrop-blur-[2px] rounded-2xl flex flex-col items-center justify-center text-indigo-600 font-bold text-sm z-30 animate-in fade-in pointer-events-none">
+                  <Plus size={32} className="mb-2 text-indigo-600 animate-bounce" />
+                  <span>释放鼠标将组件放入当前白板页面</span>
+                </div>
+              )}
+
+              {/* Empty state hint */}
+              <WhiteboardEmptyState
+                isVisible={
+                  filterCurrentPageElements(safeElements, currentPage, pages, activeSegmentId).length === 0 &&
+                  !effectiveFullscreenElementId &&
+                  !browserFullscreenElementId
+                }
+              />
+
+              <div
+                data-testid="whiteboard-stage-host"
+                // 这层是画布内容的实际承载者。**不能带 overflow-hidden**：
+                // 画布逻辑高度可能大于容器可视高度（见 canvas-bounds.ts），
+                // 裁掉溢出就等于把画在下部的组件永久藏起来。裁剪交给外层画布容器
+                // （overflow-auto）负责 —— 它才是滚动容器。
+                className="absolute inset-0 w-full h-full"
+                style={{ pointerEvents: isDragOverBoard ? 'none' : canvasReadOnlyPolicy.pointerEvents }}
+              >
+                <WhiteboardFullscreenOverlay
+                  containerSize={containerSize}
+                  browserFullscreenElementId={browserFullscreenElementId}
+                  isRemoteBrowserFullscreen={isRemoteBrowserFullscreen}
+                  isBrowserFullscreenDismissible={isBrowserFullscreenDismissible}
+                  browserFullscreen={browserFullscreen}
+                  effectiveFullscreenElementId={effectiveFullscreenElementId}
+                  isRemoteFullscreen={isRemoteFullscreen}
+                  isFullscreenDismissible={isFullscreenDismissible}
+                  applyFullscreen={applyFullscreen}
+                  safeElements={safeElements}
+                  lessonId={lessonId}
+                  readOnly={readOnly}
+                  renderElement={renderElement}
+                >
+                  <Stage
+                    width={canvasSize.width}
+                    height={canvasSize.height}
+                    onMouseDown={handleMouseDown}
+                    onMousemove={handleMouseMove}
+                    onMouseup={handleMouseUp}
+                    onContextMenu={(e) => {
+                      e.evt.preventDefault();
+                      const point = toCanvasPointFromEvent(e.evt.clientX, e.evt.clientY);
+                      if (point) {
+                        const { x, y } = point;
+
+                        const node = e.target;
+                        const targetId = node.id();
+
+                        if (targetId) {
+                          setSelectedShapeId(targetId);
+                          setContextMenu({
+                            x,
+                            y,
+                            elementId: targetId,
+                          });
+                        } else {
+                          setContextMenu({
+                            x,
+                            y,
+                          });
+                        }
+                      }
+                    }}
+                    ref={stageRef}
+                    // konva 用**内联** width/height 决定画布尺寸（内联优先于这两个 class，
+                    // 它们只在 konva 未写内联尺寸时兜底，避免画布塌成 0）
+                    className="w-full h-full cursor-crosshair"
+                  >
+                    <Layer>
+                      {getCurrentPageElements().map((el) => renderElement(el))}
+                      {/* Show drawing in progress */}
+                      {renderActiveDrawing()}
+                      {/* Show remote drawings */}
+                      {renderRemoteDrawings()}
+                    </Layer>
+                  </Stage>
+                </WhiteboardFullscreenOverlay>
+
+                {/* 自动平铺分割条交互层与预览框 */}
+                <WhiteboardTilingOverlay
+                  autoTileEnabled={autoTileEnabled}
+                  readOnly={readOnly}
+                  tilingSplitters={tilingSplitters}
+                  activeSplitterDrag={activeSplitterDrag}
+                  activeDropZoneAction={activeDropZoneAction}
+                  handleSplitterPointerDown={handleSplitterPointerDown}
+                />
+
+                {/* 原先此处会在选中组件上方浮出一层「类型 + 删除」的悬浮药丸，与组件
+                  标题栏自带的删除按钮功能重复，已移除。删除入口保留在标题栏、右键
+                  菜单与工具栏三处。 */}
+
+                {/* 选中图元浮动操作栏扩展槽 (whiteboard.selection.toolbar) */}
+                {selectedToolbarEl && selectedToolbarData && selectedToolbarPos && (
+                  <div
+                    data-testid="whiteboard-selection-toolbar"
+                    style={{
+                      left: `${selectedToolbarPos.left}px`,
+                      top: `${selectedToolbarPos.top}px`,
+                      pointerEvents: 'auto',
+                    }}
+                    className="empty:hidden absolute z-30 flex items-center gap-1 bg-surface/95 backdrop-blur-md border border-theme rounded-xl shadow-lg px-1.5 py-1 text-main"
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    <ExtensionPointRenderer
+                      slot="whiteboard.selection.toolbar"
+                      slotProps={{
+                        element: selectedToolbarEl,
+                        elementId: selectedToolbarEl.id,
+                        elementType: selectedToolbarEl.type,
+                        data: selectedToolbarData,
+                        lessonId,
+                        classId,
+                        readOnly,
+                        userRole,
+                        onElementUpdate,
+                        onOpenProperties: () => setActivePropertiesElementId(selectedToolbarEl.id),
+                        onDelete: handleElementDelete,
+                      }}
+                    />
+                  </div>
+                )}
+
+                {/* Elegant Right-Click Context Menu */}
+                {canvasReadOnlyPolicy.contextMenuEnabled && contextMenu && clampedContextMenuPos && (
+                  <div
+                    style={{
+                      left: `${clampedContextMenuPos.left}px`,
+                      top: `${clampedContextMenuPos.top}px`,
+                      pointerEvents: 'auto',
+                    }}
+                    className="absolute bg-surface rounded-lg shadow-2xl border border-theme py-1.5 w-44 z-40 font-sans text-sm animate-in fade-in zoom-in-95 duration-100 text-main"
+                    onClick={(e) => e.stopPropagation()}
+                    onContextMenu={(e) => e.preventDefault()}
+                  >
+                    {contextMenu.elementId ? (
+                      <>
+                        <div className="px-3 py-1 text-xs text-muted font-bold uppercase tracking-wider select-none">
+                          组件选项
+                        </div>
+                        <button
+                          onClick={() => {
+                            const elId = contextMenu.elementId;
+                            if (elId) {
+                              setSelectedShapeId(elId);
+                              setActivePropertiesElementId(elId);
+                            }
+                            setContextMenu(null);
+                          }}
+                          className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-main hover:bg-surface-secondary transition-colors text-xs font-semibold cursor-pointer"
+                        >
+                          <SlidersHorizontal size={14} />
+                          配置组件属性
+                        </button>
+                        <button
+                          onClick={() => {
+                            const elId = contextMenu.elementId;
+                            if (elId) {
+                              handleElementDelete(elId);
+                              if (selectedShapeId === elId) {
+                                setSelectedShapeId(null);
+                              }
+                            }
+                            setContextMenu(null);
+                          }}
+                          className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-rose-500 hover:bg-rose-500/10 transition-colors text-xs font-semibold cursor-pointer"
+                        >
+                          <Trash2 size={14} />
+                          删除此组件
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <div className="px-3 py-1 text-xs text-muted font-bold uppercase tracking-wider select-none">
+                          白板操作
+                        </div>
+                        <button
+                          onClick={() => {
+                            setTool('cursor');
+                            setContextMenu(null);
+                          }}
+                          className={`w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium hover:bg-surface-secondary transition-colors cursor-pointer ${tool === 'cursor' ? 'text-primary-theme' : 'text-main'}`}
+                        >
+                          <MousePointer2 size={14} />
+                          选择工具 (Cursor)
+                        </button>
+                        <button
+                          onClick={() => {
+                            setTool('pen');
+                            setContextMenu(null);
+                          }}
+                          className={`w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium hover:bg-surface-secondary transition-colors cursor-pointer ${tool === 'pen' ? 'text-primary-theme' : 'text-main'}`}
+                        >
+                          <PenTool size={14} />
+                          画笔工具 (Pen)
+                        </button>
+                        <button
+                          onClick={() => {
+                            setTool('highlighter');
+                            setContextMenu(null);
+                          }}
+                          className={`w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium hover:bg-surface-secondary transition-colors cursor-pointer ${tool === 'highlighter' ? 'text-primary-theme' : 'text-main'}`}
+                        >
+                          <Highlighter size={14} />
+                          高亮荧光笔 (Highlighter)
+                        </button>
+                        <button
+                          onClick={() => {
+                            setTool('rect');
+                            setContextMenu(null);
+                          }}
+                          className={`w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium hover:bg-surface-secondary transition-colors cursor-pointer ${tool === 'rect' ? 'text-primary-theme' : 'text-main'}`}
+                        >
+                          <Square size={14} />
+                          矩形工具 (Rectangle)
+                        </button>
+                        <button
+                          onClick={() => {
+                            setTool('circle');
+                            setContextMenu(null);
+                          }}
+                          className={`w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium hover:bg-surface-secondary transition-colors cursor-pointer ${tool === 'circle' ? 'text-primary-theme' : 'text-main'}`}
+                        >
+                          <CircleIcon size={14} />
+                          圆形工具 (Circle)
+                        </button>
+                        <button
+                          onClick={() => {
+                            setTool('text');
+                            setContextMenu(null);
+                          }}
+                          className={`w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium hover:bg-surface-secondary transition-colors cursor-pointer ${tool === 'text' ? 'text-primary-theme' : 'text-main'}`}
+                        >
+                          <Type size={14} />
+                          文本工具 (Text)
+                        </button>
+                      </>
+                    )}
+                    <div className="empty:hidden border-t border-theme mt-1 pt-1">
+                      <ExtensionPointRenderer
+                        slot="whiteboard.context_menu"
+                        slotProps={{
+                          target: contextMenu.elementId ? 'element' : 'canvas',
+                          element: contextMenuElement,
+                          elementId: contextMenu.elementId ?? null,
+                          elementType: contextMenuElement?.type ?? null,
+                          data: contextMenuData,
+                          point: { x: contextMenu.x, y: contextMenu.y },
+                          lessonId,
+                          classId,
+                          readOnly,
+                          userRole,
+                          onElementUpdate,
+                          onClose: () => setContextMenu(null),
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* 白板画布动态可拖拽任务卡片扩展 */}
+                <div
+                  className="absolute inset-0 pointer-events-none z-20 overflow-hidden"
+                  inert={isFullscreenActive ? true : undefined}
+                >
+                  <ExtensionPointRenderer
+                    slot="whiteboard.canvas.widget"
+                    slotProps={{ lessonId, classId, userRole, readOnly }}
+                  />
+                </div>
+
+                {/* 白板主画板左下角活跃插件悬浮坞扩展 */}
+                <div
+                  className="absolute bottom-4 left-4 z-30 pointer-events-auto flex items-center gap-2"
+                  inert={isFullscreenActive ? true : undefined}
+                >
+                  <ExtensionPointRenderer
+                    slot="whiteboard.dock.plugin"
+                    slotProps={{ lessonId, classId, userRole, readOnly }}
+                  />
+                </div>
+              </div>
+              {canvasReadOnlyPolicy.pageBarVisible && !hidePageBar && (
+                <div inert={isFullscreenActive ? true : undefined}>
+                  <WhiteboardPageBar
+                    pages={pages}
+                    currentPage={currentPage}
+                    activeSegmentId={activeSegmentId}
+                    showPageDrawer={showPageDrawer}
+                    setShowPageDrawer={setShowPageDrawer}
+                    editingPageIdx={editingPageIdx}
+                    setEditingPageIdx={setEditingPageIdx}
+                    editingPageTitle={editingPageTitle}
+                    setEditingPageTitle={setEditingPageTitle}
+                    activeMenuPageIdx={activeMenuPageIdx}
+                    setActiveMenuPageIdx={setActiveMenuPageIdx}
+                    safeElements={safeElements}
+                    handleSwitchPage={handleSwitchPageWithTransition}
+                    handleRenamePage={handleRenamePage}
+                    handleDuplicatePage={handleDuplicatePage}
+                    handleMovePage={handleMovePage}
+                    handleDeletePage={handleDeletePage}
+                    handleAddPage={handleAddPage}
+                    position={layoutPlan.pageBar.position}
+                    avoidFloatingToolbar={layoutPlan.pageBar.avoidFloatingToolbar}
+                    drawerMode={layoutPlan.outlineDrawer}
+                    showMinimap={layoutPlan.showMinimap}
+                  />
+                </div>
+              )}
+            </div>
+
+            <WhiteboardDialog
+              dialog={dialog}
+              dialogInput={dialogInput}
+              setDialogInput={setDialogInput}
+              setDialog={setDialog}
+            />
+
+            {assignmentDialogId && (
+              <AssignmentSubmitDialog
+                assignmentId={assignmentDialogId}
+                onClose={() => setAssignmentDialogId(null)}
+                lang="zh"
+              />
+            )}
+          </div>
+
+          {/* Whiteboard event stream debug panel — only visible to teachers (and dev). */}
+          {userRole === 'teacher' && lessonId && <WhiteboardEventPanel lessonId={lessonId} defaultCollapsed />}
+
+          {/* 主题声明为右侧栏时，属性检查器与画布并排 */}
+          {layoutPlan.propertyPanel === 'side' && propertiesSidebarNode}
+        </div>
+
+        {/* 主题声明为底部横栏时，属性检查器移到画布下方 */}
+        {layoutPlan.propertyPanel === 'bottom' && propertiesSidebarNode}
       </div>
     );
   },

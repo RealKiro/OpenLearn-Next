@@ -63,6 +63,10 @@ export interface WhiteboardToolbarProps {
   onExecuteTool?: (tool: any) => void | Promise<void>;
   /** 宿主注入的工具栏附加内容（如课堂倒计时），渲染在右侧控制区最前。 */
   toolbarExtras?: React.ReactNode;
+  /** 主题声明的停靠位置：顶栏 / 左侧纵向轨道 / 画布内悬浮 */
+  position?: 'top' | 'left' | 'floating';
+  /** 左侧停靠时改为纵排，其余位置保持横排 */
+  orientation?: 'horizontal' | 'vertical';
 }
 
 export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = ({
@@ -95,6 +99,8 @@ export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = ({
   classroomTools = [],
   onExecuteTool,
   toolbarExtras,
+  position = 'top',
+  orientation = 'horizontal',
 }) => {
   // ── 课堂插件工具区（Popover + CSS Anchor Positioning，无支持时降级为 portal）──
   const uid = useId().replace(/:/g, '');
@@ -213,12 +219,29 @@ export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = ({
     )
   ) : null;
 
+  const isVertical = orientation === 'vertical';
+  const rootClass = isVertical
+    ? 'flex flex-col items-stretch gap-1 p-1 bg-surface/95 backdrop-blur-md border-r border-theme/80 shrink-0 font-sans select-none text-main max-h-full w-fit min-w-[52px] max-w-[240px] overflow-y-auto no-scrollbar'
+    : position === 'floating'
+      ? 'absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center justify-between gap-1.5 px-2 py-1 bg-surface/95 backdrop-blur-md border border-theme/80 rounded-full shadow-lg shrink-0 font-sans select-none text-main min-h-[38px] max-w-[calc(100%-1.5rem)] overflow-x-auto no-scrollbar'
+      : 'flex items-center justify-between gap-1.5 px-2 py-1 bg-surface/95 backdrop-blur-md border-b border-theme/80 shrink-0 font-sans select-none text-main min-h-[38px] overflow-x-auto no-scrollbar';
+  const mainGroupClass = isVertical
+    ? 'flex flex-col items-center gap-1.5 min-w-0 w-full'
+    : 'flex items-center gap-1.5 min-w-0';
+  const capsuleClass = isVertical
+    ? 'flex flex-col items-center gap-0.5 bg-surface-secondary/70 p-0.5 rounded-xl border border-theme/60 shrink-0 w-full'
+    : 'flex items-center gap-0.5 bg-surface-secondary/70 p-0.5 rounded-xl border border-theme/60 shrink-0';
+  const dividerClass = isVertical ? 'h-px w-3.5 bg-border-theme/60 my-0.5' : 'w-px h-3.5 bg-border-theme/60 mx-0.5';
+  const rightGroupClass = isVertical
+    ? 'flex flex-col items-center gap-1 shrink-0 mt-1 w-full'
+    : 'flex items-center gap-1 shrink-0 ml-auto';
+
   return (
-    <div className="flex items-center justify-between gap-1.5 px-2 py-1 bg-surface/95 backdrop-blur-md border-b border-theme/80 shrink-0 font-sans select-none text-main min-h-[38px] overflow-x-auto no-scrollbar">
+    <div className={rootClass} data-wb-toolbar-position={position} data-wb-toolbar-orientation={orientation}>
       {/* 左侧及中间主要工具集合 */}
-      <div className="flex items-center gap-1.5 min-w-0">
+      <div className={mainGroupClass}>
         {/* Group 1 & 2 & 3: 核心画笔与几何文字工具胶囊 */}
-        <div className="flex items-center gap-0.5 bg-surface-secondary/70 p-0.5 rounded-xl border border-theme/60 shrink-0">
+        <div className={capsuleClass}>
           {/* 选择工具 */}
           <button
             onClick={() => {
@@ -235,7 +258,7 @@ export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = ({
             <MousePointer2 size={14} />
           </button>
 
-          <div className="w-px h-3.5 bg-border-theme/60 mx-0.5" />
+          <div className={dividerClass} />
 
           {/* 画笔工具 */}
           <button
@@ -283,7 +306,7 @@ export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = ({
             </div>
           )}
 
-          <div className="w-px h-3.5 bg-border-theme/60 mx-0.5" />
+          <div className={dividerClass} />
 
           {/* 几何形状与文本 */}
           <button
@@ -318,7 +341,7 @@ export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = ({
         </div>
 
         {/* Group 4 & 5: 课件微组件插入区 */}
-        <div className="flex items-center gap-0.5 bg-surface-secondary/70 p-0.5 rounded-xl border border-theme/60 shrink-0">
+        <div className={capsuleClass}>
           <ExtensionPointRenderer slot="anchor:whiteboard-toolbar:presentation" placement="before" />
           <button
             onClick={() => {
@@ -462,7 +485,7 @@ export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = ({
           </button>
           <ExtensionPointRenderer slot="anchor:whiteboard-toolbar:courseware" placement="after" />
 
-          <div className="w-px h-3.5 bg-border-theme/60 mx-0.5" />
+          <div className={dividerClass} />
 
           <ExtensionPointRenderer slot="anchor:whiteboard-toolbar:rollcall" placement="before" />
           <button
@@ -501,7 +524,7 @@ export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = ({
         <ExtensionPointRenderer slot="classroom.tool" />
 
         {/* 插件工具区（原授课页底部「互动工具」面板，收敛为工具栏下拉） */}
-        <div className="flex items-center gap-0.5 bg-surface-secondary/70 p-0.5 rounded-xl border border-theme/60 shrink-0">
+        <div className={capsuleClass}>
           <button
             ref={pluginBtnRef}
             type="button"
@@ -568,7 +591,7 @@ export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = ({
       </div>
 
       {/* 右侧画布控制与状态 */}
-      <div className="flex items-center gap-1 shrink-0 ml-auto">
+      <div className={rightGroupClass}>
         {toolbarExtras}
         <ExtensionPointRenderer slot="anchor:whiteboard-toolbar:grid" placement="before" />
         <button

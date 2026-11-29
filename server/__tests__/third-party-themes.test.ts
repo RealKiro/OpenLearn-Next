@@ -170,6 +170,52 @@ describe('第三方主题包校验、目录共享、账号隔离与治理 (Issue
     const parsedExample = await parseAndValidateThemeZip(exampleZip, { platformVersion: '0.7.15' });
     expect(parsedExample.bundle.manifest.id).toBe('campus-atelier');
     expect(parsedExample.bundle.layouts.login.order).toEqual(['brand', 'auth-form', 'seed-hint']);
+    // 未声明 layouts.whiteboard 的主题必须解析为既有默认布局
+    expect(parsedExample.bundle.layouts.whiteboard).toEqual({
+      toolbarPosition: 'top',
+      pageBarPosition: 'top',
+      outlineDrawer: 'overlay',
+      propertyPanel: 'side',
+      showGrid: true,
+      showMinimap: true,
+    });
+
+    // 1a. 合法自定义白板布局必须完整透传到 bundle.layouts.whiteboard（防序列化/构建链路丢字段）
+    const customWbZip = await buildSampleZip({
+      layouts: {
+        whiteboard: {
+          toolbarPosition: 'left',
+          pageBarPosition: 'bottom',
+          outlineDrawer: 'docked',
+          propertyPanel: 'bottom',
+          showGrid: false,
+          showMinimap: false,
+        },
+      },
+    });
+    const parsedCustomWb = await parseAndValidateThemeZip(customWbZip);
+    expect(parsedCustomWb.bundle.layouts.whiteboard).toEqual({
+      toolbarPosition: 'left',
+      pageBarPosition: 'bottom',
+      outlineDrawer: 'docked',
+      propertyPanel: 'bottom',
+      showGrid: false,
+      showMinimap: false,
+    });
+
+    // 1b. Reject invalid layouts.whiteboard（枚举 / 未知字段 / 非对象）—— 安装期即拦截
+    const invalidWbZip = await buildSampleZip({
+      layouts: { whiteboard: { toolbarPosition: 'right' } } as unknown as ThemePackageManifest['layouts'],
+    });
+    await expect(parseAndValidateThemeZip(invalidWbZip)).rejects.toThrow(/toolbarPosition/);
+    const unknownWbKeyZip = await buildSampleZip({
+      layouts: { whiteboard: { toolbarPostion: 'left' } } as unknown as ThemePackageManifest['layouts'],
+    });
+    await expect(parseAndValidateThemeZip(unknownWbKeyZip)).rejects.toThrow(/未知字段/);
+    const nonObjectWbZip = await buildSampleZip({
+      layouts: { whiteboard: 'left' } as unknown as ThemePackageManifest['layouts'],
+    });
+    await expect(parseAndValidateThemeZip(nonObjectWbZip)).rejects.toThrow(/必须是对象/);
 
     // 2. Reject executable / script files
     const scriptZip = new JSZip();

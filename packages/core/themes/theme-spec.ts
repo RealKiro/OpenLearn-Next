@@ -46,6 +46,30 @@ export interface ThemeAppearanceSpec {
   backgroundImage?: string;
 }
 
+/**
+ * 白板容器层布局：只描述 DOM 外壳的排布与显隐，
+ * 不触碰 Konva 画布内的图元渲染（图元排布仍由宿主数据负责）。
+ */
+export type WhiteboardToolbarPosition = 'top' | 'left' | 'floating';
+export type WhiteboardPageBarPosition = 'top' | 'bottom' | 'hidden';
+export type WhiteboardOutlineDrawerMode = 'overlay' | 'docked';
+export type WhiteboardPropertyPanelPosition = 'side' | 'bottom' | 'hidden';
+
+export interface WhiteboardLayoutSpec {
+  /** 悬浮工具栏停靠位置，缺省 `top`（现有顶栏） */
+  toolbarPosition?: WhiteboardToolbarPosition;
+  /** 分页胶囊位置；`hidden` 仅收起完整分页条，仍保留最小翻页控件 */
+  pageBarPosition?: WhiteboardPageBarPosition;
+  /** 页面大纲形态：`overlay` 为底部浮层（现有），`docked` 为左侧无遮罩面板（按大纲按钮开合） */
+  outlineDrawer?: WhiteboardOutlineDrawerMode;
+  /** 属性检查器位置；`hidden` 不渲染 */
+  propertyPanel?: WhiteboardPropertyPanelPosition;
+  /** 画布网格点背景默认显隐 */
+  showGrid?: boolean;
+  /** 页面大纲中的缩略图预览是否显示 */
+  showMinimap?: boolean;
+}
+
 export interface ThemeLayoutsSpec {
   login?: {
     arrangement?: LoginArrangement;
@@ -65,6 +89,7 @@ export interface ThemeLayoutsSpec {
     navStyle?: AdminNavStyle;
     sectionOrder?: AdminSectionId[];
   };
+  whiteboard?: WhiteboardLayoutSpec;
 }
 
 export interface ResolvedThemeLayouts {
@@ -85,6 +110,14 @@ export interface ResolvedThemeLayouts {
   admin: {
     navStyle: AdminNavStyle;
     sectionOrder: AdminSectionId[];
+  };
+  whiteboard: {
+    toolbarPosition: WhiteboardToolbarPosition;
+    pageBarPosition: WhiteboardPageBarPosition;
+    outlineDrawer: WhiteboardOutlineDrawerMode;
+    propertyPanel: WhiteboardPropertyPanelPosition;
+    showGrid: boolean;
+    showMinimap: boolean;
   };
 }
 
@@ -188,6 +221,15 @@ export const DEFAULT_LAYOUTS: ResolvedThemeLayouts = {
     navStyle: 'tabs',
     sectionOrder: ['overview', 'users', 'site-settings', 'themes', 'diagnostics'],
   },
+  // 缺省值必须与新增该键之前的白板布局逐项一致（顶栏、顶部分页、浮层大纲、右侧属性栏、网格与缩略图开启）
+  whiteboard: {
+    toolbarPosition: 'top',
+    pageBarPosition: 'top',
+    outlineDrawer: 'overlay',
+    propertyPanel: 'side',
+    showGrid: true,
+    showMinimap: true,
+  },
 };
 
 export const REQUIRED_LOGIN_REGIONS: readonly LoginRegionId[] = ['brand', 'auth-form', 'seed-hint'];
@@ -199,6 +241,19 @@ export const REQUIRED_ADMIN_SECTIONS: readonly AdminSectionId[] = [
   'themes',
   'diagnostics',
 ];
+
+export const WHITEBOARD_TOOLBAR_POSITIONS: readonly WhiteboardToolbarPosition[] = ['top', 'left', 'floating'];
+export const WHITEBOARD_PAGE_BAR_POSITIONS: readonly WhiteboardPageBarPosition[] = ['top', 'bottom', 'hidden'];
+export const WHITEBOARD_OUTLINE_DRAWER_MODES: readonly WhiteboardOutlineDrawerMode[] = ['overlay', 'docked'];
+export const WHITEBOARD_PROPERTY_PANEL_POSITIONS: readonly WhiteboardPropertyPanelPosition[] = [
+  'side',
+  'bottom',
+  'hidden',
+];
+
+function isOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T {
+  return typeof value === 'string' && (allowed as readonly string[]).includes(value);
+}
 
 const THEME_ID_REGEX = /^[a-z0-9][a-z0-9._-]{1,62}$/;
 const ALLOWED_TOKEN_KEY_REGEX = /^--[a-z0-9][a-z0-9-]{1,63}$/;
@@ -260,6 +315,7 @@ export function resolveSafeLayouts(raw?: ThemeLayoutsSpec | null): ResolvedTheme
       teacher: { ...DEFAULT_LAYOUTS.teacher },
       student: { ...DEFAULT_LAYOUTS.student, order: [...DEFAULT_LAYOUTS.student.order] },
       admin: { ...DEFAULT_LAYOUTS.admin, sectionOrder: [...DEFAULT_LAYOUTS.admin.sectionOrder] },
+      whiteboard: { ...DEFAULT_LAYOUTS.whiteboard },
     };
   }
 
@@ -295,6 +351,30 @@ export function resolveSafeLayouts(raw?: ThemeLayoutsSpec | null): ResolvedTheme
       ? raw.admin.navStyle
       : 'tabs';
 
+  const wb = raw.whiteboard;
+  // 缺省值统一引用 DEFAULT_LAYOUTS.whiteboard，避免默认布局在多处字面量间漂移
+  const wbDefaults = DEFAULT_LAYOUTS.whiteboard;
+  const rawToolbarPosition = wb?.toolbarPosition;
+  const rawPageBarPosition = wb?.pageBarPosition;
+  const rawOutlineDrawer = wb?.outlineDrawer;
+  const rawPropertyPanel = wb?.propertyPanel;
+  const whiteboardLayout: ResolvedThemeLayouts['whiteboard'] = {
+    toolbarPosition: isOneOf(rawToolbarPosition, WHITEBOARD_TOOLBAR_POSITIONS)
+      ? rawToolbarPosition
+      : wbDefaults.toolbarPosition,
+    pageBarPosition: isOneOf(rawPageBarPosition, WHITEBOARD_PAGE_BAR_POSITIONS)
+      ? rawPageBarPosition
+      : wbDefaults.pageBarPosition,
+    outlineDrawer: isOneOf(rawOutlineDrawer, WHITEBOARD_OUTLINE_DRAWER_MODES)
+      ? rawOutlineDrawer
+      : wbDefaults.outlineDrawer,
+    propertyPanel: isOneOf(rawPropertyPanel, WHITEBOARD_PROPERTY_PANEL_POSITIONS)
+      ? rawPropertyPanel
+      : wbDefaults.propertyPanel,
+    showGrid: typeof wb?.showGrid === 'boolean' ? wb.showGrid : wbDefaults.showGrid,
+    showMinimap: typeof wb?.showMinimap === 'boolean' ? wb.showMinimap : wbDefaults.showMinimap,
+  };
+
   return {
     login: {
       arrangement: loginArrangement,
@@ -314,6 +394,7 @@ export function resolveSafeLayouts(raw?: ThemeLayoutsSpec | null): ResolvedTheme
       navStyle: adminNavStyle,
       sectionOrder: mergeRequiredOrder(raw.admin?.sectionOrder, REQUIRED_ADMIN_SECTIONS),
     },
+    whiteboard: whiteboardLayout,
   };
 }
 
@@ -598,6 +679,42 @@ export function validateThemeManifest(
     for (const mustHave of ['users', 'site-settings', 'themes'] as const) {
       if (!rawLayouts.admin.sectionOrder.includes(mustHave)) {
         throw new ThemeValidationError('MISSING_REQUIRED_REGION', `管理页布局必须保留关键分区 "${mustHave}"`);
+      }
+    }
+  }
+  if (rawLayouts?.whiteboard !== undefined) {
+    const wb = rawLayouts.whiteboard;
+    if (!wb || typeof wb !== 'object' || Array.isArray(wb)) {
+      throw new ThemeValidationError('INVALID_LAYOUT_VALUE', '白板布局 layouts.whiteboard 必须是对象');
+    }
+    // 允许字段直接对齐缺省布局的键集，新增字段只需补 DEFAULT_LAYOUTS.whiteboard 即可自动放行
+    const allowedKeys = new Set<string>(Object.keys(DEFAULT_LAYOUTS.whiteboard));
+    for (const key of Object.keys(wb)) {
+      if (!allowedKeys.has(key)) {
+        throw new ThemeValidationError(
+          'INVALID_LAYOUT_KEY',
+          `白板布局包含未知字段 "${key}"（允许：${Array.from(allowedKeys).join(' / ')}）`,
+        );
+      }
+    }
+    const checks: Array<[keyof WhiteboardLayoutSpec, readonly string[]]> = [
+      ['toolbarPosition', WHITEBOARD_TOOLBAR_POSITIONS],
+      ['pageBarPosition', WHITEBOARD_PAGE_BAR_POSITIONS],
+      ['outlineDrawer', WHITEBOARD_OUTLINE_DRAWER_MODES],
+      ['propertyPanel', WHITEBOARD_PROPERTY_PANEL_POSITIONS],
+    ];
+    for (const [field, allowed] of checks) {
+      const value = wb[field];
+      if (value !== undefined && !isOneOf(value, allowed)) {
+        throw new ThemeValidationError(
+          'INVALID_LAYOUT_VALUE',
+          `白板布局 ${field} 取值 "${String(value)}" 不在允许范围（${allowed.join(' / ')}）`,
+        );
+      }
+    }
+    for (const field of ['showGrid', 'showMinimap'] as const) {
+      if (wb[field] !== undefined && typeof wb[field] !== 'boolean') {
+        throw new ThemeValidationError('INVALID_LAYOUT_VALUE', `白板布局 ${field} 必须是布尔值`);
       }
     }
   }

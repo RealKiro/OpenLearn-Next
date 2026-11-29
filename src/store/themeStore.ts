@@ -368,7 +368,8 @@ function applyThemeAndOverridesToDOM(
       );
       thirdPartyActiveTokens[bundle.manifest.id] = built.effectiveTokens;
       effectiveTokens = built.effectiveTokens;
-      resolvedLayouts = bundle.layouts || resolveSafeLayouts(bundle.manifest.layouts);
+      // 统一走 resolveSafeLayouts：旧版 bundle 可能缺少新增的 whiteboard 键，不能直接信任其类型
+      resolvedLayouts = resolveSafeLayouts(bundle.layouts || bundle.manifest.layouts);
 
       let styleEl = document.getElementById(THIRDPARTY_STYLE_ELEMENT_ID) as HTMLStyleElement | null;
       if (!styleEl) {

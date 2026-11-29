@@ -10,6 +10,8 @@
 import type { WhiteboardPageItem } from '../utils/pagination-utils';
 import { getSegmentVisiblePages, isPageVisibleInSegment } from '../utils/pagination-utils';
 import { FULLSCREEN_READONLY_INTERACTIVE_ELEMENT_TYPES } from './element-capabilities';
+import { DEFAULT_LAYOUTS } from '../../../../packages/core/themes/theme-spec';
+import type { ResolvedThemeLayouts } from '../../../../packages/core/themes/theme-spec';
 
 // ── 页面 ──────────────────────────────────────────────────────────────────
 
@@ -282,5 +284,58 @@ export function resolveFullscreenReadOnlyPolicy({
     contentInteractive,
     pointerEvents: contentInteractive ? 'auto' : 'none',
     showLockCover: !contentInteractive,
+  };
+}
+
+// ── 主题声明式布局（容器层）────────────────────────────────────────────────
+
+export type WhiteboardThemeLayout = ResolvedThemeLayouts['whiteboard'];
+
+export interface WhiteboardThemeLayoutPlan {
+  toolbar: {
+    position: WhiteboardThemeLayout['toolbarPosition'];
+    /** 左侧停靠时为纵向工具轨道；其余位置保持横向单行 */
+    orientation: 'horizontal' | 'vertical';
+  };
+  pageBar: {
+    position: WhiteboardThemeLayout['pageBarPosition'];
+    /** 悬浮工具栏与底部分页条同时启用时，分页条上移避让 */
+    avoidFloatingToolbar: boolean;
+  };
+  outlineDrawer: WhiteboardThemeLayout['outlineDrawer'];
+  propertyPanel: WhiteboardThemeLayout['propertyPanel'];
+  showGrid: boolean;
+  showMinimap: boolean;
+}
+
+/**
+ * 把主题白名单布局解析为白板可执行的容器层计划（纯函数）。
+ *
+ * 缺省（主题未声明 `layouts.whiteboard`）必须与新增该键之前完全一致：
+ * 顶栏 + 顶部分页 + 浮层大纲 + 右侧属性栏 + 网格/缩略图开启。
+ */
+export function resolveWhiteboardThemeLayout(
+  layout?: Partial<WhiteboardThemeLayout> | null,
+): WhiteboardThemeLayoutPlan {
+  // 缺省值统一取主题契约的单一事实源，避免与 resolveSafeLayouts 各写一份
+  const defaults = DEFAULT_LAYOUTS.whiteboard;
+  const toolbarPosition = layout?.toolbarPosition ?? defaults.toolbarPosition;
+  const pageBarPosition = layout?.pageBarPosition ?? defaults.pageBarPosition;
+  const outlineDrawer = layout?.outlineDrawer ?? defaults.outlineDrawer;
+  const propertyPanel = layout?.propertyPanel ?? defaults.propertyPanel;
+
+  return {
+    toolbar: {
+      position: toolbarPosition,
+      orientation: toolbarPosition === 'left' ? 'vertical' : 'horizontal',
+    },
+    pageBar: {
+      position: pageBarPosition,
+      avoidFloatingToolbar: toolbarPosition === 'floating' && pageBarPosition === 'bottom',
+    },
+    outlineDrawer,
+    propertyPanel,
+    showGrid: layout?.showGrid ?? defaults.showGrid,
+    showMinimap: layout?.showMinimap ?? defaults.showMinimap,
   };
 }

@@ -123,6 +123,23 @@ describe('Whiteboard Extracted Components & Utilities', () => {
       renderToolbar({ autoTileEnabled: false, onToggleAutoTile: vi.fn(), readOnly: true });
       expect(screen.queryByTitle('开启自动平铺（i3 式镶嵌布局）')).toBeNull();
     });
+
+    it('applies the theme-declared toolbar position and orientation', () => {
+      const left = renderToolbar({ position: 'left', orientation: 'vertical' });
+      const leftRoot = left.container.querySelector('[data-wb-toolbar-position="left"]') as HTMLElement;
+      expect(leftRoot.className).toContain('flex-col');
+      expect(leftRoot.className).toContain('border-r');
+      // 纵向轨道需容纳宿主注入内容（如课堂倒计时），不能锁死在 88px 图标宽度
+      expect(leftRoot.className).toContain('w-fit');
+      expect(leftRoot.className).toContain('max-w-[240px]');
+      left.unmount();
+
+      const floating = renderToolbar({ position: 'floating' });
+      const floatingRoot = floating.container.querySelector('[data-wb-toolbar-position="floating"]') as HTMLElement;
+      expect(floatingRoot.className).toContain('absolute');
+      expect(floatingRoot.className).toContain('bottom-3');
+      expect(floatingRoot.className).toContain('rounded-full');
+    });
   });
 
   describe('WhiteboardDialog', () => {
