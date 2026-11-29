@@ -191,8 +191,7 @@ describe('Teacher Tab Hash Routing & Login Persistence (Issue #88)', () => {
     });
 
     it('restores classes locate params from the hash into the route state', () => {
-      window.location.hash =
-        '#/classes?classId=class-1&subTab=grades&studentId=student-2&studentSubTab=progress';
+      window.location.hash = '#/classes?classId=class-1&subTab=grades&studentId=student-2&studentSubTab=progress';
 
       const { result } = renderHook(() =>
         useSessionSlice({
