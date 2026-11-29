@@ -25,6 +25,7 @@ function buildTeacher(overrides: Partial<Parameters<typeof buildTeacherWhiteboar
     onFullscreenSync: vi.fn(),
     activeSegmentId: 'seg-a',
     onSegmentSync: vi.fn(),
+    segments: [{ id: 'seg-a', title: '引入' }],
     classroomTools: [],
     onExecuteTool: vi.fn(),
     hidePageBar: true,

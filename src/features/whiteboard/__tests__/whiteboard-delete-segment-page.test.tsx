@@ -51,6 +51,59 @@ describe('useWhiteboardPages segment delete isolation (Issue #557)', () => {
     expect(result.current.pages.find((page) => page.id === 'page-n1')?.excludedSegmentIds).toEqual(['seg-a']);
   });
 
+  it('with the segment list, removing a legacy shared page materializes explicit bindings', () => {
+    const pages = [
+      { id: 'page-n0', title: '第 1 页', order: 0 },
+      { id: 'page-n1', title: '第 2 页', order: 1 },
+    ];
+    const elements = [
+      { id: 'meta', type: 'page_meta', data: JSON.stringify({ pages }) },
+      { id: 'a-p1', type: 'text', data: JSON.stringify({ page: 1, segmentId: 'seg-a', text: 'A' }) },
+      { id: 'b-p1', type: 'text', data: JSON.stringify({ page: 1, segmentId: 'seg-b', text: 'B' }) },
+    ];
+    const onElementDelete = vi.fn();
+    const onElementUpdate = vi.fn();
+
+    const { result } = renderHook(() =>
+      useWhiteboardPages({
+        elements,
+        safeElements: elements,
+        activeSegmentId: 'seg-a',
+        segments: [
+          { id: 'seg-a', title: '引入' },
+          { id: 'seg-b', title: '练习' },
+        ],
+        lessonId: 'lesson-1',
+        userRole: 'teacher',
+        socketRef: { current: null },
+        onElementDelete,
+        onElementUpdate,
+        setDialog: (dialog) => {
+          dialog?.onConfirm();
+        },
+      }),
+    );
+
+    act(() => {
+      result.current.handleDeletePage(1);
+    });
+
+    // 物化为显式多绑：不再写 excludedSegmentIds，也不删元素
+    expect(onElementDelete).not.toHaveBeenCalled();
+    expect(onElementUpdate).toHaveBeenCalledWith(
+      'meta',
+      expect.objectContaining({
+        pages: [
+          expect.objectContaining({ id: 'page-n0' }),
+          expect.objectContaining({ id: 'page-n1', segmentIds: ['seg-b'] }),
+        ],
+      }),
+    );
+    const removed = result.current.pages.find((page) => page.id === 'page-n1');
+    expect(removed?.segmentIds).toEqual(['seg-b']);
+    expect(removed?.excludedSegmentIds).toBeUndefined();
+  });
+
   it('deleting a segment-owned page leaves the other segment page list intact', () => {
     const pages = [
       { id: 'a-0', title: 'A1', order: 0, segmentId: 'seg-a' },

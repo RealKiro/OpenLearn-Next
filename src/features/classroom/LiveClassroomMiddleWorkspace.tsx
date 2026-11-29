@@ -41,6 +41,8 @@ export type LiveClassroomMiddleWorkspaceProps = LiveSubmissionsPanelProps & {
   elements: LazyWhiteboardProps['elements'];
   activeSegmentId: string | null;
   onSegmentSync: NonNullable<LazyWhiteboardProps['onSegmentSync']>;
+  /** 课节环节清单：课堂上按环节删除旧共享页时物化显式绑定依赖它。 */
+  timelineSegments?: LazyWhiteboardProps['segments'];
   classroomTools: LazyWhiteboardProps['classroomTools'];
   onExecuteTool: NonNullable<LazyWhiteboardProps['onExecuteTool']>;
   onPagesStateChange: NonNullable<LazyWhiteboardProps['onPagesStateChange']>;
@@ -81,6 +83,7 @@ export function LiveClassroomMiddleWorkspace(props: LiveClassroomMiddleWorkspace
     elements,
     activeSegmentId,
     onSegmentSync,
+    timelineSegments,
     classroomTools,
     onExecuteTool,
     onPagesStateChange,
@@ -291,6 +294,7 @@ export function LiveClassroomMiddleWorkspace(props: LiveClassroomMiddleWorkspace
                       elements,
                       activeSegmentId,
                       onSegmentSync,
+                      segments: timelineSegments,
                       classroomTools,
                       onExecuteTool,
                       hidePageBar: true,

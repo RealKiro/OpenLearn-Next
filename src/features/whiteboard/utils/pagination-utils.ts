@@ -202,13 +202,17 @@ export function buildPageDeleteDialog(
   }
 
   if (plan.action === 'detach') {
-    const remaining = (page.segmentIds ?? [])
+    // 旧共享页被物化时 `page.segmentIds` 尚未写入磁盘，按「全部环节扣除当前环节」列出保留面
+    const remaining = resolveEditableSegmentIds(
+      page,
+      segments.map((seg) => seg.id),
+    )
       .filter((id) => id !== activeSegmentId)
       .map(titleOf)
       .join('、');
     return {
       title: '从本环节移除此页',
-      message: `页面「${page.title}」将只从环节「${activeTitle}」移除，仍保留在环节「${remaining}」；页面内容不会被删除。`,
+      message: `页面「${page.title}」将只从环节「${activeTitle}」移除，仍保留在环节「${remaining || '（无其它环节）'}」；页面内容不会被删除。`,
     };
   }
 
@@ -420,7 +424,8 @@ export interface SegmentPageDeletePlan {
  * - 显式 `segmentIds` 为权威：多绑页只摘下当前环节（detach），页仍在其它环节存活；
  *   仅绑定当前环节或显式 `[]` 时按这一条记录删除。
  * - 已绑定其它环节（旧 segmentId / 新 segmentIds）：拒绝，避免下标串页。
- * - 无 segmentId 的共享页：在当前环节写入 excludedSegmentIds，记录仍留给其它环节。
+ * - 无绑定的旧共享页：传入 `allSegmentIds` 时物化为「全部环节扣除当前环节」的显式绑定，
+ *   不再写 `excludedSegmentIds`（!44/#557 隐藏机制下线）；宿主未提供环节清单时保留旧写入兜底。
  *   直接 splice 会挪动后续下标，其它环节大纲里的「第 N 页」会跟着消失。
  * - 未指定环节：保持旧行为，按这一条记录从全局列表删除。
  */
@@ -428,6 +433,7 @@ export function planDeleteSegmentPage(
   pages: readonly WhiteboardPageItem[],
   pageIndex: number,
   activeSegmentId?: string | null,
+  allSegmentIds?: readonly string[] | null,
 ): SegmentPageDeletePlan {
   const targetPage = pages[pageIndex];
   if (!targetPage) {
@@ -480,8 +486,8 @@ export function planDeleteSegmentPage(
 
   const sharedPage = !targetPage.segmentId;
   if (activeSegmentId && sharedPage) {
-    const excluded = [...(targetPage.excludedSegmentIds ?? [])];
-    if (excluded.includes(activeSegmentId)) {
+    const legacyExcluded = [...(targetPage.excludedSegmentIds ?? [])];
+    if (legacyExcluded.includes(activeSegmentId)) {
       return {
         action: 'refuse',
         nextPages: [...pages],
@@ -490,9 +496,21 @@ export function planDeleteSegmentPage(
         reason: 'already-excluded',
       };
     }
-    excluded.push(activeSegmentId);
+
+    // 新写入口径：物化为显式多绑，取代 excludedSegmentIds 隐藏机制
+    const all = normalizeSegmentIds(allSegmentIds ?? []);
+    if (all.includes(activeSegmentId)) {
+      const excluded = new Set(legacyExcluded);
+      const remaining = all.filter((id) => id !== activeSegmentId && !excluded.has(id));
+      if (remaining.length === 0) return removeRecord();
+      const nextPages = pages.map((page, index) => (index === pageIndex ? writePageBinding(page, remaining) : page));
+      return { action: 'detach', nextPages, targetPage, targetIndex: pageIndex };
+    }
+
+    // 兼容兜底：宿主未提供环节清单时无法物化，保留旧写入（内置宿主均已传 segments）
+    legacyExcluded.push(activeSegmentId);
     const nextPages = pages.map((page, index) =>
-      index === pageIndex ? { ...page, excludedSegmentIds: excluded } : page,
+      index === pageIndex ? { ...page, excludedSegmentIds: legacyExcluded } : page,
     );
     return { action: 'exclude', nextPages, targetPage, targetIndex: pageIndex };
   }

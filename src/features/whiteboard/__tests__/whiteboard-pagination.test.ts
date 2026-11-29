@@ -389,6 +389,37 @@ describe('Interactive Whiteboard Pagination System', () => {
       ]);
     });
 
+    it('提供环节清单时，旧共享页物化为显式多绑而不是写 excludedSegmentIds', () => {
+      const plan = planDeleteSegmentPage(sharedPages, 1, 'seg-a', ['seg-a', 'seg-b', 'seg-c']);
+      expect(plan.action).toBe('detach');
+      expect(plan.nextPages.map((p) => p.id)).toEqual(['page-n0', 'page-n1']);
+      expect(plan.nextPages[1]).toMatchObject({ id: 'page-n1', segmentIds: ['seg-b', 'seg-c'] });
+      expect(plan.nextPages[1]).not.toHaveProperty('excludedSegmentIds');
+      expect(getSegmentVisiblePages(plan.nextPages, 'seg-a').map((p) => p.id)).toEqual(['page-n0']);
+      expect(getSegmentVisiblePages(plan.nextPages, 'seg-c').map((p) => p.id)).toEqual(['page-n0', 'page-n1']);
+    });
+
+    it('物化时保留历史 excludedSegmentIds 的隐藏语义', () => {
+      const pages: WhiteboardPageItem[] = [
+        { id: 'p0', title: '共享页', order: 0, excludedSegmentIds: ['seg-b'] },
+        { id: 'p1', title: '其它页', order: 1 },
+      ];
+      const plan = planDeleteSegmentPage(pages, 0, 'seg-a', ['seg-a', 'seg-b', 'seg-c']);
+      expect(plan.action).toBe('detach');
+      expect(plan.nextPages[0]).toMatchObject({ id: 'p0', segmentIds: ['seg-c'] });
+      expect(plan.nextPages[0]).not.toHaveProperty('excludedSegmentIds');
+    });
+
+    it('物化后没有任何剩余环节时按整条记录删除', () => {
+      const pages: WhiteboardPageItem[] = [
+        { id: 'p0', title: '唯一环节页', order: 0 },
+        { id: 'p1', title: '另一页', order: 1 },
+      ];
+      const plan = planDeleteSegmentPage(pages, 0, 'seg-a', ['seg-a']);
+      expect(plan.action).toBe('remove');
+      expect(plan.nextPages.map((p) => p.id)).toEqual(['p1']);
+    });
+
     it('does not remove segment B pages when deleting a segment-owned page in segment A', () => {
       const pages: WhiteboardPageItem[] = [
         { id: 'a-0', title: 'A 第 1 页', order: 0, segmentId: 'seg-a' },

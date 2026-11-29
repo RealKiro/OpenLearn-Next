@@ -1146,7 +1146,7 @@ export interface WhiteboardPageDrawerActionSlotProps {
 }
 ```
 
-> 页面绑定字段读取优先级：`segmentIds`（含 `[]` 未分配）> `segmentId`（旧单绑）> `excludedSegmentIds`（旧共享页隐藏）> 缺省全环节可见。`segmentIds` 是可选新增字段，旧插件忽略即可；显式多绑页上的元素级 `segmentId` 仅作溯源，不再参与画布可见性过滤。完整语义见 [whiteboard-runtime.md](../whiteboard/whiteboard-runtime.md#分页身份与按环节删除)。
+> 页面绑定字段读取优先级：`segmentIds`（含 `[]` 未分配）> `segmentId`（旧单绑）> `excludedSegmentIds`（旧共享页隐藏，仅读取兼容）> 缺省全环节可见。新写入不再产生 `excludedSegmentIds`（按环节移除旧共享页会物化为显式 `segmentIds`），课程包 v4 导出也不再携带。`segmentIds` 是可选新增字段，旧插件忽略即可；显式绑定页上的元素级 `segmentId` 仅作溯源，不再参与画布可见性过滤。完整语义见 [whiteboard-runtime.md](../whiteboard/whiteboard-runtime.md#分页身份与按环节删除)。
 
 #### `whiteboard.properties.addon`（属性编辑侧边栏附加配置面板）
 

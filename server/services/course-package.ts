@@ -38,7 +38,14 @@ export const COURSE_PACKAGE_FORMAT = 'openlearn.course-package';
  * - v3：`lesson.deliveryMode` / `modePackId` 区分白板课与学案课，
  *   学案课额外承载 `activities` / `blocks`（学案活动与首页块）。
  */
-export const COURSE_PACKAGE_VERSION = 3;
+/**
+ * 课程包格式版本。
+ *
+ * v4：`page_meta.data.pages[]` 正式携带 `segmentIds`（多对多环节绑定），
+ * 导出时随环节 id 重映射；`excludedSegmentIds` 下线，不再导出。
+ * v1–v3 包仍可导入（页面绑定字段原样透传，旧单绑按读取优先级兼容）。
+ */
+export const COURSE_PACKAGE_VERSION = 4;
 
 /**
  * 课程包文件体积上限（字节）—— 前端导入框对教师的承诺是「最大不超过 20MB」。

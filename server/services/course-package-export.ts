@@ -404,10 +404,11 @@ export async function exportLessonAsCoursePackage(
     // 环节 id 可能被规范化重命名；指向不存在环节的元素会挂到任何环节都不可见，
     // 且导出包无法通过导入端校验 —— 这类引用直接丢弃。
     const segmentId = rawSegmentId ? (idRemap.get(rawSegmentId) ?? rawSegmentId) : undefined;
+    const data = replaceUploadReferences(element.data, placeholderByRefKey) as Record<string, unknown>;
     return {
       ...rest,
       ...(segmentId && validSegmentIds.has(segmentId) ? { segmentId } : {}),
-      data: replaceUploadReferences(element.data, placeholderByRefKey) as Record<string, unknown>,
+      data: element.type === 'page_meta' ? remapPageMetaBindings(data, idRemap, validSegmentIds) : data,
     };
   });
 
@@ -585,7 +586,49 @@ function liftElementGeometry(data: Record<string, unknown>): Partial<CoursePacka
 }
 
 /**
- * 规范化教学环节。
+ * 规范化 `page_meta.data.pages[]` 的环节绑定（课程包 v4）。
+ *
+ * 页面归属以 `segmentIds` 为权威，导出时必须跟随环节 id 的重命名，
+ * 并把指向已不存在环节的引用摘掉（否则导入后页面挂在幽灵环节上）。
+ * `excludedSegmentIds`（!44/#557 旧共享页隐藏）已下线，导出不再携带；
+ * 旧包导入仍按原字段读取兼容。
+ */
+function remapPageMetaBindings(
+  data: Record<string, unknown>,
+  idRemap: Map<string, string>,
+  validSegmentIds: Set<string>,
+): Record<string, unknown> {
+  if (!Array.isArray(data.pages)) return data;
+
+  const pages = data.pages.map((rawPage) => {
+    if (!rawPage || typeof rawPage !== 'object' || Array.isArray(rawPage)) return rawPage;
+    const page = { ...(rawPage as Record<string, unknown>) };
+
+    if (Array.isArray(page.segmentIds)) {
+      const ids: string[] = [];
+      for (const raw of page.segmentIds) {
+        if (typeof raw !== 'string' || !raw) continue;
+        const id = idRemap.get(raw) ?? raw;
+        if (validSegmentIds.has(id) && !ids.includes(id)) ids.push(id);
+      }
+      // 保留显式 `[]`（未分配），不要退化成「字段缺省 = 全环节可见」
+      page.segmentIds = ids;
+    }
+
+    if (typeof page.segmentId === 'string') {
+      const id = idRemap.get(page.segmentId) ?? page.segmentId;
+      if (validSegmentIds.has(id)) page.segmentId = id;
+      else delete page.segmentId;
+    }
+
+    delete page.excludedSegmentIds;
+    return page;
+  });
+
+  return { ...data, pages };
+}
+
+/**
  *
  * 返回重映射表：重复 / 缺失的环节 id 在导出时被改写，白板元素里的
  * `segmentId` 必须同步跟上，否则元素会挂到一个不存在的环节上。

@@ -35,6 +35,7 @@ export const WHITEBOARD_HOST_REQUIRED_KEYS: Record<WhiteboardHostKind, readonly 
     'onFullscreenSync',
     'activeSegmentId',
     'onSegmentSync',
+    'segments',
     'classroomTools',
     'onExecuteTool',
     'hidePageBar',
@@ -134,6 +135,11 @@ export interface TeacherWhiteboardHostInput {
   onFullscreenSync?: InteractiveWhiteboardProps['onFullscreenSync'];
   activeSegmentId?: string | null;
   onSegmentSync?: InteractiveWhiteboardProps['onSegmentSync'];
+  /**
+   * 课节环节清单：课堂上按环节删除旧共享页时物化显式绑定依赖它，
+   * 缺省会退回旧的 `excludedSegmentIds` 隐藏写法。
+   */
+  segments: InteractiveWhiteboardProps['segments'];
   classroomTools?: InteractiveWhiteboardProps['classroomTools'];
   onExecuteTool?: InteractiveWhiteboardProps['onExecuteTool'];
   hidePageBar?: boolean;
@@ -157,6 +163,7 @@ export function buildTeacherWhiteboardHostProps(input: TeacherWhiteboardHostInpu
     onFullscreenSync: input.onFullscreenSync,
     activeSegmentId: input.activeSegmentId,
     onSegmentSync: input.onSegmentSync,
+    segments: input.segments,
     classroomTools: input.classroomTools,
     onExecuteTool: input.onExecuteTool,
     hidePageBar: input.hidePageBar ?? true,

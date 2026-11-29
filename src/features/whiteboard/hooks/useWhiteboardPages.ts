@@ -291,7 +291,12 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
     (idx: number, segmentId: string | null) => {
       const pageToDelete = pages[idx];
       if (!pageToDelete) return;
-      const plan = planDeleteSegmentPage(pages, idx, segmentId);
+      const plan = planDeleteSegmentPage(
+        pages,
+        idx,
+        segmentId,
+        (segments ?? []).map((seg) => seg.id),
+      );
       if (plan.action === 'refuse' || !plan.targetPage) {
         const dialog = buildPageDeleteDialog(plan, pageToDelete, segments ?? [], segmentId, 0);
         setDialog({ ...dialog, type: 'alert', onConfirm: () => {} });

@@ -1,6 +1,6 @@
 # 课程包（Course Package）规范与多媒体导入指南
 
-> **适用范围**：`openlearn-next` 0.8.x+（格式版本 `version: 3`）。
+> **适用范围**：`openlearn-next` 0.8.x+（格式版本 `version: 4`）。
 > 本页是「课程包 JSON」的权威说明：格式字典、交付模式（白板 / 学案）、附件内嵌方式、导入/导出边界与安全契约。
 > 实证来源：`server/services/course-package.ts`、`course-package-assets.ts`、`course-package-import.ts`、`course-package-export.ts`。
 
@@ -44,7 +44,7 @@ CSV 表头可选增加 `mode`（也识别 `delivery_mode` / `课程模式` / `�
 ```json
 {
   "format": "openlearn.course-package",
-  "version": 3,
+  "version": 4,
   "meta": {
     "id": "my-lesson-2026-spring",
     "name": "函数的单调性",
@@ -90,7 +90,7 @@ CSV 表头可选增加 `mode`（也识别 `delivery_mode` / `课程模式` / `�
 ```json
 {
   "format": "openlearn.course-package",
-  "version": 3,
+  "version": 4,
   "lesson": {
     "title": "勾股定理 · 预习-研读-练习",
     "content": "## 学习目标\n\n- 理解勾股定理的证明思路",
@@ -137,7 +137,7 @@ CSV 表头可选增加 `mode`（也识别 `delivery_mode` / `课程模式` / `�
 | 字段       | 类型    | 必填 | 约束与说明                                                                 |
 | ---------- | ------- | ---- | -------------------------------------------------------------------------- |
 | `format`   | string  | 是   | 固定为 `openlearn.course-package`；不匹配直接判为非课程包                  |
-| `version`  | integer | 是   | 正整数，当前为 `3`（v1/v2 旧包仍可导入，按白板处理）                       |
+| `version`  | integer | 是   | 正整数，当前为 `4`（v1–v3 旧包仍可导入，按白板处理）                       |
 | `meta`     | object  | 否   | 缺省为 `{ name: '未命名课程模板', description: '', author: '', tags: [] }` |
 | `lesson`   | object  | 是   | 课程本体                                                                   |
 | `assets`   | array   | 否   | 内嵌附件，缺省 `[]`                                                        |
@@ -237,14 +237,14 @@ CSV 表头可选增加 `mode`（也识别 `delivery_mode` / `课程模式` / `�
 
 `page_meta.data.pages[]` 的页面身份：
 
-| 字段                 | 类型     | 说明                                                                                             |
-| -------------------- | -------- | ------------------------------------------------------------------------------------------------ |
-| `id`                 | string   | 页面稳定 id。删除、复制和元素归属以它为准，不以全局下标为准                                      |
-| `title`              | string   | 大纲标题                                                                                         |
-| `order`              | number   | 列表顺序                                                                                         |
-| `segmentIds`         | string[] | v4 预留：显式绑定环节，`[]` 表示未分配。v3 导入端按内嵌字段原样保留，导出暂不重映射其中的环节 id |
-| `segmentId`          | string   | 可选。旧单绑（!44），读取兼容；新写入与 `segmentIds` 双写                                        |
-| `excludedSegmentIds` | string[] | 可选。旧共享页（没有 `segmentId`）从这些环节的大纲中隐藏；读取兼容，从当前环节取消挂载仍写该字段 |
+| 字段                 | 类型     | 说明                                                                               |
+| -------------------- | -------- | ---------------------------------------------------------------------------------- |
+| `id`                 | string   | 页面稳定 id。删除、复制和元素归属以它为准，不以全局下标为准                        |
+| `title`              | string   | 大纲标题                                                                           |
+| `order`              | number   | 列表顺序                                                                           |
+| `segmentIds`         | string[] | 显式绑定环节（多对多），`[]` 表示未分配。v4 导出随环节 id 重映射并摘掉已不存在环节 |
+| `segmentId`          | string   | 可选。旧单绑（!44），读取兼容；新写入与 `segmentIds` 双写，v4 导出同步重映射       |
+| `excludedSegmentIds` | string[] | 可选。旧共享页隐藏（!44/#557），**仅读取兼容**；v4 导出不再携带，新写入不再产生    |
 
 可见性优先级：`segmentIds`（含 `[]` 未分配）> `segmentId` > `excludedSegmentIds` > 缺省全环节可见。字段缺省表示共享页，新增环节会自动继承（写路径不做快照物化）。
 
@@ -413,7 +413,7 @@ GET /api/lessons/:id/export-package
   - `X-Course-Package-Assets`：内联附件数
   - `X-Course-Package-Skipped`：未内联的引用数（文件缺失 / 类型不支持 / 签名不符）
 - 规范化：快照标记（`snapshot_marker`）、未知元素类型、指向不存在环节的元素**不会导出**；
-  环节缺失 id 会补全、重复 id 会重命名并同步重映射元素级 `segmentId`；`pages[].segmentIds` 的重映射随 v4 格式补齐（当前 v3 导出仅透传内嵌字段）。导出的包会先通过导入端校验再返回。
+  环节缺失 id 会补全、重复 id 会重命名并同步重映射元素级 `segmentId` 与 `pages[].segmentIds`/`segmentId`（v4）；`excludedSegmentIds` 不再导出。导出的包会先通过导入端校验再返回。
 
 界面入口：
 

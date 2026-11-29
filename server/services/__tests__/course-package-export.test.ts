@@ -110,6 +110,42 @@ describe('course package export（历史数据规范化）', () => {
     expect(parseCoursePackage(pkg).ok).toBe(true);
   });
 
+  it('remaps page_meta segment bindings for course package v4 and drops excludedSegmentIds', async () => {
+    insertLesson({
+      timeline: [
+        { id: 'seg-a', title: '引入', type: 'intro' },
+        { id: 'seg-b', title: '讲解', type: 'lecture' },
+        { id: 'seg-b', title: '重复环节', type: 'lecture' },
+      ],
+    });
+    db.prepare('INSERT INTO whiteboard_elements (id, lesson_id, type, data, created_at) VALUES (?, ?, ?, ?, ?)').run(
+      'meta-1',
+      lessonId,
+      'page_meta',
+      JSON.stringify({
+        pages: [
+          { id: 'p1', title: 'P1', order: 0, segmentIds: ['seg-a', 'seg-b', 'seg-missing'] },
+          { id: 'p2', title: 'P2', order: 1, segmentIds: [], excludedSegmentIds: ['seg-a'] },
+          { id: 'p3', title: 'P3', order: 2, segmentId: 'seg-a' },
+        ],
+      }),
+      Date.now(),
+    );
+
+    const { package: pkg } = await exportLessonAsCoursePackage(lessonId);
+    expect(pkg.version).toBe(4);
+    const meta = pkg.elements.find((el) => el.type === 'page_meta');
+    const pages = (meta?.data.pages ?? []) as Array<Record<string, unknown>>;
+
+    // 重复环节被重命名后，页面绑定跟着重映射；不存在的环节被摘掉
+    expect(pages[0].segmentIds).toEqual(['seg-a', 'seg-b-2']);
+    // 显式 `[]`（未分配）保留，不退化回「全环节可见」
+    expect(pages[1].segmentIds).toEqual([]);
+    expect(pages[1]).not.toHaveProperty('excludedSegmentIds');
+    expect(pages[2].segmentId).toBe('seg-a');
+    expect(parseCoursePackage(pkg).ok).toBe(true);
+  });
+
   it('builds a safe download filename from the lesson title', () => {
     expect(buildExportFilename('第 3 章 / 函数: 入门?')).toBe('第 3 章 _ 函数_ 入门_.openlearn-package.json');
     expect(buildExportFilename('   ')).toBe('course.openlearn-package.json');
