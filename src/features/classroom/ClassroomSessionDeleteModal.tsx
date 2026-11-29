@@ -10,6 +10,8 @@ export interface ClassroomSessionDeleteModalProps {
   stageLabel?: string;
   isDeleting?: boolean;
   lang?: string;
+  /** 自定义风险提示；不传时使用默认的级联清理说明。 */
+  warning?: string;
 }
 
 export function ClassroomSessionDeleteModal({
@@ -21,6 +23,7 @@ export function ClassroomSessionDeleteModal({
   stageLabel,
   isDeleting = false,
   lang = 'zh',
+  warning,
 }: ClassroomSessionDeleteModalProps) {
   useEffect(() => {
     if (!isOpen || isDeleting) return;
@@ -94,9 +97,10 @@ export function ClassroomSessionDeleteModal({
         </div>
 
         <div className="text-xs text-rose-600/90 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 rounded-xl p-3 mb-5 leading-relaxed">
-          {zh
-            ? '⚠️ 提示：删除会话将一并清理本次课堂关联的随堂测试、即时投票、抢答、结课通票提交及互动动态流数据。'
-            : '⚠️ Notice: Deleting this session will cascade clean all quick polls, buzzers, exit ticket submissions, and interaction feeds associated with it.'}
+          {warning ??
+            (zh
+              ? '⚠️ 提示：删除会话将一并清理本次课堂关联的随堂测试、即时投票、抢答、结课通票提交及互动动态流数据。'
+              : '⚠️ Notice: Deleting this session will cascade clean all quick polls, buzzers, exit ticket submissions, and interaction feeds associated with it.')}
         </div>
 
         <div className="flex items-center justify-end gap-2.5">

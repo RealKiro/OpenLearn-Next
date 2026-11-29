@@ -24,7 +24,8 @@ import { buildShowcaseDiffCandidateWorks } from '../features/classroom/showcase-
 import { useErrorStore } from '../store/errorStore';
 import { ClassroomInteractiveCockpit } from '../features/classroom/ClassroomInteractiveCockpit';
 import { ClassroomToolbarSetupDialog } from '../features/classroom/ClassroomToolbarSetupDialog';
-import { ClassroomEntryPortal } from '../features/classroom/ClassroomEntryPortal';
+import { ClassroomHome } from '../features/classroom/ClassroomHome';
+import { isInProgressClassLocked } from '../features/classroom/class-session-lock';
 import { ClassroomSessionManager, type ClassroomSessionItem } from '../features/classroom/ClassroomSessionManager';
 import { readRememberedActiveLesson, rememberActiveLesson } from '../features/classroom/live-class-resume-memory';
 import { useClassroomLiveData } from '../features/classroom/hooks/useClassroomLiveData';
@@ -238,7 +239,7 @@ export function LiveClassroomView({
   const [showEntryPortal, setShowEntryPortal] = useState(
     initialPortalOpen && !resumeRememberedSession && !initialLaunchSignal,
   );
-  /** 是否展示「课堂会话与档案管理」看板 */
+  /** 是否展示「课堂会话与档案管理」看板（授课视图顶栏仍可打开） */
   const [showSessionManager, setShowSessionManager] = useState(false);
   // 刷新时先确认进行中会话的班级，避免起始门户（含「下一节课」）在判定前可点。
   const [entryDecisionReady, setEntryDecisionReady] = useState(
@@ -559,19 +560,26 @@ export function LiveClassroomView({
     });
   }, [liveData.studentMetrics, topPerformers, students, rollcallCounts]);
 
-  const handleStageChange = async (newStage: string) => {
-    // v0.6.1 审计 R-2：阶段推进先等服务端裁决（守卫可能 403），成功才更新
-    // 本地阶段 —— 此前乐观更新 + 双轮询回灌会让视图在新旧阶段间抖动、且
-    // 被拒时教师得不到任何反馈。
-    if (!selectedLesson) {
+  /**
+   * 阶段推进：先等服务端裁决（守卫可能 403），成功才更新本地阶段。
+   * ctx 允许调用方显式传入 lessonId/classId，避免「刚 init 完立即切阶段」时
+   * 读到尚未刷新的 React state。
+   */
+  const postStageChange = async (
+    newStage: string,
+    ctx?: { lessonId?: string | null; classId?: string | null },
+  ): Promise<boolean> => {
+    const lessonId = ctx?.lessonId ?? selectedLesson;
+    const classId = ctx && 'classId' in ctx ? ctx.classId : liveClassSelectedClassId;
+    if (!lessonId) {
       setClassroomStage(newStage);
-      return;
+      return true;
     }
     try {
-      const res = await fetch(`/api/classroom/sessions/${selectedLesson}/stage`, {
+      const res = await fetch(`/api/classroom/sessions/${lessonId}/stage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stage: newStage, classId: liveClassSelectedClassId }),
+        body: JSON.stringify({ stage: newStage, classId }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -580,9 +588,10 @@ export function LiveClassroomView({
           body?.error || body?.message || `HTTP ${res.status}`,
           'warning',
         );
-        return;
+        return false;
       }
       setClassroomStage(newStage);
+      return true;
     } catch (err) {
       console.error('Failed to update stage:', err);
       addToast(
@@ -590,23 +599,17 @@ export function LiveClassroomView({
         lang === 'zh' ? '网络异常，请重试' : 'Network error, please retry',
         'warning',
       );
+      return false;
     }
   };
 
-  /**
-   * 门户「开始上课」按钮：先初始化课堂会话（携带教学模式），
-   * 再切换到授课视图。初始化失败时不切视图，由门户把错误提示给教师，
-   * 避免出现「界面已进课堂但服务端没有会话」的割裂状态。
-   */
-  const handlePortalEnter = async ({
-    lessonId,
-    classId,
-    teachingModeId,
-  }: {
-    lessonId: string;
-    classId: string;
-    teachingModeId: string | null;
-  }) => {
+  /** 授课视图内的阶段切换（StageRouter / 课堂工具条调用）。 */
+  const handleStageChange = (newStage: string) => postStageChange(newStage);
+
+  type LaunchPayload = { lessonId: string; classId: string | null; teachingModeId: string | null };
+
+  /** 初始化课堂会话（携带教学模式）。失败时抛错，由调用方决定不前进。 */
+  const initSession = async ({ lessonId, classId, teachingModeId }: LaunchPayload) => {
     const res = await fetch(`/api/classroom/sessions/${lessonId}/init`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -621,8 +624,112 @@ export function LiveClassroomView({
     }
 
     setSelectedLesson(lessonId);
-    setLiveClassSelectedClassId(classId);
+    if (classId) setLiveClassSelectedClassId(classId);
     void fetchElements(lessonId);
+    enteredClassroomRef.current = true;
+    rememberActiveLesson(lessonId);
+  };
+
+  /** 查询某课节当前是否有未归档会话（用于首页开课前的冲突判定）。 */
+  const fetchLessonSession = async (lessonId: string): Promise<{ stage: string; classId: string | null } | null> => {
+    try {
+      const res = await fetch(`/api/classroom/sessions/${lessonId}`);
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data?.hasActiveSession) return null;
+      return {
+        stage: String(data.stage || 'PRE_CLASS_READY'),
+        classId: data.session?.class_id ? String(data.session.class_id) : null,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  /** 从首页列表恢复某场会话：直接还原服务端记录的阶段，不做阶段切换。 */
+  const resumeSessionFromHome = (session: ClassroomSessionItem) => {
+    viewingSpecificReportRef.current = null;
+    setReportSessionId(null);
+    userReturnedToPortalRef.current = false;
+    enteredClassroomRef.current = true;
+    rememberActiveLesson(session.lessonId);
+    setSelectedLesson(session.lessonId);
+    if (session.classId) setLiveClassSelectedClassId(session.classId);
+    setClassroomStage(session.stage || 'IN_CLASS_TEACHING');
+    setShowEntryPortal(false);
+  };
+
+  /** 从首页「重新开课」：为已归档课节新建 PRE_CLASS_READY 会话并进入课前检查。 */
+  const reopenFromHome = async (session: ClassroomSessionItem) => {
+    await initSession({
+      lessonId: session.lessonId,
+      classId: session.classId,
+      teachingModeId: session.teachingModeId,
+    });
+    setClassroomStage('PRE_CLASS_READY');
+    userReturnedToPortalRef.current = false;
+    enteredClassroomRef.current = true;
+    rememberActiveLesson(session.lessonId);
+    setShowEntryPortal(false);
+  };
+
+  /** 首页「开始上课 / 课前检查」：先判定同课节是否已有未结束会话，再裁决冲突。 */
+  const launchFromHome = async ({
+    lessonId,
+    classId,
+    teachingModeId,
+    target,
+  }: LaunchPayload & { target: 'teaching' | 'pre-class' }) => {
+    const existing = await fetchLessonSession(lessonId);
+    if (existing && existing.stage !== 'ARCHIVED_REPORT') {
+      const locked = isInProgressClassLocked(existing.stage);
+      if (locked && existing.classId && existing.classId !== classId) {
+        const otherName = classes.find((c) => c.id === existing.classId)?.name || existing.classId;
+        throw new Error(
+          lang === 'zh'
+            ? `该课程正在「${otherName}」进行中，请先归档或回到该班。`
+            : `This course is in progress in ${otherName}. Archive it or return to that class first.`,
+        );
+      }
+      if (existing.stage === 'IN_CLASS_TEACHING' || existing.stage === 'WRAP_UP_EXIT_TICKET') {
+        if (existing.classId) setLiveClassSelectedClassId(existing.classId);
+        setSelectedLesson(lessonId);
+        setClassroomStage(existing.stage);
+        rememberActiveLesson(lessonId);
+        enteredClassroomRef.current = true;
+        userReturnedToPortalRef.current = false;
+        setShowEntryPortal(false);
+        return;
+      }
+      // PRE_CLASS_READY：复用会话，按目标进入课前检查或直接授课。
+      const effectiveClassId = existing.classId ?? classId;
+      await initSession({ lessonId, classId: effectiveClassId, teachingModeId });
+      if (target === 'pre-class') {
+        setClassroomStage('PRE_CLASS_READY');
+        userReturnedToPortalRef.current = false;
+        setShowEntryPortal(false);
+        return;
+      }
+      await advanceToTeaching(lessonId, effectiveClassId);
+      return;
+    }
+
+    await initSession({ lessonId, classId, teachingModeId });
+    if (target === 'pre-class') {
+      setClassroomStage('PRE_CLASS_READY');
+      userReturnedToPortalRef.current = false;
+      setShowEntryPortal(false);
+      return;
+    }
+    await advanceToTeaching(lessonId, classId);
+  };
+
+  /** PRE_CLASS_READY → IN_CLASS_TEACHING，服务端通过后才关闭首页。 */
+  const advanceToTeaching = async (lessonId: string, classId: string | null) => {
+    const ok = await postStageChange('IN_CLASS_TEACHING', { lessonId, classId });
+    if (!ok) {
+      throw new Error(lang === 'zh' ? '阶段切换未获服务端通过' : 'Stage transition was not accepted');
+    }
     userReturnedToPortalRef.current = false;
     enteredClassroomRef.current = true;
     rememberActiveLesson(lessonId);
@@ -1044,6 +1151,15 @@ export function LiveClassroomView({
     }
   }, [setTeacherTab, appSetTeacherTab]);
 
+  /** 首页排期里的班级不存在时，引导教师去「班级」创建。 */
+  const handleGoToClasses = useCallback(() => {
+    if (setTeacherTab) {
+      setTeacherTab('classes');
+    } else {
+      appSetTeacherTab('classes');
+    }
+  }, [setTeacherTab, appSetTeacherTab]);
+
   // 起始门户：未确认配置前不渲染授课视图，避免教师直接进入无准备的课堂。
   // 注意此处已越过全部 hook 调用，条件返回不影响 Hook 顺序。
   // 有课节时先等会话结果，避免刷新后「下一节课」在班级锁定判定前被点到。
@@ -1109,6 +1225,31 @@ export function LiveClassroomView({
     );
   }
 
+  // 课前检查页的宿主注入 props：向导第三步与既有 PRE_CLASS_READY 阶段共用同一份数据。
+  const preClassData = {
+    selectedClassId: liveClassSelectedClassId,
+    className: classes.find((c) => c.id === liveClassSelectedClassId)?.name || '',
+    students,
+    onlineStudentIds,
+    timelineSegments,
+    lang: lang as 'zh' | 'en',
+    onPingStudent: () => handleRandomPick(),
+    onOpenStudentWindow: handleOpenStudentWindow,
+    isStudentWindowOpen,
+    addToast,
+    onBroadcastNotice: (msg: string) => {
+      setLiveClassFeed((prev) => [
+        {
+          id: `feed-notice-${Date.now()}`,
+          time: new Date().toLocaleTimeString(),
+          type: 'checkin',
+          message: msg,
+        },
+        ...prev,
+      ]);
+    },
+  };
+
   const accessErrorBanner = (
     <LiveClassroomAccessErrorBanner
       lessonAccessError={lessonAccessError}
@@ -1135,22 +1276,44 @@ export function LiveClassroomView({
     return (
       <div className="flex-1 flex flex-col min-h-0">
         {accessErrorBanner}
-        <ClassroomEntryPortal
+        <ClassroomHome
           lessons={lessons}
           classes={classes}
-          students={students}
+          lang={lang as 'zh' | 'en'}
+          addToast={addToast}
           selectedLesson={selectedLesson}
           setSelectedLesson={setSelectedLesson}
           liveClassSelectedClassId={liveClassSelectedClassId}
           setLiveClassSelectedClassId={setLiveClassSelectedClassId}
-          timelineSegments={timelineSegments}
-          onlineStudentIds={onlineStudentIds}
-          lang={lang}
-          addToast={addToast}
-          onEnterClassroom={handlePortalEnter}
-          onEditLesson={handleEditLesson}
+          onLaunch={launchFromHome}
+          onResumeSession={resumeSessionFromHome}
+          onViewReport={(session: ClassroomSessionItem) => {
+            viewingSpecificReportRef.current = session.id;
+            setReportSessionId(session.id);
+            setSelectedLesson(session.lessonId);
+            if (session.classId) setLiveClassSelectedClassId(session.classId);
+            setClassroomStage('ARCHIVED_REPORT');
+            setShowEntryPortal(false);
+          }}
+          onReopenSession={reopenFromHome}
+          onSessionArchived={(session: ClassroomSessionItem) => {
+            if (session.lessonId === selectedLesson) {
+              liveClassStore.getState().endLiveClassSession();
+              if (readRememberedActiveLesson() === session.lessonId) rememberActiveLesson(null);
+            }
+          }}
+          onSessionDeleted={(session: ClassroomSessionItem) => {
+            if (session.lessonId === selectedLesson) {
+              viewingSpecificReportRef.current = null;
+              setReportSessionId(null);
+              setClassroomStage('PRE_CLASS_READY');
+              liveClassStore.getState().endLiveClassSession();
+              setSessionStartedAt(null);
+              rememberActiveLesson(null);
+            }
+          }}
           onGoToTimetable={handleGoToTimetable}
-          onOpenSessionManager={() => setShowSessionManager(true)}
+          onGoToClasses={handleGoToClasses}
         />
       </div>
     );
@@ -1262,29 +1425,7 @@ export function LiveClassroomView({
         onToggleClassLock={() => handleToggleClassLock(!isClassLocked)}
         onStageChange={handleStageChange}
         onClassArchived={handleClassArchived}
-        preClassProps={{
-          selectedClassId: liveClassSelectedClassId,
-          className: classes.find((c) => c.id === liveClassSelectedClassId)?.name || '',
-          students,
-          onlineStudentIds,
-          timelineSegments,
-          lang: lang as 'zh' | 'en',
-          onPingStudent: () => handleRandomPick(),
-          onOpenStudentWindow: handleOpenStudentWindow,
-          isStudentWindowOpen,
-          addToast,
-          onBroadcastNotice: (msg) => {
-            setLiveClassFeed((prev) => [
-              {
-                id: `feed-notice-${Date.now()}`,
-                time: new Date().toLocaleTimeString(),
-                type: 'checkin',
-                message: msg,
-              },
-              ...prev,
-            ]);
-          },
-        }}
+        preClassProps={preClassData}
         wrapUpProps={{
           selectedClassId: liveClassSelectedClassId,
           className: classes.find((c) => c.id === liveClassSelectedClassId)?.name || '',

@@ -470,14 +470,35 @@ describe('LiveClassroomView - Student Pop-up & Sync', () => {
     appStore.setState({ liveClassSelectedClassId: null });
   });
 
-  it('进入互动课堂始终先显示起始门户，进行中课程通过当前会话提示条进入', async () => {
+  it('进入互动课堂先显示上课首页，进行中课程通过会话列表回到课堂', async () => {
     window.history.replaceState({}, '', '/?classId=class-other#/live_class');
     appStore.setState({ liveClassSelectedClassId: 'class-other' });
     const setClass = vi.fn();
+    const activeSession = {
+      id: 'cs-1',
+      lessonId: 'lesson-101',
+      lessonTitle: '物理探究实验课',
+      classId: 'class-g1',
+      className: '高一1班',
+      teacherId: 't1',
+      stage: 'IN_CLASS_TEACHING',
+      teachingModeId: null,
+      teachingModeName: null,
+      checkinCode: null,
+      focusMode: false,
+      startedAt: Date.now() - 60_000,
+      endedAt: null,
+      createdAt: Date.now() - 120_000,
+      stats: { pollCount: 0, exitTicketCount: 0, feedCount: 0 },
+    };
     vi.stubGlobal(
       'fetch',
       vi.fn().mockImplementation((url: string) => {
-        if (String(url).includes('/api/classroom/sessions/')) {
+        const u = String(url);
+        if (u.includes('/api/classroom/sessions?')) {
+          return Promise.resolve({ ok: true, json: async () => ({ items: [activeSession], total: 1 }) });
+        }
+        if (u.includes('/api/classroom/sessions/')) {
           return Promise.resolve({
             ok: true,
             json: async () => ({
@@ -487,10 +508,10 @@ describe('LiveClassroomView - Student Pop-up & Sync', () => {
             }),
           });
         }
-        if (String(url).includes('/api/schedules/today')) {
+        if (u.includes('/api/schedules/today')) {
           return Promise.resolve({ ok: true, json: async () => ({ success: true, schedules: [] }) });
         }
-        if (String(url).includes('/api/classroom/teaching-modes')) {
+        if (u.includes('/api/classroom/teaching-modes')) {
           return Promise.resolve({ ok: true, json: async () => ({ success: true, modes: [] }) });
         }
         return Promise.resolve({ ok: true, json: async () => ({}) });
@@ -507,20 +528,19 @@ describe('LiveClassroomView - Student Pop-up & Sync', () => {
       </AppDataProvider>,
     );
 
-    // 不再出现独立的「进行中会话列表」首屏；直接显示课程选择门户。
+    // 不再出现独立的「进行中会话列表」首屏；直接显示上课首页。
     expect(screen.queryByTestId('in-progress-session-list')).toBeNull();
-    expect(await screen.findByTestId('active-session-banner')).toBeTruthy();
+    expect(await screen.findByTestId('classroom-home')).toBeTruthy();
     expect(screen.queryByText('🔴 在线课堂')).toBeNull();
-    await waitFor(() => expect(setClass).toHaveBeenCalledWith('class-g1'));
-    expect(setClass).not.toHaveBeenCalledWith('class-other');
 
-    // 通过门户内的当前会话提示条进入授课视图
-    fireEvent.click(screen.getByRole('button', { name: /回到课堂/ }));
+    // 通过首页「未结束」列表里的「回到课堂」进入授课视图
+    fireEvent.click(await screen.findByTestId('session-resume-cs-1'));
     expect(await screen.findByTestId('teacher-learning-topic')).toBeTruthy();
+    await waitFor(() => expect(setClass).toHaveBeenCalledWith('class-g1'));
     appStore.setState({ liveClassSelectedClassId: null });
   });
 
-  it('没有进行中会话时，起始门户显示课程选择与开课入口', async () => {
+  it('没有进行中会话时，入口显示上课首页与快速开课入口', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockImplementation((url: string) => {
@@ -546,17 +566,41 @@ describe('LiveClassroomView - Student Pop-up & Sync', () => {
       </AppDataProvider>,
     );
 
-    expect(await screen.findByText(/开始上课/)).toBeTruthy();
+    expect(await screen.findByTestId('classroom-home')).toBeTruthy();
+    expect(screen.getByText('今日教学排期')).toBeTruthy();
+    expect(screen.getByText('快速上课')).toBeTruthy();
+    expect(screen.getByTestId('quick-start')).toBeTruthy();
     expect(screen.queryByTestId('in-progress-session-list')).toBeNull();
     expect(screen.queryByTestId('active-session-banner')).toBeNull();
   });
 
   it('从当前会话进入后重新挂载（刷新/切标签页回来）直接回到授课视图', async () => {
     appStore.setState({ liveClassSelectedClassId: 'class-g1' });
+    const activeSession = {
+      id: 'cs-1',
+      lessonId: 'lesson-101',
+      lessonTitle: '物理探究实验课',
+      classId: 'class-g1',
+      className: '高一1班',
+      teacherId: 't1',
+      stage: 'IN_CLASS_TEACHING',
+      teachingModeId: null,
+      teachingModeName: null,
+      checkinCode: null,
+      focusMode: false,
+      startedAt: Date.now() - 60_000,
+      endedAt: null,
+      createdAt: Date.now() - 120_000,
+      stats: { pollCount: 0, exitTicketCount: 0, feedCount: 0 },
+    };
     vi.stubGlobal(
       'fetch',
       vi.fn().mockImplementation((url: string) => {
-        if (String(url).includes('/api/classroom/sessions/')) {
+        const u = String(url);
+        if (u.includes('/api/classroom/sessions?')) {
+          return Promise.resolve({ ok: true, json: async () => ({ items: [activeSession], total: 1 }) });
+        }
+        if (u.includes('/api/classroom/sessions/')) {
           return Promise.resolve({
             ok: true,
             json: async () => ({
@@ -566,10 +610,10 @@ describe('LiveClassroomView - Student Pop-up & Sync', () => {
             }),
           });
         }
-        if (String(url).includes('/api/schedules/today')) {
+        if (u.includes('/api/schedules/today')) {
           return Promise.resolve({ ok: true, json: async () => ({ success: true, schedules: [] }) });
         }
-        if (String(url).includes('/api/classroom/teaching-modes')) {
+        if (u.includes('/api/classroom/teaching-modes')) {
           return Promise.resolve({ ok: true, json: async () => ({ success: true, modes: [] }) });
         }
         return Promise.resolve({ ok: true, json: async () => ({}) });
@@ -582,9 +626,9 @@ describe('LiveClassroomView - Student Pop-up & Sync', () => {
       </AppDataProvider>,
     );
 
-    // 第一次进入：起始门户显示「课堂进行中」，点击回到课堂
-    expect(await screen.findByTestId('active-session-banner')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /回到课堂/ }));
+    // 第一次进入：上课首页的「未结束」列表里点击回到课堂
+    expect(await screen.findByTestId('classroom-home')).toBeTruthy();
+    fireEvent.click(await screen.findByTestId('session-resume-cs-1'));
     expect(await screen.findByTestId('teacher-learning-topic')).toBeTruthy();
 
     // 模拟刷新 / 切标签页回来：卸载后用同样的 props 重新挂载
@@ -596,7 +640,7 @@ describe('LiveClassroomView - Student Pop-up & Sync', () => {
     );
 
     expect(await screen.findByTestId('teacher-learning-topic')).toBeTruthy();
-    expect(screen.queryByTestId('active-session-banner')).toBeNull();
+    expect(screen.queryByTestId('classroom-home')).toBeNull();
     appStore.setState({ liveClassSelectedClassId: null });
   });
 
@@ -765,17 +809,38 @@ describe('LiveClassroomView - Student Pop-up & Sync', () => {
 
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/archive'))).toBe(true));
 
-    // 归档即结束课堂：离开简报页，回到起始门户
-    expect(await screen.findByText('选择授课课程')).toBeTruthy();
+    // 归档即结束课堂：离开简报页，回到上课首页
+    expect(await screen.findByTestId('classroom-home')).toBeTruthy();
     expect(screen.queryByText('归档并结束课堂')).toBeNull();
     expect(screen.queryByTestId('active-session-banner')).toBeNull();
   });
 
-  it('returns to the entry portal where an in-progress class cannot be changed', async () => {
+  it('返回上课首页后，进行中课程在开课时仍锁定原班级', async () => {
+    const activeSession = {
+      id: 'cs-1',
+      lessonId: 'lesson-101',
+      lessonTitle: '物理探究实验课',
+      classId: 'class-g1',
+      className: '高一1班',
+      teacherId: 't1',
+      stage: 'IN_CLASS_TEACHING',
+      teachingModeId: null,
+      teachingModeName: null,
+      checkinCode: null,
+      focusMode: false,
+      startedAt: Date.now() - 60_000,
+      endedAt: null,
+      createdAt: Date.now() - 120_000,
+      stats: { pollCount: 0, exitTicketCount: 0, feedCount: 0 },
+    };
     vi.stubGlobal(
       'fetch',
       vi.fn().mockImplementation((url: string) => {
-        if (String(url).includes('/api/classroom/sessions/')) {
+        const u = String(url);
+        if (u.includes('/api/classroom/sessions?')) {
+          return Promise.resolve({ ok: true, json: async () => ({ items: [activeSession], total: 1 }) });
+        }
+        if (u.includes('/api/classroom/sessions/')) {
           return Promise.resolve({
             ok: true,
             json: async () => ({
@@ -785,10 +850,10 @@ describe('LiveClassroomView - Student Pop-up & Sync', () => {
             }),
           });
         }
-        if (String(url).includes('/api/schedules/today')) {
+        if (u.includes('/api/schedules/today')) {
           return Promise.resolve({ ok: true, json: async () => ({ success: true, schedules: [] }) });
         }
-        if (String(url).includes('/api/classroom/teaching-modes')) {
+        if (u.includes('/api/classroom/teaching-modes')) {
           return Promise.resolve({ ok: true, json: async () => ({ success: true, modes: [] }) });
         }
         return Promise.resolve({ ok: true, json: async () => ({}) });
@@ -802,19 +867,27 @@ describe('LiveClassroomView - Student Pop-up & Sync', () => {
         { id: 'class-other', name: '高二2班' },
       ],
     };
-    render(
-      <AppDataProvider value={props as any}>
-        <LiveClassroomView initialPortalOpen={false} />
-      </AppDataProvider>,
-    );
+    function StatefulHost() {
+      const [klass, setKlass] = React.useState<string | null>('class-g1');
+      return (
+        <AppDataProvider
+          value={{ ...props, liveClassSelectedClassId: klass, setLiveClassSelectedClassId: setKlass } as any}
+        >
+          <LiveClassroomView initialPortalOpen={false} />
+        </AppDataProvider>
+      );
+    }
+    render(<StatefulHost />);
 
     fireEvent.click(screen.getByTestId('teacher-whiteboard-tools'));
     fireEvent.click(screen.getByRole('button', { name: '返回门户' }));
-    expect(await screen.findByTestId('portal-class-lock-hint')).toBeTruthy();
-    const other = screen.getByRole('button', { name: /高二2班/ });
-    expect(other).toHaveProperty('disabled', true);
-    fireEvent.click(other);
-    expect(props.setLiveClassSelectedClassId).not.toHaveBeenCalledWith('class-other');
+    expect(await screen.findByTestId('classroom-home')).toBeTruthy();
+
+    // 改成另一个班级后点开始上课：服务端班级锁定会拒绝，首页给出提示且不进入课堂
+    fireEvent.change(screen.getByTestId('quick-class-select'), { target: { value: 'class-other' } });
+    fireEvent.click(screen.getByTestId('quick-start'));
+    expect(await screen.findByText(/该课程正在「高一1班」进行中/)).toBeTruthy();
+    expect(screen.queryByTestId('teacher-learning-topic')).toBeNull();
   });
 
   it('handles lesson switching with secondary confirmation modal', async () => {
