@@ -15,7 +15,7 @@ import {
 import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
 import { useOptionalPluginHost } from '../../plugin-host/plugin-host-context';
 import type { WhiteboardPageItem } from '../whiteboard/InteractiveWhiteboard';
-import { isElementVisibleOnPage } from '../whiteboard/utils/pagination-utils';
+import { isElementVisibleOnPage, isSharedPage } from '../whiteboard/utils/pagination-utils';
 import { isModePacksEnabled } from './mode-pack/flags';
 import { resolveOutlineContribution } from './mode-pack/outlineContribution';
 import { useModePackCatalog } from './mode-pack/useModePackCatalog';
@@ -514,6 +514,23 @@ export function ClassroomTimelineSidebar({
                                       <span className="truncate tracking-tight font-medium">
                                         {p.title || `${lang === 'zh' ? '页面' : 'Page'} ${globalIdx + 1}`}
                                       </span>
+                                      {isSharedPage(p) && (
+                                        <span
+                                          data-testid="outline-shared-page-badge"
+                                          className={`text-[9px] px-1 py-0.2 rounded font-bold shrink-0 ${
+                                            isPageActive
+                                              ? 'bg-white/20 text-white'
+                                              : 'bg-sky-500/10 text-sky-600 border border-sky-500/20'
+                                          }`}
+                                          title={
+                                            lang === 'zh'
+                                              ? `共用页：${(p.segmentIds ?? []).length} 个环节共享`
+                                              : `Shared across ${(p.segmentIds ?? []).length} segments`
+                                          }
+                                        >
+                                          {lang === 'zh' ? '共用' : 'Shared'}
+                                        </span>
+                                      )}
                                     </div>
                                     <div className="flex items-center gap-1 shrink-0">
                                       <span

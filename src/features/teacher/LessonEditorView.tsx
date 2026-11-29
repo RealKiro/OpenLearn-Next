@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef, type MutableRefObject } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef, type MutableRefObject } from 'react';
 import type { Lesson, WhiteboardElement } from '../../store/appStore';
 import type { SessionType } from '../../types/app';
 import { useAppStore } from '../../store/appStore';
@@ -13,6 +13,7 @@ import { PaletteCardEditModal } from './lesson-editor/PaletteCardEditModal';
 import { PALETTE_ITEM_MAP, getPaletteItemConfig } from './lesson-editor/paletteConfig';
 import { useWhiteboardAutoSave } from '../whiteboard/services/useWhiteboardAutoSave';
 import type { WhiteboardPageItem, WhiteboardDragState } from '../whiteboard/InteractiveWhiteboard';
+import type { WhiteboardSegmentOption } from '../whiteboard/utils/pagination-utils';
 import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
 import { useOptionalPluginHost } from '../../plugin-host/plugin-host-context';
 import { SkillLauncher } from '../skills/SkillLauncher';
@@ -59,6 +60,14 @@ export function LessonEditorView() {
   const effectiveSession = session || appSession;
   const currentLesson = lessons.find((l) => l.id === selectedLesson);
   const activeSegment = timelineSegments.find((seg) => seg.id === activeSegmentId) ?? null;
+  // 大纲与白板只消费 `{ id, title }` 投影，禁止把整条 timeline 记录（notes/config 等）透传进叶子组件
+  const whiteboardSegments = useMemo<WhiteboardSegmentOption[]>(
+    () =>
+      (Array.isArray(timelineSegments) ? timelineSegments : [])
+        .filter((seg) => seg && typeof seg.id === 'string')
+        .map((seg) => ({ id: String(seg.id), title: String(seg.title ?? '') })),
+    [timelineSegments],
+  );
 
   const isAdmin =
     effectiveSession?.username === 'admin' ||
@@ -473,9 +482,12 @@ export function LessonEditorView() {
           pages={whiteboardPages}
           currentPage={currentWhiteboardPage}
           activeSegmentId={activeSegmentId}
+          segments={whiteboardSegments}
           onSwitchPage={(idx) => whiteboardRef.current?.switchPage?.(idx)}
           onAddPage={(customTitle) => whiteboardRef.current?.addPage?.(customTitle)}
           onDeletePage={(idx) => whiteboardRef.current?.deletePage?.(idx)}
+          onDeletePageGlobally={(idx) => whiteboardRef.current?.deletePageGlobally?.(idx)}
+          onTogglePageSegment={(idx, segmentId) => whiteboardRef.current?.togglePageSegment?.(idx, segmentId)}
           onRenamePage={(idx, newTitle) => whiteboardRef.current?.renamePage?.(idx, newTitle)}
           dragState={whiteboardDragState}
           onHoverDropTarget={(target) => {
@@ -552,6 +564,7 @@ export function LessonEditorView() {
                       readOnly: isReadOnly,
                       elements,
                       activeSegmentId,
+                      segments: whiteboardSegments,
                       hidePageBar: true,
                       onPagesStateChange: handleWhiteboardPagesStateChange,
                       onSegmentSync: (segId: string) => setActiveSegmentId(segId),

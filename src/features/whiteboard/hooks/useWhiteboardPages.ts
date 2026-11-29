@@ -12,7 +12,10 @@ import {
   selectElementsOnPage,
   planElementPageRemap,
   isPageVisibleInSegment,
+  togglePageSegmentBinding,
+  buildPageDeleteDialog,
   type WhiteboardPageItem,
+  type WhiteboardSegmentOption,
   DEFAULT_WHITEBOARD_PAGES,
 } from '../utils/pagination-utils';
 
@@ -27,6 +30,8 @@ export interface UseWhiteboardPagesOptions<T extends WhiteboardElementLike> {
   safeElements: T[];
   initialPage?: number;
   activeSegmentId?: string | null;
+  /** 课节环节清单：绑定控件与删除确认文案解析环节标题用（缺省时不暴露绑定操作）。 */
+  segments?: readonly WhiteboardSegmentOption[];
   lessonId: string;
   userRole?: 'teacher' | 'student';
   socketRef: React.MutableRefObject<{ emit?: (event: string, ...args: unknown[]) => void } | null | undefined>;
@@ -49,6 +54,7 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
   safeElements,
   initialPage,
   activeSegmentId,
+  segments,
   lessonId,
   userRole,
   socketRef,
@@ -276,22 +282,26 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
     [pages, savePagesConfig, safeElements, onElementAdd, onElementUpdate],
   );
 
-  const handleDeletePage = useCallback(
-    (idx: number) => {
-      const plan = planDeleteSegmentPage(pages, idx, activeSegmentId);
-      if (plan.action === 'refuse') {
-        if (plan.reason === 'last-page') {
-          setDialog({ title: '无法删除', message: '至少需要保留一个白板页面！', type: 'alert', onConfirm: () => {} });
-        }
+  /**
+   * 删除页面（`segmentId` 为 null 表示从全部环节删除）。
+   * 动作规划统一走 `planDeleteSegmentPage`，确认文案统一由 `buildPageDeleteDialog` 生成，
+   * 共享页 / 多绑页会列出真正受影响的环节标题。
+   */
+  const applyPageDelete = useCallback(
+    (idx: number, segmentId: string | null) => {
+      const pageToDelete = pages[idx];
+      if (!pageToDelete) return;
+      const plan = planDeleteSegmentPage(pages, idx, segmentId);
+      if (plan.action === 'refuse' || !plan.targetPage) {
+        const dialog = buildPageDeleteDialog(plan, pageToDelete, segments ?? [], segmentId, 0);
+        setDialog({ ...dialog, type: 'alert', onConfirm: () => {} });
         return;
       }
 
-      const pageToDelete = plan.targetPage;
-      if (!pageToDelete) return;
       // 只有全局删除（remove）才清理元素；exclude / detach 只改 page_meta，
       // 内容仍属于该页，会随页面保留在其它环节。
       const isRemoval = plan.action === 'remove';
-      const pageElements = isRemoval ? selectElementsOnPage(safeElements, pageToDelete, plan.targetIndex) : [];
+      const pageElements = isRemoval ? selectElementsOnPage(safeElements, plan.targetPage, plan.targetIndex) : [];
 
       const performDelete = () => {
         if (isRemoval && onElementDelete) {
@@ -309,34 +319,50 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
         if (isRemoval) {
           setCurrentPage(Math.min(currentPage, Math.max(plan.nextPages.length - 1, 0)));
         } else if (currentPage === plan.targetIndex) {
-          const fallback = plan.nextPages.findIndex((page) => isPageVisibleInSegment(page, activeSegmentId));
+          const fallback = plan.nextPages.findIndex((page) => isPageVisibleInSegment(page, segmentId));
           if (fallback !== -1) setCurrentPage(fallback);
         }
         savePagesConfig(plan.nextPages);
       };
 
-      if (isRemoval && pageElements.length > 0) {
-        setDialog({
-          title: '确认删除白板页面',
-          message: `页面 [${pageToDelete.title}] 包含 ${pageElements.length} 个组件，删除页面将同时清理该页面的组件，是否确定删除？`,
-          type: 'confirm',
-          onConfirm: performDelete,
-        });
-      } else if (!isRemoval) {
-        setDialog({
-          title: plan.action === 'detach' ? '从本环节移除此页' : '从本环节隐藏此页',
-          message:
-            plan.action === 'detach'
-              ? `页面 [${pageToDelete.title}] 将从本环节大纲移除，页面与内容保留在其它环节，是否继续？`
-              : `页面 [${pageToDelete.title}] 将在本环节隐藏，其它环节与该页内容不受影响，是否继续？`,
-          type: 'confirm',
-          onConfirm: performDelete,
-        });
-      } else {
-        performDelete();
-      }
+      const dialog = buildPageDeleteDialog(plan, plan.targetPage, segments ?? [], segmentId, pageElements.length);
+      setDialog({ ...dialog, type: 'confirm', onConfirm: performDelete });
     },
-    [pages, activeSegmentId, safeElements, onElementDelete, currentPage, savePagesConfig, setDialog],
+    [pages, segments, safeElements, onElementDelete, onElementUpdate, currentPage, savePagesConfig, setDialog],
+  );
+
+  const handleDeletePage = useCallback(
+    (idx: number) => applyPageDelete(idx, activeSegmentId ?? null),
+    [applyPageDelete, activeSegmentId],
+  );
+
+  /** 从全部环节删除这一页（多绑 / 共享页的「彻底删除」入口）。 */
+  const handleDeletePageGlobally = useCallback((idx: number) => applyPageDelete(idx, null), [applyPageDelete]);
+
+  /**
+   * 勾选 / 取消页面在大纲中的环节绑定。
+   * 绑定字段的收敛规则在 `togglePageSegmentBinding`，这里只负责落盘与当前页跟随。
+   */
+  const handleTogglePageSegment = useCallback(
+    (idx: number, segmentId: string) => {
+      const page = pages[idx];
+      if (!page) return;
+      const nextPage = togglePageSegmentBinding(
+        page,
+        segmentId,
+        (segments ?? []).map((seg) => seg.id),
+      );
+      if (nextPage === page) return;
+      const nextPages = pages.map((item, i) => (i === idx ? nextPage : item));
+      setPages(nextPages);
+      // 取消绑定后当前页可能已不属于当前环节：跟到本环节的第一个可见页，避免画布停在空页
+      if (currentPage === idx && !isPageVisibleInSegment(nextPage, activeSegmentId)) {
+        const fallback = nextPages.findIndex((item) => isPageVisibleInSegment(item, activeSegmentId));
+        if (fallback !== -1) setCurrentPage(fallback);
+      }
+      savePagesConfig(nextPages);
+    },
+    [pages, segments, currentPage, activeSegmentId, savePagesConfig],
   );
 
   const handleMovePage = useCallback(
@@ -386,6 +412,8 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
     handleRenamePage,
     handleDuplicatePage,
     handleDeletePage,
+    handleDeletePageGlobally,
+    handleTogglePageSegment,
     handleMovePage,
     programmaticPageSwitchRef,
   };

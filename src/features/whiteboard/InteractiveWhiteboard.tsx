@@ -59,6 +59,7 @@ import {
   isElementDataVisibleOnPage,
   isElementVisibleOnPage,
   type WhiteboardPageItem,
+  type WhiteboardSegmentOption,
 } from './utils/pagination-utils';
 import {
   isVisibleElementType,
@@ -232,6 +233,11 @@ export interface InteractiveWhiteboardProps {
   toolbarExtras?: React.ReactNode;
   /** 页面列表与当前页状态回调，供外层边栏渲染大纲 */
   onPagesStateChange?: (state: { pages: WhiteboardPageItem[]; currentPage: number }) => void;
+  /**
+   * 课节环节清单（`{ id, title }[]`）。
+   * 供页面绑定控件与删除确认文案解析环节标题；未提供时不暴露环节绑定修改。
+   */
+  segments?: readonly WhiteboardSegmentOption[];
   /** 组件拖拽状态变化通知（支持外部大纲与环节等区域感知与高亮） */
   onElementDragChange?: (state: WhiteboardDragState | null) => void;
   /** 检查指针释放是否由外部 Drop Target（大纲/环节）接管。若返回 true，内部跳过画布重绘与平铺 */
@@ -273,6 +279,8 @@ export interface WhiteboardHandle {
   deletePage?: (idx: number) => void;
   renamePage?: (idx: number, newTitle: string) => void;
   duplicatePage?: (idx: number) => void;
+  deletePageGlobally?: (idx: number) => void;
+  togglePageSegment?: (idx: number, segmentId: string) => void;
   movePage?: (idx: number, direction: 'left' | 'right') => void;
   moveElementToPage?: (elementId: string, targetPageIndex: number) => Promise<void>;
   moveElementToSegment?: (elementId: string, targetSegmentId: string) => Promise<void>;
@@ -307,6 +315,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       hidePageBar = false,
       toolbarExtras,
       onPagesStateChange,
+      segments,
       onElementDragChange,
       onElementDropCheck,
     }: InteractiveWhiteboardProps,
@@ -374,6 +383,8 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       handleRenamePage,
       handleDuplicatePage,
       handleDeletePage,
+      handleDeletePageGlobally,
+      handleTogglePageSegment,
       handleMovePage,
       programmaticPageSwitchRef,
     } = useWhiteboardPages({
@@ -381,6 +392,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       safeElements,
       initialPage,
       activeSegmentId,
+      segments,
       lessonId,
       userRole,
       socketRef,
@@ -3761,6 +3773,8 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       switchPage: handleSwitchPage,
       addPage: handleAddPage,
       deletePage: handleDeletePage,
+      deletePageGlobally: handleDeletePageGlobally,
+      togglePageSegment: handleTogglePageSegment,
       renamePage: handleRenamePage,
       duplicatePage: handleDuplicatePage,
       movePage: handleMovePage,

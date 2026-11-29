@@ -451,12 +451,16 @@ describe('Interactive Whiteboard Pagination System', () => {
       expect(plan.nextPages.map((p) => p.id)).toEqual(['b']);
     });
 
-    it('未分配页在指定环节下拒绝删除；无环节上下文时按记录删除', () => {
+    it('未分配页（segmentIds: []）在指定环节下按记录删除，不会被误判为「属于其它环节」', () => {
+      // PR-B：未分配页不属于任何环节，大纲里删除它就是删除这条记录；
+      // 旧实现返回 refuse(other-segment)，让页面在「未分配」分组里永远删不掉。
       const pages: WhiteboardPageItem[] = [
         { id: 'none', title: '未分配', order: 0, segmentIds: [] },
         { id: 'tail', title: '尾页', order: 1 },
       ];
-      expect(planDeleteSegmentPage(pages, 0, 'seg-a').action).toBe('refuse');
+      const plan = planDeleteSegmentPage(pages, 0, 'seg-a');
+      expect(plan.action).toBe('remove');
+      expect(plan.nextPages.map((p) => p.id)).toEqual(['tail']);
       const globalPlan = planDeleteSegmentPage(pages, 0, null);
       expect(globalPlan.action).toBe('remove');
       expect(globalPlan.nextPages.map((p) => p.id)).toEqual(['tail']);

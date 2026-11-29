@@ -250,6 +250,85 @@ describe('useWhiteboardPages segment delete isolation (Issue #557)', () => {
     expect(onElementUpdate).toHaveBeenCalledWith('meta', expect.objectContaining({ pages: expect.any(Array) }));
   });
 
+  it('勾选 / 取消页面归属会写回 page_meta，并双写单绑镜像', () => {
+    const pages = [
+      { id: 'p1', title: 'P1', order: 0, segmentIds: ['seg-a'] },
+      { id: 'p2', title: 'P2', order: 1 },
+    ];
+    const elements = [{ id: 'meta', type: 'page_meta', data: JSON.stringify({ pages }) }];
+    const onElementUpdate = vi.fn();
+
+    const { result } = renderHook(() =>
+      useWhiteboardPages({
+        elements,
+        safeElements: elements,
+        activeSegmentId: 'seg-a',
+        segments: [
+          { id: 'seg-a', title: '引入' },
+          { id: 'seg-b', title: '练习' },
+        ],
+        lessonId: 'lesson-1',
+        userRole: 'teacher',
+        socketRef: { current: null },
+        onElementUpdate,
+        setDialog: () => {},
+      }),
+    );
+
+    act(() => {
+      result.current.handleTogglePageSegment(0, 'seg-b');
+    });
+    expect(result.current.pages[0].segmentIds).toEqual(['seg-a', 'seg-b']);
+    expect(result.current.pages[0].segmentId).toBeUndefined();
+    expect(onElementUpdate).toHaveBeenCalledWith('meta', {
+      pages: expect.arrayContaining([expect.objectContaining({ id: 'p1', segmentIds: ['seg-a', 'seg-b'] })]),
+    });
+
+    act(() => {
+      result.current.handleTogglePageSegment(0, 'seg-a');
+    });
+    expect(result.current.pages[0].segmentIds).toEqual(['seg-b']);
+    expect(result.current.pages[0].segmentId).toBe('seg-b');
+  });
+
+  it('删除多绑页的确认文案列出仍保留的环节标题', () => {
+    const pages = [
+      { id: 'multi', title: '共用页', order: 0, segmentIds: ['seg-a', 'seg-b'] },
+      { id: 'tail', title: '尾页', order: 1 },
+    ];
+    const elements = [{ id: 'meta', type: 'page_meta', data: JSON.stringify({ pages }) }];
+    const onElementUpdate = vi.fn();
+    let message = '';
+
+    const { result } = renderHook(() =>
+      useWhiteboardPages({
+        elements,
+        safeElements: elements,
+        activeSegmentId: 'seg-a',
+        segments: [
+          { id: 'seg-a', title: '引入导入' },
+          { id: 'seg-b', title: '核心讲解' },
+        ],
+        lessonId: 'lesson-1',
+        userRole: 'teacher',
+        socketRef: { current: null },
+        onElementUpdate,
+        setDialog: (dialog) => {
+          message = dialog?.message ?? '';
+          dialog?.onConfirm();
+        },
+      }),
+    );
+
+    act(() => {
+      result.current.handleDeletePage(0);
+    });
+
+    expect(message).toContain('只从环节「引入导入」移除');
+    expect(message).toContain('仍保留在环节「核心讲解」');
+    expect(result.current.pages[0].segmentIds).toEqual(['seg-b']);
+  });
+
   it('detaching a multi-bound page in segment A keeps the page and its elements', () => {
     const pages = [
       { id: 'multi', title: '共用页', order: 0, segmentIds: ['seg-a', 'seg-b'] },
