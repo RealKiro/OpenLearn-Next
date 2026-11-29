@@ -143,6 +143,8 @@ fullscreenRendererRegistry.register(type, (props) => <JSX />, pluginId);
 
 元素级 `segmentId` 仍是溯源信息：当前仅在显式多绑页（`isSharedPage`）上不再参与可见性过滤，其余页面保持旧的隔离规则；页级绑定与元素级隔离的收敛在后续 PR 进行。
 
+**读写兼容与回滚**：写路径只规范化本次被操作的页面，不做批量物化；改名、移页、重排不触碰绑定字段，缺省共享页因此继续被之后新增的环节继承。单绑页写入 `segmentIds` 时同时保留 `segmentId` 镜像；显式多绑与 `[]` 只存在于新字段，旧客户端读到会退化为「全环节可见」，但不会丢页。`excludedSegmentIds` 的写路径暂保留（共享页按环节取消挂载仍用它），下线与课程包 v4 格式在后续 PR 处理。
+
 **元素的页面归属同样以 `pageId` 为准**（IKW19P）：元素 `data.pageId` 存在时只认页面 `id`，`data.page` 只是兼容历史数据的回退。新建元素（画布笔迹/高亮/图形/文本、工具栏组件、拖放创建、复制页副本）统一写入 `pageId`；对缺 `pageId` 的存量元素，删页（remove）/移页（swap）/复制页（insert）会让全局下标位移，`planElementPageRemap` 规划受影响元素的新下标并回填目标页 `id`，由调用方经 `onElementUpdate` 增量写回（服务端 `whiteboard.update` 为顶层键合并语义，笔迹其余字段不受影响）。已带 `pageId` 的元素身份稳定，不参与重映射。
 
 环节切换时的画布跟随由 `resolveSegmentFollow`（`src/features/whiteboard/core/view-model.ts`）决策：当前页在新环节可见（专属页或未对其隐藏的共享页）时停留；不可见时跳到该环节大纲首页，与课中 `getPagesForSegment` 的「跳环节首页」口径一致（含共享页）；该环节一个可见页都没有时，教师端自动为其创建首个绑定页（`createSegmentPage` 信号），避免画布被环节过滤成空数组后白屏，学生端等待 `page_meta` 同步即可。

@@ -1146,6 +1146,8 @@ export interface WhiteboardPageDrawerActionSlotProps {
 }
 ```
 
+> 页面绑定字段读取优先级：`segmentIds`（含 `[]` 未分配）> `segmentId`（旧单绑）> `excludedSegmentIds`（旧共享页隐藏）> 缺省全环节可见。`segmentIds` 是可选新增字段，旧插件忽略即可；显式多绑页上的元素级 `segmentId` 仅作溯源，不再参与画布可见性过滤。完整语义见 [whiteboard-runtime.md](../whiteboard/whiteboard-runtime.md#分页身份与按环节删除)。
+
 #### `whiteboard.properties.addon`（属性编辑侧边栏附加配置面板）
 
 - **挂载位置**：`src/features/whiteboard/components/WhiteboardPropertiesSidebar.tsx`（底部同步提示之前，适用于在不接管整栏的情况下追加 AI 标签、对齐/课标绑定等扩展属性卡片）。
