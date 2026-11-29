@@ -246,17 +246,11 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
       setCurrentPage(newIndex);
       savePagesConfig(newPages);
 
-      const pageElements = selectElementsOnPage(safeElements, targetPage, idx, {
-        activeSegmentId,
-        mode: 'remove',
-      });
+      // 整页复制：元素按页身份选取，元素级 segmentId 只是溯源
+      const pageElements = selectElementsOnPage(safeElements, targetPage, idx);
 
       // 复制页会把新页插到 idx+1，插入点之后缺 pageId 的存量元素下标需要整体后移（IKW19P ①）
       const insertRemaps = planElementPageRemap(safeElements, { type: 'insert', atIndex: newIndex }, newPages);
-
-      setPages(newPages);
-      setCurrentPage(newIndex);
-      savePagesConfig(newPages);
 
       insertRemaps.forEach(({ element, nextPage, nextPageId }) => {
         onElementUpdate?.(element.id, { page: nextPage, pageId: nextPageId });
@@ -279,7 +273,7 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
         }
       });
     },
-    [pages, activeSegmentId, savePagesConfig, safeElements, onElementAdd, onElementUpdate],
+    [pages, savePagesConfig, safeElements, onElementAdd, onElementUpdate],
   );
 
   const handleDeletePage = useCallback(
@@ -294,26 +288,25 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
 
       const pageToDelete = plan.targetPage;
       if (!pageToDelete) return;
-      const pageElements = selectElementsOnPage(safeElements, pageToDelete, plan.targetIndex, {
-        activeSegmentId,
-        mode: plan.action,
-      });
+      // 只有全局删除（remove）才清理元素；exclude / detach 只改 page_meta，
+      // 内容仍属于该页，会随页面保留在其它环节。
+      const isRemoval = plan.action === 'remove';
+      const pageElements = isRemoval ? selectElementsOnPage(safeElements, pageToDelete, plan.targetIndex) : [];
 
       const performDelete = () => {
-        if (onElementDelete) {
+        if (isRemoval && onElementDelete) {
           pageElements.forEach((el) => onElementDelete(el.id));
         }
         // remove 会挪动后续页的全局下标：把缺 pageId 的存量元素一并重映射，
         // 否则其它环节「第 N 页」的笔迹会串页或成为孤儿（IKW19P ①）
-        const remaps =
-          plan.action === 'remove'
-            ? planElementPageRemap(safeElements, { type: 'remove', removedIndex: plan.targetIndex }, plan.nextPages)
-            : [];
+        const remaps = isRemoval
+          ? planElementPageRemap(safeElements, { type: 'remove', removedIndex: plan.targetIndex }, plan.nextPages)
+          : [];
         remaps.forEach(({ element, nextPage, nextPageId }) => {
           onElementUpdate?.(element.id, { page: nextPage, pageId: nextPageId });
         });
         setPages(plan.nextPages);
-        if (plan.action === 'remove') {
+        if (isRemoval) {
           setCurrentPage(Math.min(currentPage, Math.max(plan.nextPages.length - 1, 0)));
         } else if (currentPage === plan.targetIndex) {
           const fallback = plan.nextPages.findIndex((page) => isPageVisibleInSegment(page, activeSegmentId));
@@ -322,10 +315,20 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
         savePagesConfig(plan.nextPages);
       };
 
-      if (pageElements.length > 0) {
+      if (isRemoval && pageElements.length > 0) {
         setDialog({
           title: '确认删除白板页面',
           message: `页面 [${pageToDelete.title}] 包含 ${pageElements.length} 个组件，删除页面将同时清理该页面的组件，是否确定删除？`,
+          type: 'confirm',
+          onConfirm: performDelete,
+        });
+      } else if (!isRemoval) {
+        setDialog({
+          title: plan.action === 'detach' ? '从本环节移除此页' : '从本环节隐藏此页',
+          message:
+            plan.action === 'detach'
+              ? `页面 [${pageToDelete.title}] 将从本环节大纲移除，页面与内容保留在其它环节，是否继续？`
+              : `页面 [${pageToDelete.title}] 将在本环节隐藏，其它环节与该页内容不受影响，是否继续？`,
           type: 'confirm',
           onConfirm: performDelete,
         });

@@ -15,6 +15,7 @@ import {
 import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
 import { useOptionalPluginHost } from '../../plugin-host/plugin-host-context';
 import type { WhiteboardPageItem } from '../whiteboard/InteractiveWhiteboard';
+import { isElementVisibleOnPage } from '../whiteboard/utils/pagination-utils';
 import { isModePacksEnabled } from './mode-pack/flags';
 import { resolveOutlineContribution } from './mode-pack/outlineContribution';
 import { useModePackCatalog } from './mode-pack/useModePackCatalog';
@@ -43,7 +44,7 @@ export interface ClassroomTimelineSidebarProps {
   whiteboardPages: WhiteboardPageItem[];
   currentWhiteboardPage: number;
   expandedSegmentMap: Record<string, boolean>;
-  elements: Array<{ id?: string; data: string }>;
+  elements: Array<{ id?: string; type?: string; data: string }>;
   selectedLesson: string | null;
   lang: string;
   onToggleAllSegments: () => void;
@@ -476,16 +477,16 @@ export function ClassroomTimelineSidebar({
                                 // 共享页会出现在每个环节的大纲里，但「当前」只能落在
                                 // 正在演示的环节上，否则所有环节会同时被标成当前。
                                 const isPageActive = isActive && globalIdx === currentWhiteboardPage;
-                                const pageElementsCount = elements.filter((el) => {
-                                  try {
-                                    const d = JSON.parse(el.data);
-                                    if ((d.page ?? 0) !== globalIdx) return false;
-                                    // 与画布可见性一致：只统计本环节可见的组件。
-                                    return !d.segmentId || d.segmentId === seg.id;
-                                  } catch {
-                                    return false;
-                                  }
-                                }).length;
+                                const pageElementsCount = elements.filter(
+                                  (el) =>
+                                    el.type &&
+                                    isElementVisibleOnPage(
+                                      { id: el.id ?? '', type: el.type, data: el.data },
+                                      p,
+                                      globalIdx,
+                                      seg.id,
+                                    ),
+                                ).length;
 
                                 return (
                                   <div

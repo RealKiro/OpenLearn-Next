@@ -55,6 +55,12 @@ import {
 import { parseElementData } from './utils/element-cache';
 import { resolveCanvasReadOnlyPolicy, resolveFullscreenView, resolveSegmentFollow } from './core/view-model';
 import {
+  filterCurrentPageElements,
+  isElementDataVisibleOnPage,
+  isElementVisibleOnPage,
+  type WhiteboardPageItem,
+} from './utils/pagination-utils';
+import {
   isVisibleElementType,
   getDefaultElementSize,
   resolveElementTitle,
@@ -242,20 +248,8 @@ export interface WhiteboardDragState {
   initialSegmentId?: string | null;
 }
 
-export interface WhiteboardPageItem {
-  id: string;
-  title: string;
-  order: number;
-  segmentId?: string | null;
-  /** 共享页（无 segmentId）在这些环节的大纲中隐藏。见 pagination-utils.isPageVisibleInSegment。 */
-  excludedSegmentIds?: string[];
-}
-
-export const DEFAULT_WHITEBOARD_PAGES: WhiteboardPageItem[] = [
-  { id: 'page-0', title: 'P1 · 引入导入', order: 0 },
-  { id: 'page-1', title: 'P2 · 核心讲解', order: 1 },
-  { id: 'page-2', title: 'P3 · 互动练习', order: 2 },
-];
+export type { WhiteboardPageItem } from './utils/pagination-utils';
+export { DEFAULT_WHITEBOARD_PAGES } from './utils/pagination-utils';
 
 /**
  * 元素类型的缺省尺寸表 —— 渲染与自动平铺共用同一份，避免两处尺寸规则漂移。
@@ -1980,12 +1974,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
 
     const renderDrawingRaw = (drawing: any) => {
       if (!drawing) return null;
-      const drawPage = drawing.page ?? 0;
-      const currentObj = pages[currentPage];
-      const pageMatches =
-        drawing.pageId && currentObj?.id ? drawing.pageId === currentObj.id : drawPage === currentPage;
-      if (!pageMatches) return null;
-      if (activeSegmentId && drawing.segmentId && drawing.segmentId !== activeSegmentId) return null;
+      if (!isElementDataVisibleOnPage(drawing, pages[currentPage], currentPage, activeSegmentId)) return null;
       if (drawing.type === 'pen') {
         return (
           <Line
@@ -3665,19 +3654,12 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
 
           // 平铺状态下，若该组件被移走，源页面的剩余组件自动重新排列填满空间
           if (autoTileEnabled) {
-            const sourceRemaining = safeElements.filter((item) => {
-              if (item.id === elementId) return false;
-              if (!isTileableType(item.type)) return false;
-              try {
-                const d = JSON.parse(item.data);
-                const p = typeof d.page === 'number' ? d.page : 0;
-                if (p !== sourcePageIndex) return false;
-                if (activeSegmentId && d.segmentId && d.segmentId !== activeSegmentId) return false;
-                return true;
-              } catch {
-                return sourcePageIndex === 0;
-              }
-            });
+            const sourceRemaining = safeElements.filter(
+              (item) =>
+                item.id !== elementId &&
+                isTileableType(item.type) &&
+                isElementVisibleOnPage(item, pages[sourcePageIndex], sourcePageIndex, activeSegmentId),
+            );
             if (sourceRemaining.length > 0) {
               await applyAutoTilingForElements(sourceRemaining);
             }
@@ -3936,21 +3918,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
             {/* Empty state hint */}
             <WhiteboardEmptyState
               isVisible={
-                safeElements.filter((el) => {
-                  if (!isVisibleElementType(el.type)) return false;
-                  try {
-                    const d = JSON.parse(el.data);
-                    const elPage = d.page ?? 0;
-                    const currentObj = pages[currentPage];
-                    const pageMatches =
-                      d.pageId && currentObj?.id ? d.pageId === currentObj.id : elPage === currentPage;
-                    if (!pageMatches) return false;
-                    if (activeSegmentId && d.segmentId && d.segmentId !== activeSegmentId) return false;
-                    return true;
-                  } catch {
-                    return currentPage === 0;
-                  }
-                }).length === 0 &&
+                filterCurrentPageElements(safeElements, currentPage, pages, activeSegmentId).length === 0 &&
                 !effectiveFullscreenElementId &&
                 !browserFullscreenElementId
               }

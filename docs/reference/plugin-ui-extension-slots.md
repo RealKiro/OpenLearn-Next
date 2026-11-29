@@ -1120,6 +1120,7 @@ export interface WhiteboardPagebarActionSlotProps {
     id: string;
     title: string;
     order: number;
+    segmentIds?: string[];
     segmentId?: string | null;
     excludedSegmentIds?: string[];
   }>;
@@ -1134,6 +1135,7 @@ export interface WhiteboardPageDrawerActionSlotProps {
     id: string;
     title: string;
     order: number;
+    segmentIds?: string[];
     segmentId?: string | null;
     excludedSegmentIds?: string[];
   }>;
@@ -1143,6 +1145,8 @@ export interface WhiteboardPageDrawerActionSlotProps {
   dispatcher?: IHostActionDispatcher;
 }
 ```
+
+> 页面绑定字段读取优先级：`segmentIds`（含 `[]` 未分配）> `segmentId`（旧单绑）> `excludedSegmentIds`（旧共享页隐藏）> 缺省全环节可见。`segmentIds` 是可选新增字段，旧插件忽略即可；显式多绑页上的元素级 `segmentId` 仅作溯源，不再参与画布可见性过滤。完整语义见 [whiteboard-runtime.md](../whiteboard/whiteboard-runtime.md#分页身份与按环节删除)。
 
 #### `whiteboard.properties.addon`（属性编辑侧边栏附加配置面板）
 

@@ -274,6 +274,48 @@ describe('边界：同页共存', () => {
   });
 });
 
+describe('边界：显式多绑页跨环节内容', () => {
+  const pages = [
+    { id: 'page-shared', title: '共用页', order: 0, segmentIds: ['seg-a', 'seg-b'] },
+    { id: 'page-a', title: 'A 页', order: 1, segmentIds: ['seg-a'] },
+  ];
+  const elements = [
+    { id: 'meta', type: 'page_meta', data: JSON.stringify({ pages }) },
+    {
+      id: 'quiz-from-a',
+      type: 'quiz',
+      data: JSON.stringify({
+        ...geometry,
+        page: 0,
+        pageId: 'page-shared',
+        segmentId: 'seg-a',
+        question: 'Q',
+        options: ['A'],
+      }),
+    },
+    {
+      id: 'quiz-other-page',
+      type: 'quiz',
+      data: JSON.stringify({
+        ...geometry,
+        page: 0,
+        pageId: 'page-a',
+        segmentId: 'seg-a',
+        question: 'X',
+        options: ['B'],
+      }),
+    },
+  ];
+
+  it('B 环节能看到 A 环节在同一共用页上创建的组件，其它页组件仍被隔离', async () => {
+    const { container } = renderBoard(elements, { activeSegmentId: 'seg-b' });
+    await act(async () => {});
+
+    expect(container.querySelector('[data-testid="whiteboard-quiz-quiz-from-a"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="whiteboard-quiz-quiz-other-page"]')).toBeNull();
+  });
+});
+
 describe('边界：脏数据', () => {
   it('损坏的 JSON 不会让画布崩溃，卡片类型仍按空数据渲染', async () => {
     // parseElementData 对损坏 JSON 会打 warn，这里只验证「不崩」，把噪音静音
