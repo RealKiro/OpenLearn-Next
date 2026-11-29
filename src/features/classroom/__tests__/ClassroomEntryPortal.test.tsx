@@ -134,7 +134,7 @@ describe('ClassroomEntryPortal（互动课堂起始门户）', () => {
       expect(await screen.findByText('选择授课课程')).toBeTruthy();
       expect(screen.getByText('挑选授课班级')).toBeTruthy();
       expect(screen.getByText('本节课教学蓝图')).toBeTruthy();
-      expect(screen.getByText('课前三项自检体检卡')).toBeTruthy();
+      expect(screen.getByText('开课环境')).toBeTruthy();
       expect(screen.getByRole('button', { name: /开始上课/ })).toBeTruthy();
     });
 

@@ -17,9 +17,7 @@ import {
   Layers,
   LayoutGrid,
   Loader2,
-  Monitor,
   Presentation,
-  Radio,
   Rocket,
   Search,
   Server,
@@ -51,8 +49,8 @@ import { classLockHint, isInProgressClassLocked } from './class-session-lock';
  * ClassroomEntryPortal —— 互动课堂的起始门户（对应 Stitch「课程入口与班级选择门户」设计）。
  *
  * 教师进入互动课堂后先看到本页：确认课程 → 挑选班级（含席位矩阵）→ 选择教学模式
- * → 启动进入授课。设计三栏：顶部横幅（左：今日排期问候 + 右：单行四格遥测岛）
- * + 左主栏（STEP1/STEP2/启动区）+ 右辅栏（教案蓝图 / 课前洞察 / 自检）。
+ * → 启动进入授课。布局：顶部「课前指挥条」（左：下一节语境；右：开课环境自检，
+ * 进行中态就地切换为回到课堂/归档）+ 左主栏（STEP1/STEP2/启动区）+ 右辅栏（教案蓝图 / 课前洞察）。
  *
  * 实现约定：
  *  - 全部使用项目语义 token（bg-surface / text-main / border-theme / bg-primary-theme…），
@@ -172,27 +170,28 @@ function relativeDateLabel(scheduledDate: string, zh: boolean, today: string = l
   return `${pad(mo2)}-${pad(da2)}`;
 }
 
-// ── 顶部遥测岛 ─────────────────────────────────────────────────────────────
+// ── 顶部：开课环境自检 ─────────────────────────────────────────────────────
 
-function TelemetryIsland({
-  lang,
+/**
+ * 把原先的「四格遥测岛」与右栏「课前三项自检」合并成一条紧凑的环境清单。
+ * 只保留会真实影响开课的三项：课程/班级是否就绪、学生端连接、平台网络；
+ * 秒级时钟与「当前设备」属于无信息量指标，已移除（也避免每秒重渲染顶部）。
+ */
+function EnvironmentChecks({
+  hasSelectedLesson,
+  hasSelectedClass,
   seatCount,
   onlineCount,
-  readinessRate,
+  lang,
 }: {
-  lang: string;
+  hasSelectedLesson: boolean;
+  hasSelectedClass: boolean;
   seatCount: number;
   onlineCount: number;
-  readinessRate: string;
+  lang: string;
 }) {
   const zh = lang === 'zh';
   const { latencyMs, quality, isOnline, measuredAt } = useNetworkLatency();
-  const [now, setNow] = useState(() => new Date());
-
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   const qualityLabel =
     measuredAt === null
@@ -215,75 +214,73 @@ function TelemetryIsland({
               ? '较差'
               : 'Poor';
 
-  const qualityTone =
+  const networkValue =
     measuredAt === null
-      ? 'text-muted bg-surface-secondary border-theme'
-      : quality === 'smooth'
-        ? 'text-emerald-700 bg-emerald-50 border-emerald-200/80 dark:bg-emerald-950/40 dark:border-emerald-800/80 dark:text-emerald-300'
-        : quality === 'fair'
-          ? 'text-amber-700 bg-amber-50 border-amber-200/80 dark:bg-amber-950/40 dark:border-amber-800/80 dark:text-amber-300'
-          : 'text-rose-700 bg-rose-50 border-rose-200/80 dark:bg-rose-950/40 dark:border-rose-800/80 dark:text-rose-300';
+      ? qualityLabel
+      : !isOnline
+        ? qualityLabel
+        : latencyMs === null
+          ? qualityLabel
+          : `${latencyMs} ms · ${qualityLabel}`;
 
-  const tiles = [
+  const items = [
     {
-      icon: Monitor,
-      label: zh ? '授课控制台' : 'Teaching Console',
-      value: zh ? '当前设备' : 'This device',
-      hint: zh ? '本浏览器窗口' : 'Current browser window',
+      icon: CheckCircle2,
+      label: zh ? '课程与班级' : 'Course & class',
+      value: hasSelectedLesson && hasSelectedClass ? (zh ? '已选择' : 'Selected') : zh ? '待选择' : 'Pending',
+      ok: hasSelectedLesson && hasSelectedClass,
     },
     {
       icon: Server,
-      label: zh ? '学生端连接' : 'Student Connections',
-      value: `${onlineCount} / ${seatCount}`,
-      hint: readinessRate,
+      label: zh ? '学生端在线连接' : 'Student connections',
+      value: seatCount ? `${onlineCount}/${seatCount} ${zh ? '在线' : 'online'}` : zh ? '暂无学生名单' : 'No roster',
+      ok: seatCount > 0 && onlineCount === seatCount,
     },
     {
       icon: measuredAt === null ? Activity : isOnline ? Wifi : WifiOff,
-      label: zh ? '网络时延' : 'Network RTT',
-      value: latencyMs === null ? '—' : `${latencyMs} ms`,
-      hint: qualityLabel,
-      tone: qualityTone,
-    },
-    {
-      icon: Clock,
-      label: zh ? '授课系统时钟' : 'System Clock',
-      value: `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`,
-      hint: zh ? '本地时间' : 'Local time',
+      label: zh ? '平台网络连接' : 'Platform network',
+      value: networkValue,
+      ok: measuredAt !== null && isOnline && quality !== 'poor',
     },
   ];
+  const allOk = items.every((item) => item.ok);
 
   return (
-    <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-      {tiles.map((tile) => {
-        const Icon = tile.icon;
-        return (
-          <div
-            key={tile.label}
-            className="bg-surface border border-theme rounded-xl px-2.5 py-2 flex items-center gap-2 shadow-3xs min-w-0"
-          >
-            <div className="w-7 h-7 rounded-lg bg-surface-secondary border border-theme-subtle flex items-center justify-center shrink-0">
-              <Icon size={14} className="text-primary-theme" />
-            </div>
-            <div className="min-w-0 flex-1 leading-tight">
-              <div className="text-2xs text-muted truncate" title={tile.label}>
-                {tile.label}
-              </div>
-              <div className={`font-mono font-bold text-xs truncate ${tile.tone ? '' : 'text-main'}`}>
-                {tile.tone ? (
-                  <span className={`px-1.5 py-0.5 rounded border ${tile.tone}`}>{tile.value}</span>
-                ) : (
-                  tile.value
-                )}
-              </div>
-              <div className="text-2xs text-subtle truncate" title={tile.hint}>
-                {tile.hint}
-              </div>
-            </div>
-          </div>
-        );
-      })}
-      {/* 插件可注册额外遥测指标 */}
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-2xs font-bold text-subtle inline-flex items-center gap-1.5">
+          <ShieldCheck size={12} className="text-primary-theme" />
+          {zh ? '开课环境' : 'Launch environment'}
+        </span>
+        <span
+          className={`text-2xs font-bold px-1.5 py-0.5 rounded border ${
+            allOk
+              ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/70'
+              : 'bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/70'
+          }`}
+        >
+          {allOk ? (zh ? '全部就绪' : 'All clear') : zh ? '需注意' : 'Attention'}
+        </span>
+      </div>
+      <ul className="flex flex-col gap-1">
+        {items.map((item) => {
+          const Icon = item.icon;
+          return (
+            <li key={item.label} className="flex items-center justify-between gap-2.5 text-2xs">
+              <span className="flex items-center gap-1.5 min-w-0">
+                <Icon size={11} className={item.ok ? 'text-emerald-500' : 'text-amber-500'} />
+                <span className="text-main truncate">{item.label}</span>
+              </span>
+              <span className={`font-mono shrink-0 ${item.ok ? 'text-muted' : 'text-amber-700 dark:text-amber-400'}`}>
+                {item.value}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {/* 插件仍可在同一区域追加遥测与自检项 */}
       <ExtensionPointRenderer slot="classroom.portal.telemetry" lang={lang} />
+      <ExtensionPointRenderer slot="classroom.portal.preflight" lang={lang} />
     </div>
   );
 }
@@ -817,32 +814,19 @@ function LaunchDeck({
 }) {
   const zh = lang === 'zh';
   return (
-    <div className="sticky bottom-4 z-20 bg-surface border border-theme rounded-2xl shadow-3xs px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-3 min-w-0">
-        <div className="w-10 h-10 rounded-xl bg-primary-theme text-white flex items-center justify-center shrink-0">
-          <Rocket size={18} />
-        </div>
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-main truncate">
-              {zh ? '已锁定开课流水线' : 'Launch pipeline locked'}
-            </span>
-            <span
-              className={`text-2xs font-bold px-1.5 py-0.5 rounded border ${
-                canLaunch
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/70'
-                  : 'bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/70'
-              }`}
-            >
-              {canLaunch ? (zh ? '配置完成' : 'Configured') : zh ? '待配置' : 'Needs setup'}
-            </span>
-          </div>
-          <p className="text-2xs text-muted truncate">
-            {lessonTitle || (zh ? '未选择课程' : 'No course selected')}
-            {className ? ` · ${className}` : ''}
-            {seatCount ? ` (${seatCount}${zh ? '席' : ' seats'})` : ''}
-          </p>
-        </div>
+    <div className="sticky bottom-4 z-20 bg-surface border border-theme rounded-2xl shadow-3xs px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-2 min-w-0 text-xs">
+        <span
+          aria-hidden="true"
+          className={`w-1.5 h-1.5 rounded-full shrink-0 ${canLaunch ? 'bg-emerald-500' : 'bg-amber-500'}`}
+        />
+        <span className="font-bold text-main truncate">
+          {lessonTitle || (zh ? '未选择课程' : 'No course selected')}
+        </span>
+        <span className="text-2xs text-muted truncate">
+          {className ? `· ${className}` : ''}
+          {seatCount ? ` · ${seatCount}${zh ? '席' : ' seats'}` : ''}
+        </span>
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
@@ -1005,97 +989,6 @@ function InsightDeck({
           slotProps={{ students, onlineStudentIds }}
         />
       </div>
-    </Deck>
-  );
-}
-
-// ── 右栏：课前自检 ─────────────────────────────────────────────────────────
-
-function PreflightDeck({
-  hasSelectedLesson,
-  hasSelectedClass,
-  seatCount,
-  onlineCount,
-  lang,
-}: {
-  hasSelectedLesson: boolean;
-  hasSelectedClass: boolean;
-  seatCount: number;
-  onlineCount: number;
-  lang: string;
-}) {
-  const zh = lang === 'zh';
-  const { isOnline, quality, measuredAt } = useNetworkLatency();
-  const items = [
-    {
-      icon: CheckCircle2,
-      label: zh ? '课程与班级配置' : 'Course and class selection',
-      value: hasSelectedLesson && hasSelectedClass ? (zh ? '已选择' : 'Selected') : zh ? '待选择' : 'Select both',
-      ok: hasSelectedLesson && hasSelectedClass,
-    },
-    {
-      icon: Server,
-      label: zh ? '学生端在线连接' : 'Student connections',
-      value: seatCount ? `${onlineCount}/${seatCount} ${zh ? '在线' : 'online'}` : zh ? '暂无学生名单' : 'No roster',
-      ok: seatCount > 0 && onlineCount === seatCount,
-    },
-    {
-      icon: Radio,
-      label: zh ? '平台网络连接' : 'Platform network',
-      value:
-        measuredAt === null
-          ? zh
-            ? '检测中'
-            : 'Checking'
-          : isOnline
-            ? quality === 'poor'
-              ? zh
-                ? '时延偏高'
-                : 'High latency'
-              : zh
-                ? '网络可达'
-                : 'Network reachable'
-            : zh
-              ? '离线'
-              : 'Offline',
-      ok: measuredAt !== null && isOnline && quality !== 'poor',
-    },
-  ];
-
-  return (
-    <Deck
-      title={zh ? '课前三项自检体检卡' : 'Pre-flight Checks'}
-      subtitle={zh ? '开课前环境自检' : 'Environment self-check'}
-      aside={
-        <span
-          className={`text-2xs font-bold px-1.5 py-0.5 rounded border ${
-            items.every((i) => i.ok)
-              ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/70'
-              : 'bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/70'
-          }`}
-        >
-          {items.every((i) => i.ok) ? 'ALL PASS' : zh ? '需注意' : 'ATTENTION'}
-        </span>
-      }
-    >
-      <ul className="flex flex-col gap-2">
-        {items.map((item) => {
-          const Icon = item.icon;
-          return (
-            <li key={item.label} className="flex items-center justify-between gap-2.5 text-2xs">
-              <span className="flex items-center gap-2 min-w-0">
-                <Icon size={12} className={item.ok ? 'text-emerald-500' : 'text-amber-500'} />
-                <span className="text-main truncate">{item.label}</span>
-              </span>
-              <span className={`font-mono shrink-0 ${item.ok ? 'text-muted' : 'text-amber-700 dark:text-amber-400'}`}>
-                {item.value}
-              </span>
-            </li>
-          );
-        })}
-        {/* 插件可注册额外课前检查项 */}
-        <ExtensionPointRenderer slot="classroom.portal.preflight" lang={lang} />
-      </ul>
     </Deck>
   );
 }
@@ -1295,7 +1188,6 @@ export function ClassroomEntryPortal({
   );
 
   const onlineCount = students.filter((s) => onlineStudentIds.includes(s.id)).length;
-  const readinessRate = students.length ? `${Math.round((onlineCount / students.length) * 100)}%` : '—';
   const canLaunch = Boolean(currentLesson) && Boolean(currentClass);
 
   const startClock = new Date();
@@ -1451,161 +1343,182 @@ export function ClassroomEntryPortal({
   return (
     <div className="flex-1 min-h-0 overflow-y-auto bg-app text-main">
       <div className="p-4 md:p-6 flex flex-col gap-4 max-w-[1800px] mx-auto">
-        {/* 顶部横幅 + 遥测岛 */}
-        <section className="bg-surface border border-theme rounded-2xl shadow-3xs p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 mb-2">
-              <span className="text-2xs font-mono font-semibold px-2 py-0.5 rounded bg-surface-secondary border border-theme text-muted inline-flex items-center gap-1">
-                <Clock size={10} />
-                {zh ? '今日教学排期 · 准备窗口' : 'Today · Preparation window'}
-              </span>
-              {currentLesson && (
-                <span className="text-2xs font-mono font-semibold px-2 py-0.5 rounded bg-primary-theme-light border border-primary-theme text-primary-theme inline-flex items-center gap-1">
-                  <Presentation size={10} />
-                  {currentLesson.title}
+        {/* 顶部指挥条：左侧「下一节」语境，右侧开课环境；进行中态就地切换为回到课堂/归档 */}
+        <section
+          data-testid={activeSession && currentLesson ? 'active-session-banner' : undefined}
+          className="bg-surface border border-theme rounded-2xl shadow-3xs px-5 py-4"
+        >
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(260px,320px)] lg:items-center lg:gap-6">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 mb-1.5">
+                <span className="text-2xs font-mono font-semibold px-2 py-0.5 rounded bg-surface-secondary border border-theme text-muted inline-flex items-center gap-1">
+                  <Clock size={10} />
+                  {zh ? `${zhGreeting} · 今日教学排期` : `${enGreeting} · Today's schedule`}
                 </span>
+                {activeSession && currentLesson && (
+                  <span className="text-2xs font-bold px-2 py-0.5 rounded border border-emerald-200/80 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/70 inline-flex items-center gap-1">
+                    <span className="relative flex h-1.5 w-1.5 shrink-0">
+                      <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500" />
+                    </span>
+                    {zh ? '课堂进行中' : 'In class'}
+                  </span>
+                )}
+                {onOpenSessionManager && (
+                  <button
+                    type="button"
+                    id="classroom-portal-open-session-manager"
+                    onClick={onOpenSessionManager}
+                    title={zh ? '课堂会话与档案管理' : 'Session management'}
+                    aria-label={zh ? '课堂会话与档案管理' : 'Session management'}
+                    className="ml-auto inline-flex items-center justify-center w-7 h-7 rounded-lg bg-surface border border-theme text-muted hover:text-primary-theme hover:bg-surface-secondary hover:border-primary-theme/40 transition-colors cursor-pointer shrink-0"
+                  >
+                    <FolderKanban size={13} />
+                  </button>
+                )}
+              </div>
+
+              {nextSchedule ? (
+                <>
+                  <h1
+                    className="text-base font-black tracking-tight text-main cursor-pointer hover:text-primary-theme transition-colors truncate"
+                    role="button"
+                    tabIndex={0}
+                    title={
+                      zh
+                        ? '点击预选该课并聚焦到该班级。进行中的本节课不能因此换班。'
+                        : 'Pre-select this lesson and class. An in-progress lesson keeps its class.'
+                    }
+                    onClick={() => applyNextSchedule()}
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Enter' && e.key !== ' ') return;
+                      e.preventDefault();
+                      applyNextSchedule();
+                    }}
+                  >
+                    {zh ? `下一节 · ${nextSchedule.lesson_title}` : `Next up · ${nextSchedule.lesson_title}`}
+                  </h1>
+                  <p className="text-xs text-muted mt-1 leading-relaxed inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="inline-flex items-center gap-1 font-mono">
+                      <CalendarDays size={12} className="text-primary-theme" />
+                      {relativeDateLabel(nextSchedule.scheduled_date, zh)}
+                    </span>
+                    {nextSchedule.time_slot && (
+                      <span className="inline-flex items-center gap-1 font-mono">
+                        <Clock size={12} className="text-muted" />
+                        {nextSchedule.time_slot}
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1">
+                      <GraduationCap size={12} className="text-muted" />
+                      {nextSchedule.class_name}
+                    </span>
+                    {timelineSegments.length > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        <Layers size={12} className="text-muted" />
+                        {zh ? `${timelineSegments.length} 个环节` : `${timelineSegments.length} segments`}
+                      </span>
+                    )}
+                  </p>
+                </>
+              ) : nextScheduleLoaded ? (
+                <>
+                  <h1 className="text-base font-black tracking-tight text-main truncate">
+                    {zh ? `${zhGreeting}！今日课堂待开启` : `${enGreeting}! Ready to start`}
+                  </h1>
+                  <p className="text-xs text-muted mt-1 leading-relaxed inline-flex flex-wrap items-center gap-2">
+                    <span>{zh ? '今日课表尚未设置，先去安排本节内容吧。' : 'No schedule set for today yet.'}</span>
+                    {onGoToTimetable && (
+                      <button
+                        type="button"
+                        onClick={onGoToTimetable}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-primary-theme hover:text-primary-theme/80 transition-colors underline underline-offset-2"
+                      >
+                        <Settings size={12} />
+                        {zh ? '前往课表设置' : 'Open timetable settings'}
+                        <ArrowRight size={12} />
+                      </button>
+                    )}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h1 className="text-base font-black tracking-tight text-main truncate">
+                    {zh ? `${zhGreeting}！今日课堂待开启` : `${enGreeting}! Ready to start`}
+                  </h1>
+                  <p className="text-xs text-muted mt-1 leading-relaxed">
+                    {zh
+                      ? '确认课程、班级与教学模式后，即可进入数字赋能课堂。'
+                      : 'Confirm the course, class and mode to launch the classroom.'}
+                  </p>
+                </>
               )}
             </div>
-            {nextSchedule ? (
-              <>
-                <h1
-                  className="text-lg font-black tracking-tight text-main cursor-pointer hover:text-primary-theme transition-colors"
-                  role="button"
-                  tabIndex={0}
-                  title={
-                    zh
-                      ? '点击预选该课并聚焦到该班级。进行中的本节课不能因此换班。'
-                      : 'Pre-select this lesson and class. An in-progress lesson keeps its class.'
-                  }
-                  onClick={() => applyNextSchedule()}
-                  onKeyDown={(e) => {
-                    if (e.key !== 'Enter' && e.key !== ' ') return;
-                    e.preventDefault();
-                    applyNextSchedule();
-                  }}
-                >
-                  {zh ? `${zhGreeting}！下一节` : `${enGreeting}! Next up`}
-                </h1>
-                <p className="text-xs text-muted mt-1 leading-relaxed max-w-2xl inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="inline-flex items-center gap-1 font-mono">
-                    <CalendarDays size={12} className="text-primary-theme" />
-                    {relativeDateLabel(nextSchedule.scheduled_date, zh)}
-                  </span>
-                  {nextSchedule.time_slot && (
-                    <span className="inline-flex items-center gap-1 font-mono">
-                      <Clock size={12} className="text-muted" />
-                      {nextSchedule.time_slot}
+
+            <div className="min-w-0 border-t border-theme pt-3 lg:border-t-0 lg:border-l lg:border-theme lg:pt-0 lg:pl-6">
+              {activeSession && currentLesson ? (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <span className="text-2xs font-bold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1.5 shrink-0">
+                      <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      {zh ? '当前课堂' : 'Current class'}
                     </span>
-                  )}
-                  <span className="inline-flex items-center gap-1">
-                    <GraduationCap size={12} className="text-muted" />
-                    {nextSchedule.class_name}
-                  </span>
-                </p>
-              </>
-            ) : nextScheduleLoaded ? (
-              <>
-                <h1 className="text-lg font-black tracking-tight text-main">
-                  {zh ? `${zhGreeting}！今日课堂待开启` : `${enGreeting}! Ready to start`}
-                </h1>
-                <p className="text-xs text-muted mt-1 leading-relaxed max-w-2xl inline-flex flex-wrap items-center gap-2">
-                  <span>{zh ? '今日课表尚未设置，先去安排本节内容吧。' : 'No schedule set for today yet.'}</span>
-                  {onGoToTimetable && (
+                    <span className="text-2xs text-muted truncate">
+                      {currentLesson.title}
+                      {currentClass ? ` · ${currentClass.name}` : ''}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={onGoToTimetable}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-primary-theme hover:text-primary-theme/80 transition-colors underline underline-offset-2"
+                      onClick={() => void handleResume()}
+                      disabled={resuming || !(currentClass || activeSession?.classId)}
+                      className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50 transition-colors cursor-pointer disabled:cursor-not-allowed"
                     >
-                      <Settings size={12} />
-                      {zh ? '前往课表设置' : 'Open timetable settings'}
-                      <ArrowRight size={12} />
+                      {resuming ? (
+                        <>
+                          <Loader2 size={13} className="animate-spin" />
+                          {zh ? '恢复中…' : 'Resuming…'}
+                        </>
+                      ) : (
+                        <>
+                          {zh ? '回到课堂' : 'Resume'}
+                          <ArrowRight size={13} />
+                        </>
+                      )}
                     </button>
-                  )}
-                </p>
-              </>
-            ) : (
-              <>
-                <h1 className="text-lg font-black tracking-tight text-main">
-                  {zh ? `${zhGreeting}！今日课堂待开启` : `${enGreeting}! Ready to start`}
-                </h1>
-                <p className="text-xs text-muted mt-1 leading-relaxed max-w-2xl">
-                  {zh
-                    ? '请确认本节课程、授课班级与教学模式，确认无误后启动进入数字赋能课堂。'
-                    : 'Confirm the course, class and teaching mode, then launch the classroom.'}
-                </p>
-              </>
-            )}
-            {onOpenSessionManager && (
-              <div className="flex items-center gap-2 mt-2.5">
-                <button
-                  type="button"
-                  id="classroom-portal-open-session-manager"
-                  onClick={onOpenSessionManager}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface border border-theme text-xs font-semibold text-main hover:bg-surface-secondary shadow-3xs hover:border-primary-theme/40 transition-all cursor-pointer"
-                >
-                  <FolderKanban size={13} className="text-primary-theme" />
-                  <span>{zh ? '课堂会话与档案管理' : 'Session Management'}</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="xl:w-[620px] shrink-0">
-            <TelemetryIsland
-              lang={lang}
-              seatCount={students.length}
-              onlineCount={onlineCount}
-              readinessRate={readinessRate}
-            />
+                    <button
+                      type="button"
+                      id="portal-active-session-archive-btn"
+                      data-testid="portal-active-session-archive-btn"
+                      onClick={() => setArchiveConfirmOpen(true)}
+                      disabled={archiving || !activeSession?.sessionId}
+                      title={zh ? '一键归档并结束当前课堂会话' : 'Archive and end the current classroom session'}
+                      aria-label={zh ? '一键归档结束课程' : 'End and archive the class'}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 h-8 rounded-xl bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      {archiving ? <Loader2 size={13} className="animate-spin" /> : <Archive size={13} />}
+                      <span className="text-2xs font-bold">{zh ? '归档' : 'Archive'}</span>
+                    </button>
+                  </div>
+                  <p className="text-2xs text-emerald-600 dark:text-emerald-300 leading-relaxed">
+                    {zh
+                      ? '学生数据与课堂动态均已保存，可回到课堂继续，或归档结束本节课程。'
+                      : 'Student data and feed are saved. Resume, or archive to end the class.'}
+                  </p>
+                </div>
+              ) : (
+                <EnvironmentChecks
+                  hasSelectedLesson={Boolean(currentLesson)}
+                  hasSelectedClass={Boolean(currentClass)}
+                  seatCount={students.length}
+                  onlineCount={onlineCount}
+                  lang={lang}
+                />
+              )}
+            </div>
           </div>
         </section>
-
-        {/* P4: 课堂进行中提示条 —— 一键回到当前状态（含学生/作业/课件/动态流数据） */}
-        {activeSession && currentLesson && (
-          <section
-            data-testid="active-session-banner"
-            className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="relative flex h-2.5 w-2.5 shrink-0">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
-              </span>
-              <div className="min-w-0">
-                <p className="text-sm font-bold text-emerald-800 truncate">
-                  {zh ? `课堂进行中：${currentLesson.title}` : `Class in progress: ${currentLesson.title}`}
-                </p>
-                <p className="text-xs text-emerald-600 mt-0.5">
-                  {zh
-                    ? '学生数据、作业与课堂动态均已保存，可回到课堂继续，或一键归档结束本节课程。'
-                    : 'Student data, assignments and feed are saved. Resume to continue, or archive and end the class.'}
-                </p>
-              </div>
-            </div>
-            <div className="shrink-0 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleResume()}
-                disabled={resuming || !(currentClass || activeSession?.classId)}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 disabled:opacity-50 transition-colors cursor-pointer disabled:cursor-not-allowed"
-              >
-                {resuming ? (zh ? '恢复中…' : 'Resuming…') : zh ? '回到课堂' : 'Resume'}
-              </button>
-              <button
-                type="button"
-                id="portal-active-session-archive-btn"
-                data-testid="portal-active-session-archive-btn"
-                onClick={() => setArchiveConfirmOpen(true)}
-                disabled={archiving || !activeSession?.sessionId}
-                title={zh ? '一键归档并结束当前课堂会话' : 'Archive and end the current classroom session in one click'}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-600 text-white text-sm font-bold hover:bg-rose-700 disabled:opacity-50 transition-colors cursor-pointer disabled:cursor-not-allowed"
-              >
-                {archiving ? <Loader2 size={14} className="animate-spin" /> : <Archive size={14} />}
-                <span>{zh ? '一键归档结束课程' : 'End & Archive'}</span>
-              </button>
-            </div>
-          </section>
-        )}
 
         {/* 「一键归档结束课程」二次确认：原生 dialog 模态（AccessibleDialog 封装），autofocus 落在安全的取消键 */}
         <AccessibleDialog
@@ -1697,27 +1610,23 @@ export function ClassroomEntryPortal({
               fetcher={fetcher}
               lang={lang as 'zh' | 'en'}
             />
-            <LaunchDeck
-              lessonTitle={currentLesson?.title ?? ''}
-              className={currentClass?.name ?? ''}
-              seatCount={students.length}
-              canLaunch={canLaunch}
-              launching={launching}
-              onLaunch={() => void handleLaunch()}
-              lang={lang}
-            />
+            {/* 进行中时顶部已提供「回到课堂」，底部不再出现第二个主按钮 */}
+            {!(activeSession && currentLesson) && (
+              <LaunchDeck
+                lessonTitle={currentLesson?.title ?? ''}
+                className={currentClass?.name ?? ''}
+                seatCount={students.length}
+                canLaunch={canLaunch}
+                launching={launching}
+                onLaunch={() => void handleLaunch()}
+                lang={lang}
+              />
+            )}
           </div>
 
           <div className="xl:col-span-4 flex flex-col gap-4 min-w-0">
             <LessonBlueprint lessonTitle={currentLesson?.title ?? ''} timelineSegments={timelineSegments} lang={lang} />
             <InsightDeck students={students} onlineStudentIds={onlineStudentIds} lang={lang} />
-            <PreflightDeck
-              hasSelectedLesson={Boolean(currentLesson)}
-              hasSelectedClass={Boolean(currentClass)}
-              seatCount={students.length}
-              onlineCount={onlineCount}
-              lang={lang}
-            />
           </div>
         </div>
       </div>
