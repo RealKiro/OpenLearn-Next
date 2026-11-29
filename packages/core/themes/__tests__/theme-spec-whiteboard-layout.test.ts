@@ -87,6 +87,10 @@ describe('layouts.whiteboard：声明式白板容器布局', () => {
     );
   });
 
+  it('缺省布局的全部字段都必须被校验器放行（字段清单随 DEFAULT_LAYOUTS 同步）', () => {
+    expect(() => validateThemeManifest(withLayouts({ whiteboard: { ...DEFAULT_LAYOUTS.whiteboard } }))).not.toThrow();
+  });
+
   it('合法白板布局通过校验并原样保留在清单中', () => {
     const manifest = validateThemeManifest(
       withLayouts({

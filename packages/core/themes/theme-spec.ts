@@ -687,14 +687,8 @@ export function validateThemeManifest(
     if (!wb || typeof wb !== 'object' || Array.isArray(wb)) {
       throw new ThemeValidationError('INVALID_LAYOUT_VALUE', '白板布局 layouts.whiteboard 必须是对象');
     }
-    const allowedKeys = new Set<string>([
-      'toolbarPosition',
-      'pageBarPosition',
-      'outlineDrawer',
-      'propertyPanel',
-      'showGrid',
-      'showMinimap',
-    ]);
+    // 允许字段直接对齐缺省布局的键集，新增字段只需补 DEFAULT_LAYOUTS.whiteboard 即可自动放行
+    const allowedKeys = new Set<string>(Object.keys(DEFAULT_LAYOUTS.whiteboard));
     for (const key of Object.keys(wb)) {
       if (!allowedKeys.has(key)) {
         throw new ThemeValidationError(
