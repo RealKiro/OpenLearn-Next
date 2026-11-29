@@ -41,7 +41,7 @@ import { useStudentViewState } from './useStudentViewState';
 import { useAppStore, appStore } from '../store/appStore';
 import { useThemeStore } from '../store/themeStore';
 import { useFontSizeStore } from '../store/fontSizeStore';
-import { tabToHash, hashToTab } from '../utils/teacherTabHash';
+import { encodeTeacherRoute, decodeTeacherRoute, type TeacherRouteLocate } from '../utils/teacherTabHash';
 
 export interface SessionSliceParams {
   lang: 'zh' | 'en';
@@ -233,44 +233,72 @@ export function useSessionSlice({ lang, addToast, fetchStudents }: SessionSliceP
 
   const teacherTab = useAppStore((state) => state.teacherTab);
   const setTeacherTab = useAppStore((state) => state.setTeacherTab);
+  const courseEditingLessonId = useAppStore((state) => state.courseEditingLessonId);
+  const teacherRouteLocate = useAppStore((state) => state.teacherRouteLocate);
 
-  // ── Hash-based routing: reflect teacherTab in the address bar ──
-  // Deep link + back/forward support: read the active tab from the URL hash.
+  // ── Hash-based routing: 完整路由（tab + 页内定位）双向同步 ──
+  // Deep link + back/forward support: 从 URL hash 恢复 tab、课程编辑页与 classes 定位。
   const isFirstMountRef = useRef(true);
 
   useEffect(() => {
     if (isStudentTabMode || isStageDisplayMode) return;
-    const applyHash = () => {
-      const tab = hashToTab(window.location.hash);
-      if (tab && tab !== appStore.getState().teacherTab) {
-        setTeacherTab(tab);
+    const applyRoute = () => {
+      const route = decodeTeacherRoute(window.location.hash);
+      if (!route.tab) return;
+      if (route.tab !== appStore.getState().teacherTab) {
+        setTeacherTab(route.tab);
+      }
+      // 课程管理页：URL 带 edit 则恢复内嵌编辑器，无参数则回到课程列表。
+      if (route.tab === 'courses') {
+        const edit = route.edit ?? null;
+        if (appStore.getState().courseEditingLessonId !== edit) {
+          appStore.getState().setCourseEditingLessonId(edit);
+        }
+      }
+      // classes 深链：写入定位状态，由 ClassesView 挂载后复用 host:navigate 权威处理器消费。
+      if (route.tab === 'classes') {
+        const locate: TeacherRouteLocate = {};
+        if (route.classId) locate.classId = route.classId;
+        if (route.subTab) locate.subTab = route.subTab;
+        if (route.studentId) locate.studentId = route.studentId;
+        if (route.studentSubTab) locate.studentSubTab = route.studentSubTab;
+        const next = Object.keys(locate).length > 0 ? locate : null;
+        if (JSON.stringify(appStore.getState().teacherRouteLocate) !== JSON.stringify(next)) {
+          appStore.getState().setTeacherRouteLocate(next);
+        }
       }
     };
-    window.addEventListener('hashchange', applyHash);
-    const initial = hashToTab(window.location.hash);
-    if (initial && initial !== appStore.getState().teacherTab) {
-      setTeacherTab(initial);
-    }
-    return () => window.removeEventListener('hashchange', applyHash);
+    applyRoute();
+    window.addEventListener('hashchange', applyRoute);
+    return () => window.removeEventListener('hashchange', applyRoute);
   }, [setTeacherTab, isStudentTabMode, isStageDisplayMode]);
 
-  // Write the active tab back into the URL hash so the address bar shows it.
+  // Write the full route back into the URL hash so the address bar shows it.
   useEffect(() => {
     if (isStudentTabMode || isStageDisplayMode) return;
     if (isFirstMountRef.current) {
       isFirstMountRef.current = false;
-      const initialFromUrl = hashToTab(window.location.hash);
+      const initialFromUrl = decodeTeacherRoute(window.location.hash);
       // 若挂载时 URL 中已有非空合法 tab 且与当前 store 中的 teacherTab 不一致，
       // 首帧跳过改写，让读 hash 逻辑优先完成同步，避免将 URL 强制覆盖为默认 tab
-      if (initialFromUrl && initialFromUrl !== teacherTab) {
+      if (initialFromUrl.tab && initialFromUrl.tab !== teacherTab) {
         return;
       }
     }
-    const desired = tabToHash(teacherTab);
-    if (window.location.hash !== desired) {
+    const desired = encodeTeacherRoute({
+      tab: teacherTab,
+      ...(teacherTab === 'courses' && courseEditingLessonId ? { edit: courseEditingLessonId } : {}),
+      ...(teacherTab === 'classes' && teacherRouteLocate ? teacherRouteLocate : {}),
+    });
+    if (window.location.hash === desired) return;
+    // tab 切换写入历史；仅页内定位参数变化静默替换，避免污染前进/后退栈
+    const currentTab = decodeTeacherRoute(window.location.hash).tab;
+    if (currentTab === teacherTab && typeof window.history?.replaceState === 'function') {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search + desired);
+    } else {
       window.location.hash = desired;
     }
-  }, [teacherTab, setTeacherTab, isStudentTabMode, isStageDisplayMode]);
+  }, [teacherTab, courseEditingLessonId, teacherRouteLocate, isStudentTabMode, isStageDisplayMode]);
 
   const [isTourOpen, setIsTourOpen] = useState(false);
   const dismissedTourUsersRef = useRef<Set<string>>(new Set());

@@ -7,6 +7,7 @@ import { PluginHostProvider } from '../../../../plugin-host/plugin-host-context'
 import { translations } from '../../../../i18n';
 import type { ClassType, StudentType } from '../../../../types/app';
 import type { HostNavigateResult } from '../../../../plugin-host/types';
+import { appStore } from '../../../../store/appStore';
 
 const t = translations.zh;
 
@@ -138,6 +139,8 @@ function makeProps(overrides: Record<string, unknown> = {}) {
 
 afterEach(() => {
   cleanup();
+  // host:navigate / URL 回放会把定位参数写入共享路由状态；测试间显式清理，避免跨例污染
+  appStore.getState().setTeacherRouteLocate(null);
   vi.restoreAllMocks();
 });
 
@@ -258,6 +261,28 @@ describe('ClassesView host:navigate classes 域深链（Issue IKYP37）', () => 
     })) as HostNavigateResult;
 
     expect(result).toEqual({ navigated: false, reason: 'tab-missing' });
+  });
+
+  it('URL 回放：从 teacherRouteLocate 恢复班级展开 / 子 Tab / 学生行', async () => {
+    appStore.getState().setTeacherTab('classes');
+    appStore.getState().setTeacherRouteLocate({
+      classId: 'c1',
+      subTab: 'grades',
+      studentId: 's1',
+    });
+
+    const { props } = renderView();
+
+    await waitFor(() => {
+      expect(props.setExpandedClassId).toHaveBeenCalledWith('c1');
+    });
+    expect(props.setExpandedStudentId).toHaveBeenCalledWith('s1');
+    const updater = props.setClassActiveTabs.mock.calls[0][0] as (
+      prev: Record<string, string>,
+    ) => Record<string, string>;
+    expect(updater({})).toEqual({ c1: 'grades' });
+    // 只应用一次
+    expect(props.setExpandedClassId).toHaveBeenCalledTimes(1);
   });
 
   it('handler 只注册一次（重渲染不产生重复触发）', async () => {

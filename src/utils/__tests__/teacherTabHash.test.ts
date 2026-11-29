@@ -1,5 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { tabToHash, hashToTab, buildTeacherTabUrl, openTeacherTabInNewTab } from '../teacherTabHash';
+import {
+  tabToHash,
+  hashToTab,
+  encodeTeacherRoute,
+  decodeTeacherRoute,
+  buildTeacherTabUrl,
+  openTeacherTabInNewTab,
+} from '../teacherTabHash';
 
 describe('teacherTabHash', () => {
   describe('tabToHash', () => {
@@ -76,6 +83,49 @@ describe('teacherTabHash', () => {
       for (const tab of pluginTabs) {
         expect(hashToTab(tabToHash(tab))).toBe(tab);
       }
+    });
+  });
+
+  describe('teacher route with 页内定位参数', () => {
+    it('round-trips the course editing lesson id', () => {
+      const route = { tab: 'courses', edit: 'lesson-123' };
+      expect(encodeTeacherRoute(route)).toBe('#/courses?edit=lesson-123');
+      expect(decodeTeacherRoute('#/courses?edit=lesson-123')).toEqual(route);
+    });
+
+    it('round-trips classes locate params (class / subTab / student / studentSubTab)', () => {
+      const route = {
+        tab: 'classes',
+        classId: 'class-9',
+        subTab: 'grades',
+        studentId: 'student-12',
+        studentSubTab: 'progress',
+      };
+      expect(decodeTeacherRoute(encodeTeacherRoute(route))).toEqual(route);
+    });
+
+    it('hashToTab ignores query params when reading the tab', () => {
+      expect(hashToTab('#/courses?edit=lesson-123')).toBe('courses');
+      expect(hashToTab('#/plugin-tab?classId=c-1')).toBe('plugin-tab');
+    });
+
+    it('ignores unknown params and empty values', () => {
+      expect(decodeTeacherRoute('#/courses?edit=&unknown=x&classId=c-1')).toEqual({
+        tab: 'courses',
+        classId: 'c-1',
+      });
+    });
+
+    it('preserves legacy prep-route fallback when query params are present', () => {
+      expect(decodeTeacherRoute('#/lesson_editor?edit=lesson-1')).toEqual({
+        tab: 'courses',
+        edit: 'lesson-1',
+      });
+    });
+
+    it('omits params for a bare tab so tabToHash stays byte-identical', () => {
+      expect(tabToHash('courses')).toBe('#/courses');
+      expect(encodeTeacherRoute({ tab: 'courses', edit: null as unknown as string })).toBe('#/courses');
     });
   });
 

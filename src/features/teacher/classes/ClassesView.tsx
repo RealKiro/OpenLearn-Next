@@ -33,6 +33,7 @@ import { ClassTabs, type ClassTabKey } from './ClassTabs.js';
 import { ExtensionPointRenderer } from '../../../plugin-host/extension-point-renderer';
 import { useOptionalPluginHost } from '../../../plugin-host/plugin-host-context';
 import type { HostNavigatePayload, HostNavigateResult } from '../../../plugin-host/types';
+import { useAppStore } from '../../../store/appStore';
 import { useOptionalAcademicYear } from '../../../context/AcademicYearContext';
 import { AcademicYearFilter } from '../../../components/AcademicYearFilter';
 import { getCurrentAcademicYear } from '../../../utils/academicYear';
@@ -201,6 +202,8 @@ export function ClassesView() {
   // 经 ref 委托读取最新 props：handler 只注册一次，避免 Set 累加重复触发。
   const pluginHost = useOptionalPluginHost();
   const locateRef = useRef<(payload: HostNavigatePayload) => HostNavigateResult | null>(null);
+  // 同一份定位可能同时来自 host:navigate 处理器与 URL 回放；记录已应用的路由键避免重复 apply
+  const appliedRouteLocateRef = useRef<string | null>(null);
   locateRef.current = (payload) => {
     const params = (payload.params ?? {}) as Record<string, unknown>;
     const classId = params.classId;
@@ -249,6 +252,15 @@ export function ClassesView() {
     const disposable = dispatcher.registerHandler('host:navigate', async (envelope) => {
       const payload = envelope.action.payload as HostNavigatePayload;
       const result = locateRef.current?.(payload);
+      if (result?.navigated && result.located?.classId) {
+        const params = (payload.params ?? {}) as Record<string, unknown>;
+        const applied: Record<string, string> = {};
+        if (typeof params.classId === 'string') applied.classId = params.classId;
+        if (typeof payload.subTab === 'string') applied.subTab = payload.subTab;
+        if (typeof params.studentId === 'string') applied.studentId = params.studentId;
+        if (typeof params.studentSubTab === 'string') applied.studentSubTab = params.studentSubTab;
+        appliedRouteLocateRef.current = JSON.stringify(applied);
+      }
       if (result) return result;
       // 非 classes 域或无定位目标：镜像内置处理器的诚实语义（本 handler 是
       // dispatch 聚合里的最后注册者，返回 undefined 会抹掉内置结果）。
@@ -261,6 +273,25 @@ export function ClassesView() {
       disposable.dispose();
     };
   }, [pluginHost]);
+
+  // URL 路由回放：消费刷新后从 hash 恢复（或 host:navigate 写入）的定位状态，
+  // 复用上面的权威处理器完成「展开班级 / 切子 Tab / 展开学生行」。
+  // appliedRef 防止同一路由重复 apply 造成 setState 循环。
+  const routeLocate = useAppStore((s) => s.teacherRouteLocate);
+  const teacherTab = useAppStore((s) => s.teacherTab);
+  useEffect(() => {
+    if (teacherTab !== 'classes') return;
+    if (!routeLocate || !props.classes.some((cls) => cls.id === routeLocate.classId)) return;
+    const key = JSON.stringify(routeLocate);
+    if (appliedRouteLocateRef.current === key) return;
+    const payload: HostNavigatePayload = {
+      tab: 'classes',
+      ...(routeLocate.subTab ? { subTab: routeLocate.subTab } : {}),
+      params: { ...routeLocate },
+    };
+    const result = locateRef.current?.(payload);
+    if (result?.navigated) appliedRouteLocateRef.current = key;
+  }, [routeLocate, teacherTab, props.classes]);
 
   return (
     <div className="flex-1 flex flex-col gap-6 h-full overflow-y-auto relative p-1 pr-3">

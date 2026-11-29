@@ -10,6 +10,7 @@
  */
 
 import { appStore } from '../store/appStore';
+import type { TeacherRouteLocate } from '../utils/teacherTabHash.js';
 import type {
   HostAction,
   ActionEnvelope,
@@ -392,7 +393,20 @@ export class HostActionDispatcher implements IHostActionDispatcher {
         return missing;
       }
       try {
-        appStore.getState().setTeacherTab(payload.tab);
+        const store = appStore.getState();
+        store.setTeacherTab(payload.tab);
+        // 把定位参数同步进路由状态，由 useSessionSlice 编码进 URL hash。
+        // 这样 host:navigate 产生的深链同样具备刷新恢复能力。
+        const params = (payload.params ?? {}) as Record<string, unknown>;
+        const locate: TeacherRouteLocate = {};
+        if (typeof params.classId === 'string') locate.classId = params.classId;
+        if (typeof payload.subTab === 'string') locate.subTab = payload.subTab;
+        if (typeof params.studentId === 'string') locate.studentId = params.studentId;
+        if (typeof params.studentSubTab === 'string') locate.studentSubTab = params.studentSubTab;
+        if (Object.keys(locate).length > 0) appStore.getState().setTeacherRouteLocate(locate);
+        if (payload.tab === 'courses' && typeof params.edit === 'string') {
+          appStore.getState().setCourseEditingLessonId(params.edit);
+        }
       } catch (err) {
         console.warn('[HostActionDispatcher] Failed to navigate:', err);
         const failed: HostNavigateResult = { navigated: false, reason: 'navigate-failed' };
