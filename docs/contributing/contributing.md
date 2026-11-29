@@ -133,7 +133,7 @@ PYTHONPATH=$HOME/.cache/pylibs bash scripts/build-docs.sh $HOME/.cache/docs-buil
 > - 本地克隆的 `origin` 即 Gitee：`git fetch origin` / `git push origin <branch>`；主干跟踪 `origin/main`。
 > - **Issue / PR 仍只开在 Gitee**：Agent 不在 GitHub 开 Issue / PR，也不向 GitHub 推功能分支。`main` 由两条只快进的 Actions 对齐（SHA 相同则空操作，历史分叉则两边都停），说明见 [`../ops/gitee-github-main-sync.md`](../ops/gitee-github-main-sync.md)。不要启用 Gitee 仓库设置里的「镜像推送」。
 >
-> ⚠️ **CI 现状**：Gitee 侧合并**不会**触发 GitHub Actions —— 本仓库未接入 Gitee Go 流水线，Gitee 不执行 `.github/workflows` 下的工作流。因此**第 5.3 节的本地全套质量门禁是唯一的自动化防线**，缺一不可。
+> ⚠️ **CI 现状**：Gitee 侧合并**不会**触发 GitHub Actions，Gitee 不执行 `.github/workflows` 下的工作流。已接入的 Gitee Go 流水线（`.workflow/`，PR 与 `main` 直推双触发）只覆盖**文档一致性**（`scripts/check-docs-toctree.py` + `audit-tools/run.sh`；托管 runner 的 Python/Node 版本跑不了 `sphinx>=9` 与 Node 24 工具链）。因此**第 5.3 节的本地全套质量门禁仍是完整构建、类型与测试的唯一防线**，缺一不可。
 
 ### 5.1 问题驱动（Issue-First 流程）
 

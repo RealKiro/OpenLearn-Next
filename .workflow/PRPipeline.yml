@@ -1,0 +1,33 @@
+# PR 门禁 · 文档一致性（最小流水线）。
+#
+# 背景：Gitee 侧没有 CI 时，docs-only 提交（无论直推 main 还是并行 PR 合并）
+# 曾连续弄红文档严格构建而无人发现（!46 / !49 / !48，见 IKYPCC / IKYPDW）。
+# 本流水线覆盖其中实际发生的两类 toc 漂移与架构漂移审计。
+#
+# 版本约束：Gitee Go 云端托管 runner 的 Python 最高 3.9、Node 最高 15.12，
+# 装不了 docs/requirements.txt 的 sphinx>=9（需 3.11+），因此完整
+# `bash scripts/build-docs.sh` 仍由本地门禁与 Read the Docs（fail_on_warning）
+# 承担；这里用标准库脚本做轻量等价检查。后续接入自托管构建机可再升级。
+version: '1.0'
+name: pr-docs-gate
+displayName: PR门禁-文档一致性
+
+triggers:
+  pr:
+    branches:
+      precise:
+        - main
+
+stages:
+  - stage: docs_gate
+    displayName: 文档一致性门禁
+    strategy: fast
+    trigger: auto
+    steps:
+      - step: build@python
+        name: docs_consistency
+        displayName: toctree覆盖与架构漂移审计
+        pythonVersion: 3.9
+        commands:
+          - python3 scripts/check-docs-toctree.py
+          - bash audit-tools/run.sh
