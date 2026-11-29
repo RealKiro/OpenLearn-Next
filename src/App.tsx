@@ -211,7 +211,8 @@ export default function App() {
                 <AppStatusBar />
               </div>
 
-              <RightSidebar />
+              {/* 学生端不展示 OS 内核助手与 Shell 侧栏（含折叠态 OS Core Options 竖条） */}
+              {activeRole !== 'student' && <RightSidebar />}
 
               <AppModals />
 
