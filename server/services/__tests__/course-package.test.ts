@@ -47,6 +47,23 @@ describe('course package template', () => {
     }
   });
 
+  it('binds each page to the segments carried by its elements', () => {
+    const pageMeta = template.elements.find((el) => el.type === 'page_meta');
+    const pages = (pageMeta?.data as { pages?: { id: string; segmentIds?: string[] }[] } | undefined)?.pages ?? [];
+    expect(pages.length).toBeGreaterThanOrEqual(2);
+
+    for (const page of pages) {
+      expect(page.segmentIds?.length, `${page.id} 缺少 segmentIds`).toBeGreaterThan(0);
+    }
+
+    for (const element of template.elements) {
+      if (element.type === 'page_meta') continue;
+      const page = pages.find((p) => p.id === element.pageId);
+      expect(page, `${element.type} 的 pageId ${element.pageId} 不存在`).toBeTruthy();
+      expect(page!.segmentIds, `${element.type} 的环节未绑定到页面`).toContain(element.segmentId);
+    }
+  });
+
   it('ships a real PDF handout asset', () => {
     const pdf = template.assets.find((a) => a.contentType === 'pdf');
     expect(pdf).toBeDefined();

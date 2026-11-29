@@ -13,6 +13,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadMigrationsFromDirectory, executeSqlStatements } from '../../packages/core/db/migrator.js';
 import {
+  isElementDataVisibleOnPage,
+  isPageVisibleInSegment,
+  type WhiteboardPageItem,
+} from '../../src/features/whiteboard/utils/pagination-utils.js';
+import {
   seedDemoData,
   cleanupDemoData,
   getDemoDataStatus,
@@ -201,6 +206,74 @@ describe('演示数据 · 播种', () => {
     }
   });
 
+  it('白板页使用 segmentIds 绑定，元素带 pageId，且每个环节都有可见内容', () => {
+    seedDemoData(db);
+    for (const lessonId of [DEMO_IDS.lesson, DEMO_IDS.lessonSort]) {
+      const lesson = db.prepare('SELECT timeline FROM lessons WHERE id = ?').get(lessonId) as { timeline: string };
+      const segments = JSON.parse(lesson.timeline) as { id: string }[];
+      const segmentIds = new Set(segments.map((s) => s.id));
+      const elements = db
+        .prepare('SELECT id, type, data FROM whiteboard_elements WHERE lesson_id = ?')
+        .all(lessonId) as { id: string; type: string; data: string }[];
+
+      const pageMeta = elements.find((el) => el.type === 'page_meta');
+      expect(pageMeta, `${lessonId} 缺少 page_meta`).toBeTruthy();
+      const pages = (JSON.parse(pageMeta!.data) as { pages: WhiteboardPageItem[] }).pages;
+      expect(pages.length).toBeGreaterThanOrEqual(5);
+      expect(new Set(pages.map((p) => p.id)).size).toBe(pages.length);
+
+      for (const page of pages) {
+        expect(Array.isArray(page.segmentIds), `${page.id} 缺少 segmentIds`).toBe(true);
+        for (const id of page.segmentIds!) {
+          expect(segmentIds.has(id), `${page.id} 绑定了不存在的环节 ${id}`).toBe(true);
+        }
+        if (page.segmentIds!.length === 1) {
+          expect(page.segmentId).toBe(page.segmentIds![0]);
+        }
+      }
+      if (lessonId === DEMO_IDS.lesson) {
+        expect(
+          pages.some((p) => (p.segmentIds?.length ?? 0) > 1),
+          `${lessonId} 缺少共用页`,
+        ).toBe(true);
+      }
+
+      const contentElements = elements.filter((el) => el.type !== 'page_meta');
+      for (const el of contentElements) {
+        const data = JSON.parse(el.data) as { page?: number; pageId?: string; segmentId?: string };
+        expect(data.pageId, `${el.id} 缺少 pageId`).toBeTruthy();
+        expect(pages[data.page ?? -1]?.id, `${el.id} 的 page 与 pageId 不一致`).toBe(data.pageId);
+        expect(data.segmentId, `${el.id} 缺少元素级 segmentId 溯源`).toBeTruthy();
+      }
+
+      for (const segment of segments) {
+        const firstVisiblePage = pages.find((page) => isPageVisibleInSegment(page, segment.id));
+        expect(firstVisiblePage, `${lessonId} 环节 ${segment.id} 没有可见页`).toBeTruthy();
+        const visibleElement = contentElements.find((el) =>
+          isElementDataVisibleOnPage(
+            JSON.parse(el.data),
+            firstVisiblePage,
+            pages.indexOf(firstVisiblePage!),
+            segment.id,
+          ),
+        );
+        expect(visibleElement, `${lessonId} 环节 ${segment.id} 没有可见元素`).toBeTruthy();
+      }
+    }
+  });
+
+  it('互动课件与学案资源都有可加载的 HTML 正文', () => {
+    seedDemoData(db);
+    const rows = db
+      .prepare("SELECT id, content FROM system_resources WHERE id IN ('demo-cw-1', 'demo-res-1')")
+      .all() as { id: string; content: string }[];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.content, `${row.id} 缺少 HTML 正文`).toContain('<!doctype html>');
+      expect(row.content, `${row.id} 缺少提交埋点`).toContain('LMS_SUBMIT');
+    }
+  });
+
   it('学案活动覆盖 8 种类型，互动课件块绑定 lesson_block Surface', () => {
     seedDemoData(db);
     const types = new Set(
@@ -279,7 +352,7 @@ describe('演示数据 · 清理的精确作用域', () => {
     seedDemoData(db);
     const report = cleanupDemoData(db);
 
-    expect(report.totalRemoved).toBe(278);
+    expect(report.totalRemoved).toBe(283);
     expect(report.skippedAdministrators).toBe(0);
 
     expect(count('SELECT COUNT(*) n FROM users')).toBe(2); // admin + 真实教师
@@ -293,6 +366,7 @@ describe('演示数据 · 清理的精确作用域', () => {
       'lesson_activity_blocks',
       'learning_surfaces',
       'learning_surface_attempts',
+      'system_resources',
       'assignments',
       'assessment_attempts',
       'computer_labs',
@@ -309,6 +383,16 @@ describe('演示数据 · 清理的精确作用域', () => {
     expect(db.prepare(`SELECT id FROM users WHERE username='teacher'`).get()).toBeTruthy();
   });
 
+  it('清理演示课件正文，不误删同表的真实资源', () => {
+    db.prepare(
+      "INSERT INTO system_resources (id, name, type, content, created_at) VALUES ('real-res','real.html','html','<p>real</p>',1)",
+    ).run();
+    seedDemoData(db);
+    cleanupDemoData(db);
+    expect(count("SELECT COUNT(*) n FROM system_resources WHERE id LIKE 'demo-%'")).toBe(0);
+    expect(count("SELECT COUNT(*) n FROM system_resources WHERE id = 'real-res'")).toBe(1);
+  });
+
   it('清理后登记表为空，可再次播种', () => {
     seedDemoData(db);
     cleanupDemoData(db);
@@ -316,7 +400,7 @@ describe('演示数据 · 清理的精确作用域', () => {
 
     const again = seedDemoData(db);
     expect(again.seeded).toBe(true);
-    expect(again.total).toBe(278);
+    expect(again.total).toBe(283);
   });
 
   it('未播种时清理是安全的空操作', () => {

@@ -470,8 +470,18 @@ async function buildWhiteboardTemplateCoursePackage(): Promise<CoursePackage> {
         type: 'page_meta',
         data: {
           pages: [
-            { id: PAGE.overview, title: 'P1 · 组件总览', order: 0 },
-            { id: PAGE.interaction, title: 'P2 · 课堂互动', order: 1 },
+            {
+              id: PAGE.overview,
+              title: 'P1 · 组件总览',
+              order: 0,
+              segmentIds: [SEG.intro, SEG.lecture],
+            },
+            {
+              id: PAGE.interaction,
+              title: 'P2 · 课堂互动',
+              order: 1,
+              segmentIds: [SEG.practice, SEG.quiz, SEG.summary],
+            },
           ],
         },
       },

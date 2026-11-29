@@ -145,6 +145,7 @@ export type EntityType =
   | 'grade_weight'
   | 'score_config'
   | 'courseware'
+  | 'system_resource'
   | 'whiteboard_element'
   | 'course_enrollment'
   | 'course'
@@ -191,6 +192,7 @@ const ALL_ENTITY_TYPES: EntityType[] = [
   'grade_weight',
   'score_config',
   'courseware',
+  'system_resource',
   'whiteboard_element',
   'course_enrollment',
   'course',
@@ -408,6 +410,7 @@ function purgeDemoNamespace(db: Database.Database): void {
   execIf("DELETE FROM course_enrollments WHERE course_id LIKE 'demo-course%'");
   execIf("DELETE FROM computer_labs WHERE id LIKE 'demo-lab%'");
   execIf("DELETE FROM courseware WHERE id LIKE 'demo-cw%'");
+  execIf("DELETE FROM system_resources WHERE id LIKE 'demo-%'");
   execIf("DELETE FROM question_bank_items WHERE id LIKE 'demo-qb%'");
   execIf("DELETE FROM reward_catalog WHERE id LIKE 'demo-reward%'");
   execIf('DELETE FROM users WHERE id IN (?, ?)', DEMO_TEACHER_ID, DEMO_TEACHER_B_ID);
@@ -448,6 +451,8 @@ interface DemoElement {
   type: string;
   segmentId: string;
   page: number;
+  /** 页面稳定身份（page_meta.data.pages[].id）；page 仅作历史回退镜像。 */
+  pageId?: string;
   x: number;
   y: number;
   width: number;
@@ -482,6 +487,79 @@ interface DemoLesson {
     content: Record<string, unknown> | unknown[];
     surface?: { rendererId: string; source: Record<string, unknown>; config?: Record<string, unknown> };
   }[];
+}
+
+/** HTML 文本转义，避免演示课件里的题干/选项破坏页面结构。 */
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => {
+    switch (ch) {
+      case '&':
+        return '&amp;';
+      case '<':
+        return '&lt;';
+      case '>':
+        return '&gt;';
+      case '"':
+        return '&quot;';
+      default:
+        return '&#39;';
+    }
+  });
+}
+
+/**
+ * 生成演示用互动课件 HTML。
+ *
+ * 单题作答 + 通用 `LMS_SUBMIT` postMessage，宿主 Bridge SDK 会转成
+ * `/api/courseware/attempts/:id/submit`，用于演示课件成绩采集链路。
+ */
+function buildDemoCoursewareHtml(input: {
+  title: string;
+  question: string;
+  options: string[];
+  answerIndex: number;
+}): string {
+  const options = input.options
+    .map(
+      (label, index) =>
+        `<label class="opt"><input type="radio" name="answer" value="${index}" />${escapeHtml(label)}</label>`,
+    )
+    .join('\n      ');
+  return `<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>${escapeHtml(input.title)}</title>
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 620px; margin: 24px auto; padding: 0 16px; color: #1e293b; }
+      h2 { margin: 0 0 16px; }
+      .opt { display: block; margin: 8px 0; cursor: pointer; }
+      button { margin-top: 16px; padding: 8px 20px; cursor: pointer; }
+      #result { margin-top: 16px; font-weight: 700; color: #0f766e; }
+    </style>
+  </head>
+  <body>
+    <h2>${escapeHtml(input.title)}</h2>
+    <p>${escapeHtml(input.question)}</p>
+    <div>
+      ${options}
+    </div>
+    <button id="submit">提交答案</button>
+    <div id="result"></div>
+    <script>
+      document.getElementById('submit').addEventListener('click', function () {
+        var picked = document.querySelector('input[name="answer"]:checked');
+        var correct = picked && Number(picked.value) === ${input.answerIndex};
+        var score = correct ? 100 : 0;
+        window.parent.postMessage(
+          { type: 'LMS_SUBMIT', payload: { score: score, completion: 1 } },
+          '*',
+        );
+        document.getElementById('result').textContent = correct ? '回答正确：100 分' : '回答错误：0 分';
+      });
+    </script>
+  </body>
+</html>`;
 }
 
 /** 4 门演示课程完整定义（小学信息科技 · 2022 课标四主线）。 */
@@ -520,12 +598,57 @@ function buildDemoLessons(): DemoLesson[] {
           y: 0,
           width: 0,
           height: 0,
-          data: { pages: [{ id: 'page-1', title: '第 1 页 · 二进制', order: 0 }] },
+          data: {
+            pages: [
+              {
+                id: 'demo-page-bin-intro',
+                title: '第 1 页 · 课堂导入',
+                order: 0,
+                segmentIds: [`${wb1}-seg-intro`],
+                segmentId: `${wb1}-seg-intro`,
+              },
+              {
+                id: 'demo-page-bin-lecture',
+                title: '第 2 页 · 概念精讲',
+                order: 1,
+                segmentIds: [`${wb1}-seg-lecture`],
+                segmentId: `${wb1}-seg-lecture`,
+              },
+              {
+                id: 'demo-page-bin-practice',
+                title: '第 3 页 · 动手实践',
+                order: 2,
+                segmentIds: [`${wb1}-seg-practice`],
+                segmentId: `${wb1}-seg-practice`,
+              },
+              {
+                id: 'demo-page-bin-quiz',
+                title: '第 4 页 · 随堂测验',
+                order: 3,
+                segmentIds: [`${wb1}-seg-quiz`],
+                segmentId: `${wb1}-seg-quiz`,
+              },
+              {
+                id: 'demo-page-bin-summary',
+                title: '第 5 页 · 课堂总结',
+                order: 4,
+                segmentIds: [`${wb1}-seg-summary`],
+                segmentId: `${wb1}-seg-summary`,
+              },
+              {
+                id: 'demo-page-bin-recap',
+                title: '第 6 页 · 知识回顾（共用）',
+                order: 5,
+                segmentIds: [`${wb1}-seg-lecture`, `${wb1}-seg-summary`],
+              },
+            ],
+          },
         },
         {
           type: 'presentation',
           segmentId: `${wb1}-seg-intro`,
           page: 0,
+          pageId: 'demo-page-bin-intro',
           x: 40,
           y: 40,
           width: 640,
@@ -535,9 +658,10 @@ function buildDemoLessons(): DemoLesson[] {
         {
           type: 'text',
           segmentId: `${wb1}-seg-lecture`,
-          page: 0,
+          page: 1,
+          pageId: 'demo-page-bin-lecture',
           x: 60,
-          y: 420,
+          y: 60,
           width: 520,
           height: 60,
           data: { text: '逢二进一：1 + 1 = 10', fontSize: 28, color: '#1e3a8a' },
@@ -545,9 +669,10 @@ function buildDemoLessons(): DemoLesson[] {
         {
           type: 'math-graph',
           segmentId: `${wb1}-seg-lecture`,
-          page: 0,
+          page: 1,
+          pageId: 'demo-page-bin-lecture',
           x: 620,
-          y: 420,
+          y: 60,
           width: 320,
           height: 220,
           data: { equation: '2**x', title: '2 的幂' },
@@ -555,9 +680,10 @@ function buildDemoLessons(): DemoLesson[] {
         {
           type: 'code-sandbox',
           segmentId: `${wb1}-seg-practice`,
-          page: 0,
+          page: 2,
+          pageId: 'demo-page-bin-practice',
           x: 40,
-          y: 500,
+          y: 60,
           width: 520,
           height: 240,
           data: { code: 'console.log((13).toString(2)); // 1101', language: 'javascript' },
@@ -565,9 +691,10 @@ function buildDemoLessons(): DemoLesson[] {
         {
           type: 'quiz',
           segmentId: `${wb1}-seg-quiz`,
-          page: 0,
-          x: 600,
-          y: 500,
+          page: 3,
+          pageId: 'demo-page-bin-quiz',
+          x: 40,
+          y: 60,
           width: 460,
           height: 240,
           data: {
@@ -580,9 +707,10 @@ function buildDemoLessons(): DemoLesson[] {
         {
           type: 'rollcall',
           segmentId: `${wb1}-seg-practice`,
-          page: 0,
+          page: 2,
+          pageId: 'demo-page-bin-practice',
           x: 40,
-          y: 760,
+          y: 340,
           width: 260,
           height: 120,
           data: { allStudents: [], title: '随机点名' },
@@ -590,9 +718,10 @@ function buildDemoLessons(): DemoLesson[] {
         {
           type: 'timer',
           segmentId: `${wb1}-seg-practice`,
-          page: 0,
+          page: 2,
+          pageId: 'demo-page-bin-practice',
           x: 320,
-          y: 760,
+          y: 340,
           width: 200,
           height: 120,
           data: { durationSec: 300, title: '实践计时' },
@@ -600,9 +729,10 @@ function buildDemoLessons(): DemoLesson[] {
         {
           type: 'assignment',
           segmentId: `${wb1}-seg-summary`,
-          page: 0,
-          x: 600,
-          y: 760,
+          page: 4,
+          pageId: 'demo-page-bin-summary',
+          x: 40,
+          y: 60,
           width: 460,
           height: 120,
           data: { title: '课后任务：用卡片表示 1~15', description: '拍照上传你的卡片排列。' },
@@ -610,9 +740,10 @@ function buildDemoLessons(): DemoLesson[] {
         {
           type: 'learning_surface',
           segmentId: `${wb1}-seg-practice`,
-          page: 0,
+          page: 2,
+          pageId: 'demo-page-bin-practice',
           x: 40,
-          y: 900,
+          y: 500,
           width: 900,
           height: 460,
           data: {},
@@ -620,6 +751,25 @@ function buildDemoLessons(): DemoLesson[] {
             rendererId: 'html_courseware',
             source: { kind: 'courseware', id: 'demo-cw-1' },
             config: { title: '互动课件：二进制卡片', height: 420 },
+          },
+        },
+        {
+          type: 'text',
+          segmentId: `${wb1}-seg-lecture`,
+          page: 5,
+          pageId: 'demo-page-bin-recap',
+          x: 60,
+          y: 60,
+          width: 820,
+          height: 140,
+          data: {
+            text:
+              '本课要点回顾：\n' +
+              '• 计算机用 0 / 1 表示信息；\n' +
+              '• 二进制“逢二进一”，1011 = 8 + 2 + 1 = 11；\n' +
+              '• 4 张 1 / 2 / 4 / 8 卡片可以组合出 0~15。',
+            fontSize: 24,
+            color: '#1e3a8a',
           },
         },
       ],
@@ -654,12 +804,51 @@ function buildDemoLessons(): DemoLesson[] {
           y: 0,
           width: 0,
           height: 0,
-          data: { pages: [{ id: 'page-1', title: '第 1 页 · 排序', order: 0 }] },
+          data: {
+            pages: [
+              {
+                id: 'demo-page-sort-intro',
+                title: '第 1 页 · 课堂导入',
+                order: 0,
+                segmentIds: [`${wb2}-seg-intro`],
+                segmentId: `${wb2}-seg-intro`,
+              },
+              {
+                id: 'demo-page-sort-lecture',
+                title: '第 2 页 · 概念精讲',
+                order: 1,
+                segmentIds: [`${wb2}-seg-lecture`],
+                segmentId: `${wb2}-seg-lecture`,
+              },
+              {
+                id: 'demo-page-sort-practice',
+                title: '第 3 页 · 动手实践',
+                order: 2,
+                segmentIds: [`${wb2}-seg-practice`],
+                segmentId: `${wb2}-seg-practice`,
+              },
+              {
+                id: 'demo-page-sort-quiz',
+                title: '第 4 页 · 随堂测验',
+                order: 3,
+                segmentIds: [`${wb2}-seg-quiz`],
+                segmentId: `${wb2}-seg-quiz`,
+              },
+              {
+                id: 'demo-page-sort-summary',
+                title: '第 5 页 · 课堂总结',
+                order: 4,
+                segmentIds: [`${wb2}-seg-summary`],
+                segmentId: `${wb2}-seg-summary`,
+              },
+            ],
+          },
         },
         {
           type: 'presentation',
           segmentId: `${wb2}-seg-intro`,
           page: 0,
+          pageId: 'demo-page-sort-intro',
           x: 40,
           y: 40,
           width: 640,
@@ -669,9 +858,10 @@ function buildDemoLessons(): DemoLesson[] {
         {
           type: 'code-sandbox',
           segmentId: `${wb2}-seg-practice`,
-          page: 0,
+          page: 2,
+          pageId: 'demo-page-sort-practice',
           x: 40,
-          y: 420,
+          y: 60,
           width: 600,
           height: 300,
           data: { code: 'const a=[5,3,8,4,2];\na.sort((x,y)=>x-y);\nconsole.log(a);', language: 'javascript' },
@@ -679,9 +869,10 @@ function buildDemoLessons(): DemoLesson[] {
         {
           type: 'quiz',
           segmentId: `${wb2}-seg-quiz`,
-          page: 0,
-          x: 680,
-          y: 420,
+          page: 3,
+          pageId: 'demo-page-sort-quiz',
+          x: 40,
+          y: 60,
           width: 420,
           height: 220,
           data: {
@@ -693,9 +884,10 @@ function buildDemoLessons(): DemoLesson[] {
         {
           type: 'timer',
           segmentId: `${wb2}-seg-practice`,
-          page: 0,
+          page: 2,
+          pageId: 'demo-page-sort-practice',
           x: 40,
-          y: 740,
+          y: 380,
           width: 200,
           height: 100,
           data: { durationSec: 240, title: '小组计时' },
@@ -703,9 +895,10 @@ function buildDemoLessons(): DemoLesson[] {
         {
           type: 'assignment',
           segmentId: `${wb2}-seg-summary`,
-          page: 0,
-          x: 280,
-          y: 740,
+          page: 4,
+          pageId: 'demo-page-sort-summary',
+          x: 40,
+          y: 60,
           width: 500,
           height: 120,
           data: { title: '课后任务：记录冒泡排序的每一轮', description: '用表格写出 5 个数的排序过程。' },
@@ -713,9 +906,10 @@ function buildDemoLessons(): DemoLesson[] {
         {
           type: 'learning_surface',
           segmentId: `${wb2}-seg-practice`,
-          page: 0,
+          page: 2,
+          pageId: 'demo-page-sort-practice',
           x: 40,
-          y: 880,
+          y: 520,
           width: 900,
           height: 460,
           data: {},
@@ -723,6 +917,35 @@ function buildDemoLessons(): DemoLesson[] {
             rendererId: 'html_courseware',
             source: { kind: 'resource', id: 'demo-res-1' },
             config: { title: '互动课件：排序演示' },
+          },
+        },
+        {
+          type: 'text',
+          segmentId: `${wb2}-seg-lecture`,
+          page: 1,
+          pageId: 'demo-page-sort-lecture',
+          x: 40,
+          y: 40,
+          width: 760,
+          height: 120,
+          data: {
+            text: '冒泡排序：相邻两个数比较，大的往后换；一轮结束，最大的数落到末尾。',
+            fontSize: 26,
+            color: '#1e3a8a',
+          },
+        },
+        {
+          type: 'presentation',
+          segmentId: `${wb2}-seg-lecture`,
+          page: 1,
+          pageId: 'demo-page-sort-lecture',
+          x: 40,
+          y: 200,
+          width: 760,
+          height: 420,
+          data: {
+            markdown:
+              '# 一轮冒泡怎么走\n\n---\n\n## 原始序列\n\n5　3　8　4\n\n---\n\n## 相邻比较\n\n5>3 交换 → 3　5　8　4\n\n8>4 交换 → 3　5　4　8\n\n---\n\n## 结论\n\n一轮结束，最大的 8 落到了末尾。',
           },
         },
       ],
@@ -1158,6 +1381,38 @@ export function seedDemoData(db: Database.Database): DemoDataStatus {
     }
 
     // ── 6. 课程 ×4（白板 / 学案双模式，全环节）───────────────────
+    // 互动课件正文（system_resources）：/runtime/:uuid/ 与 /api/resources/:id/ 的物理来源
+    insert(
+      'system_resources',
+      ['id', 'name', 'type', 'content', 'created_at'],
+      'demo-cw-1',
+      'demo-courseware.html',
+      'html',
+      buildDemoCoursewareHtml({
+        title: '二进制卡片',
+        question: '二进制数 1011 对应的十进制数是多少？',
+        options: ['9', '11', '13', '15'],
+        answerIndex: 1,
+      }),
+      now,
+    );
+    mark('system_resource', 'demo-cw-1');
+    insert(
+      'system_resources',
+      ['id', 'name', 'type', 'content', 'created_at'],
+      'demo-res-1',
+      'demo-sort-courseware.html',
+      'html',
+      buildDemoCoursewareHtml({
+        title: '冒泡排序 · 一轮比较',
+        question: '对 [5,3,8,4] 做一轮升序冒泡，序列变成？',
+        options: ['[3,5,4,8]', '[3,4,5,8]', '[5,3,4,8]', '[3,5,8,4]'],
+        answerIndex: 0,
+      }),
+      now,
+    );
+    mark('system_resource', 'demo-res-1');
+
     // 课件（供 LearningSurface 引用）
     insert(
       'courseware',
@@ -1249,6 +1504,7 @@ export function seedDemoData(db: Database.Database): DemoDataStatus {
             width: el.width,
             height: el.height,
             page: el.page,
+            pageId: el.pageId,
             segmentId: el.segmentId,
           };
         }
@@ -2370,6 +2626,7 @@ const CLEANUP_SQL: Record<EntityType, { sql: string; args?: number }[]> = {
   grade_weight: [{ sql: 'DELETE FROM class_grade_weights WHERE class_id = ?' }],
   score_config: [{ sql: 'DELETE FROM courseware_score_config WHERE courseware_id = ?' }],
   courseware: [{ sql: 'DELETE FROM courseware WHERE id = ?' }],
+  system_resource: [{ sql: 'DELETE FROM system_resources WHERE id = ?' }],
   whiteboard_element: [{ sql: 'DELETE FROM whiteboard_elements WHERE id = ?' }],
   course_enrollment: [{ sql: 'DELETE FROM course_enrollments WHERE course_id = ? AND student_id = ?', args: 2 }],
   course: [{ sql: 'DELETE FROM courses WHERE id = ?' }],

@@ -36,7 +36,8 @@
 | 学案课             | 2     | 网络安全小卫士（在线学习与生活）/ 智能红绿灯（过程与控制）             |
 | 课表               | 8     | 覆盖 3 个班、4 门课，含 `scheduled` / `completed` / `cancelled` 三态   |
 | 教学环节           | —     | 白板课 5 种环节（导入/精讲/实践/测验/总结）+ 学案课 3 种环节           |
-| 白板元素           | 17    | 演示文稿、测验、点名、计时、作业、代码沙箱、数学函数、互动课件等       |
+| 白板页             | 11    | 每页写入 `segmentIds` / `segmentId`，含 1 个跨环节共用页               |
+| 白板元素           | 20    | 演示文稿、测验、点名、计时、作业、代码沙箱、数学函数、互动课件等       |
 | 学案活动           | 13    | 阅读/提交/测验/问卷/讨论/课件/创作/表单 8 种类型全覆盖                 |
 | 首页块             | 6     | 学案首页、互动课件、学习目标、资源                                     |
 | 互动 Surface       | 7     | 白板元素 / 学案活动 / 学案块 / 课时提交四类容器绑定                    |
@@ -47,7 +48,7 @@
 | 积分 / 奖励        | 8 / 2 | 积分流水 + 学分发放 + 2 项奖励及兑换记录                               |
 | 讨论 / 互评        | 3 / 2 | 学案讨论串 + 学生互评                                                  |
 
-**合计约 278 条登记记录**（以面板 `total` 显示为准）。
+**合计约 283 条登记记录**（以面板 `total` 显示为准）。
 
 ### 2.1 教师与学生账号
 
@@ -66,7 +67,21 @@
 | `[演示] 网络安全小卫士——保护个人信息` | 学案 | 预习 → 研读 → 练习（8 种活动类型）                      |
 | `[演示] 智能红绿灯——生活中的自动控制` | 学案 | 预习 → 研读 → 练习（5 种活动类型）                      |
 
-学案课写入 `delivery_mode = 'xuean'` 与内置模式包 `mode_pack_id = '@openlearn/mode-xuean'`；互动课件块按课程包 v3 规范建立 `lesson_block` 类型的 LearningSurface 并回写 `surface_id`，学生端可正常渲染课件而非原始 JSON。
+学案课写入 `delivery_mode = 'xuean'` 与内置模式包 `mode_pack_id = '@openlearn/mode-xuean'`；互动课件块按课程包 v4 规范建立 `lesson_block` 类型的 LearningSurface 并回写 `surface_id`，学生端可正常渲染课件而非原始 JSON。
+
+### 2.3 白板分页与环节绑定
+
+演示白板课按环节拆分页面，页面身份与教学环节绑定字段随课程包 v4 一同落库：
+
+| 课程       | 页面数 | 绑定形态                                                    |
+| ---------- | ------ | ----------------------------------------------------------- |
+| 探秘二进制 | 6      | 导入/精讲/实践/测验/总结各 1 页 + 1 个「精讲 + 总结」共用页 |
+| 玩转排序   | 5      | 导入/精讲/实践/测验/总结各 1 页，全部单绑                   |
+
+- 单绑页同时写 `segmentIds` 与 legacy `segmentId` 镜像；共用页只写 `segmentIds`（2 个环节）。
+- 每个白板元素都带 `pageId`（与 `page_meta.data.pages[].id` 对应），`page` 仅作历史回退。
+- 互动课件元素绑定 `system_resources` 中的 HTML 正文（`demo-cw-1` / `demo-res-1`），`/runtime/:uuid/` 与 `/api/resources/:id/` 均可正常加载。
+- 演示数据的播种是幂等的：**已有演示库不会自动升级**，需要点击「重置并重新初始化」或运行 `pnpm db:seed --reset`。
 
 ---
 
@@ -113,7 +128,7 @@ CREATE TABLE demo_data_registry (
   "success": true,
   "result": {
     "seeded": true,
-    "total": 278,
+    "total": 283,
     "counts": { "lesson": 4, "class": 3, "student": 24, "user": 2, "lab": 2, "...": "..." },
     "demoTeacherExists": true,
     "seededAt": 1750000000000,
@@ -156,10 +171,10 @@ CREATE TABLE demo_data_registry (
   "success": true,
   "result": {
     "before": { "总": "清理前状态" },
-    "report": { "removed": { "各类型删除数": 0 }, "skippedAdministrators": 0, "totalRemoved": 278 },
+    "report": { "removed": { "各类型删除数": 0 }, "skippedAdministrators": 0, "totalRemoved": 283 },
     "after": { "总": "清理后状态" }
   },
-  "message": "已清理 278 条演示数据，系统本身未受影响。"
+  "message": "已清理 283 条演示数据，系统本身未受影响。"
 }
 ```
 
@@ -178,10 +193,10 @@ CREATE TABLE demo_data_registry (
 
 ## 6. 相关文件
 
-| 文件                                    | 职责                                                            |
-| --------------------------------------- | --------------------------------------------------------------- |
-| `server/services/demo-data.ts`          | 播种 / 清理 / 状态查询的纯逻辑、数据矩阵定义                    |
-| `server/routes/demo-data.ts`            | REST 端点（管理员专属）                                         |
-| `src/features/admin/DemoDataPanel.tsx`  | 系统设置中的面板 UI                                             |
-| `migrations/015_demo_data_registry.sql` | 登记表建表                                                      |
-| `server/__tests__/demo-data.test.ts`    | 23 项测试（全矩阵 / 双模式 / Surface / 幂等 / 精确清理 / 升级） |
+| 文件                                    | 职责                                                                       |
+| --------------------------------------- | -------------------------------------------------------------------------- |
+| `server/services/demo-data.ts`          | 播种 / 清理 / 状态查询的纯逻辑、数据矩阵定义                               |
+| `server/routes/demo-data.ts`            | REST 端点（管理员专属）                                                    |
+| `src/features/admin/DemoDataPanel.tsx`  | 系统设置中的面板 UI                                                        |
+| `migrations/015_demo_data_registry.sql` | 登记表建表                                                                 |
+| `server/__tests__/demo-data.test.ts`    | 26 项测试（全矩阵 / 双模式 / 页面绑定 / Surface / 幂等 / 精确清理 / 升级） |
