@@ -40,7 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **新增 `xuean.activity.teacher`（教师课中活动实时视图）**：教师在进度面板展开某个活动时，该活动类型的插件可渲染实时内容（讨论、调查结果、活动状态）。props `{ activity, activityType, lessonId, classId, summary, expanded }`；`ExtensionSlot` 成员数增至 162。
 - **学案学生端常驻工具位**：`XueanStudentClassroom` 复用 `student.lesson.tool`，学案课也有跨活动的常驻工具（笔记本 / 计算器 / 求助），不再只能靠每个活动的 `.student.addon`。
 - **内置模式也能扩展中大纲**：`classroom.outline` 在内置白板页列表与学案活动大纲里改为**追加**渲染（此前仅第三方 Mode Pack 消费）；`classroom.prep` 仍只服务第三方模式包，文档已注明。
-- **学案课默认进入「环节工作区」**：课时交付模式为 `xuean` 且 mode pack 开启时，进入课堂默认 `segment_main`，不必再手动切换；白板课与未声明交付模式的旧课保持原默认，且每个课节只自动决定一次，不覆盖教师的手动切换。
+- **学案课默认进入「环节工作区」**：课时交付模式为 `xuean`（或绑定内置学案包）且 mode pack 开启时，进入课堂默认 `segment_main`，不必再手动切换；未声明交付模式的旧课改为按时间轴全量兜底——含 `xuean` / `xuean:*` 环节的旧课同样按学案课处理，显式声明白板的课保持原默认。同一个判定也决定顶栏是否按学案课紧凑布局（不再对这类旧课弹「开课前功能设置」）；每个课节只自动决定一次，不覆盖教师的手动切换。
 - **学案壳补齐 `student.segment.badge`**：学案课堂没有环节胶囊列表，当前环节的插件徽标改挂在工具行上方（`{ segment, isActive: true, isLocked, studentId, lessonId, lang }`），与白板壳的环节徽标对称；无贡献时容器 `empty:hidden` 不占高度。
 - **新增 `classroom.outline.page_action`（白板页行级操作）**：课中侧栏每个白板页行都渲染该槽位，插件可提供页备注、页级工具等入口；props `{ page, pageIndex, isActive, segment, lessonId, lang }`，操作区点击不会触发行级切页。`ExtensionSlot` 成员数增至 163。
 - **白板插件图元在可编辑态也懒挂载**：`whiteboard.renderer` 的「进视口再挂载」此前只对只读演示态生效，可编辑态仍会为画布上所有插件图元创建实例。现在两种状态都启用，并用 `useLayoutEffect` + `getBoundingClientRect` 做首帧同步判定 —— 已在视口（含 800px 预取边距）内的图元在绘制前就挂载，首帧不会出现占位块闪空；视口外的图元滚动到附近再挂载，挂载后不卸载。

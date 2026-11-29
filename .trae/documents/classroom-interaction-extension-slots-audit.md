@@ -210,7 +210,7 @@
 | 3.10 | 内置模式不消费 `classroom.outline` / `classroom.prep` | ✅ 大纲追加 + 行级操作；备课面新增 `classroom.prep.addon`   | !34 / !36 / !37；`classroom.prep` 保持第三方整块替换语义，内置改用 addon（与建议的“文档化”相比更进一步） |
 | 3.11 | 白板事件槽映射漂移                                    | ✅ `adopt → courseware.adopted`，删除 `promote` 分支        | !34                                                                                                      |
 | 3.12 | 只读态仍逐图元挂载插件 iframe                         | ✅ 按视口懒挂载，并扩展到可编辑态 + 首帧同步判定            | !34 / !36；未采用“只读跳过挂载”（会让锁定态课件整块消失）                                                |
-| 3.13 | 教师学案默认落在“演示白板”                            | ✅ 学案课（mode pack 开启）默认 `segment_main`              | !34；产品是否对全部学案课都默认此行为仍待确认                                                            |
+| 3.13 | 教师学案默认落在“演示白板”                            | ✅ 学案课（mode pack 开启）默认 `segment_main`              | !34；2026-11-29 产品确认**全量兜底**（口径见 3.13 正文）；判定复用于顶栏布局与开课弹窗                   |
 
 ### P0 — 契约与对称性缺陷
 
@@ -295,6 +295,7 @@
 - **证据**：[LiveClassroomView.tsx L352](../../src/components/LiveClassroomView.tsx#L352) `middleTab` 默认 `'whiteboard'`。
 - **影响**：学案课进入后需教师手动切到“环节工作区”才能看到 `ProgressPanel`/学案工作区。
 - **建议**：按 `delivery_mode === 'xuean'` 默认 `segment_main`（需确认产品预期）。
+- **落地口径（2026-11-29，产品确认）**：最小实现（只认 `delivery_mode` / `mode_pack_id`）保留，另加**全量兜底**——未显式声明交付模式的旧课，若时间轴存在被内置学案包认领的环节（`xuean` / `xuean:*`），同样默认 `segment_main`；显式声明白板（内置白板包或 `delivery_mode: 'whiteboard'`）仍尊重声明。判定收敛为单一函数 `isXueanLessonForClassroom`，同时驱动顶栏紧凑布局、开课前设置弹窗与 `shouldAutoSelectSegmentMain`，避免「落在学案工作区却弹白板开课设置」的不一致。
 
 ---
 

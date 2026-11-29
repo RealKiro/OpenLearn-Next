@@ -2,11 +2,12 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { LiveClassroomView } from '../LiveClassroomView';
-import { AppDataProvider } from '../../context/AppDataContext';
+import { AppDataProvider, type AppDataValue } from '../../context/AppDataContext';
 import { appStore } from '../../store/appStore';
 import { PluginHostProvider } from '../../plugin-host/plugin-host-context';
 import { FrontendPluginHost } from '../../plugin-host/plugin-host';
 import { usePluginHostStore } from '../../plugin-host/plugin-host-store';
+import { setModePacksEnabledForTests } from '../../features/classroom/mode-pack/flags';
 
 vi.mock('../LazyWhiteboard', () => ({
   LazyWhiteboard: () => <div data-testid="lazy-whiteboard">Whiteboard</div>,
@@ -78,6 +79,7 @@ describe('LiveClassroomView - classroom.active_segment.main extension slot', () 
   afterEach(() => {
     cleanup();
     global.fetch = originalFetch;
+    setModePacksEnabledForTests(null);
   });
 
   const baseProps: Record<string, any> = {
@@ -189,5 +191,49 @@ describe('LiveClassroomView - classroom.active_segment.main extension slot', () 
     expect(capturedProps.lessonId).toBe('lesson-101');
     expect(capturedProps.classId).toBe('class-g1');
     expect(capturedProps.lang).toBe('zh');
+  });
+
+  it('未声明交付模式但环节是学案的旧课，首屏直接落在环节工作区', async () => {
+    usePluginHostStore.getState().registerExtensionPoint('classroom.active_segment.main', {
+      id: 'physics-lab-main',
+      label: '物理虚拟实验主工作区',
+      pluginId: 'prov-physics-lab',
+      component: createLazyComponent(() => <div data-testid="mock-xuean-workspace" />),
+    });
+    setModePacksEnabledForTests(true);
+
+    const host = new FrontendPluginHost();
+
+    render(
+      <PluginHostProvider host={host}>
+        <AppDataProvider
+          value={
+            {
+              ...baseProps,
+              lessons: [
+                {
+                  id: 'lesson-101',
+                  title: '物理探究实验课',
+                  timeline: JSON.stringify([
+                    { id: 'seg-1', title: '预习', type: 'xuean:preview' },
+                    { id: 'seg-2', title: '虚拟实验探究', type: 'xuean' },
+                  ]),
+                },
+              ],
+              timelineSegments: [
+                { id: 'seg-1', title: '预习', type: 'xuean:preview' },
+                { id: 'seg-2', title: '虚拟实验探究', type: 'xuean' },
+              ],
+            } as unknown as AppDataValue
+          }
+        >
+          <LiveClassroomView initialPortalOpen={false} />
+        </AppDataProvider>
+      </PluginHostProvider>,
+    );
+
+    // 首屏即环节工作区：不再需要点「课堂面板 → 环节工作区」两个按钮。
+    expect(await screen.findByTestId('classroom-active-segment-main-container')).toBeTruthy();
+    expect(screen.queryByTestId('classroom-toolbar-setup-dialog')).toBeNull();
   });
 });
