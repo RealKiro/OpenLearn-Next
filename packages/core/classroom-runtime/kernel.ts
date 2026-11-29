@@ -25,7 +25,7 @@ import { RuntimeResourceManager } from './resource-manager.js';
 import { RuntimeSnapshotManager } from './snapshot-recovery.js';
 import { safeRandomUUID } from '../security/safe-uuid.js';
 import { RuntimeHooksManager } from './hooks-system.js';
-import { ClassroomSessionManager, ClassroomSessionData } from './session-manager.js';
+import { ClassroomSessionManager } from './session-manager.js';
 import { RuntimeMonitor, RuntimeDiagnostics } from './monitor.js';
 
 export class ClassroomRuntimeKernel {

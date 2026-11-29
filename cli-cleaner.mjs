@@ -89,7 +89,7 @@ export function runClean(options = {}) {
         rmSync(item.dirPath, { recursive: true, force: true });
         results.npxCleaned++;
         log(`✓ 已清理 NPX 旧版缓存: ${item.dirPath} (openlearn-next@${item.version})`);
-      } catch (err) {
+      } catch {
         // 单个目录清理失败不阻断整体流程
       }
     }

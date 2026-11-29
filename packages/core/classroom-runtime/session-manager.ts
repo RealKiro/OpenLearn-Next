@@ -3,7 +3,7 @@
  * Manages Classroom Session creation, join, leave, reconnect, and destruction.
  */
 
-import { UserParticipant, RuntimeEventMap } from './types.js';
+import { UserParticipant } from './types.js';
 import { RuntimeEventBus } from './event-bus.js';
 import { RuntimeStateManager } from './state-manager.js';
 

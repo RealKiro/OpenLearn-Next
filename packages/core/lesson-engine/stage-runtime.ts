@@ -3,7 +3,7 @@
  * Manages Stage lifecycle (enter, exit, pause, resume, autoFinish, timeout alerts) and Stage analytics.
  */
 
-import { Stage, StageAnalytics, StudentAction, Activity, ActivityStatus } from './types.js';
+import { Stage, StageAnalytics, StudentAction, ActivityStatus } from './types.js';
 import { EventBusPort } from '../event-bus/index.js';
 import { safeRandomUUID } from '../security/safe-uuid.js';
 
@@ -50,7 +50,7 @@ export class StageRuntime {
       };
     }
 
-    this.startTimer(lessonId);
+    this.startTimer();
 
     if (this.eventBus) {
       await this.eventBus.publish({
@@ -126,12 +126,12 @@ export class StageRuntime {
     return this.isPaused;
   }
 
-  private startTimer(lessonId: string): void {
+  private startTimer(): void {
     this.stopTimer();
     this.timer = setInterval(() => {
       if (!this.isPaused && this.currentStage) {
         this.elapsedTime += 1;
-        this.checkTimeout(lessonId);
+        this.checkTimeout();
       }
     }, 1000);
   }
@@ -143,7 +143,7 @@ export class StageRuntime {
     }
   }
 
-  private checkTimeout(lessonId: string): void {
+  private checkTimeout(): void {
     if (!this.currentStage) return;
     const estSec = this.currentStage.estimatedDurationSeconds;
     if (estSec && estSec > 0) {

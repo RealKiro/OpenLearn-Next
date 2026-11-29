@@ -3,7 +3,7 @@
  * Supports recording timeline snapshots/events during lesson execution and replaying them accurately.
  */
 
-import { LessonSnapshot, Lesson } from './types.js';
+import { LessonSnapshot } from './types.js';
 import { PlatformEvent } from '../event-bus/index.js';
 
 export interface ReplayFrame {
