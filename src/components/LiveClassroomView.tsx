@@ -6,7 +6,6 @@ import { useAppData } from '../context/AppDataContext';
 import type { WhiteboardPageItem, WhiteboardHandle } from '../features/whiteboard/InteractiveWhiteboard';
 import { buildTeacherWhiteboardHostProps } from '../features/whiteboard/host/whiteboard-host-contract';
 import { extensionCoversSegmentType, normalizeSegmentType } from '../../packages/core/plugin-host/mode-pack';
-import { resolveLessonModePackDeliveryMode } from '../../packages/core/plugin-host/course-delivery-mode';
 import { useOptionalPluginHost } from '../plugin-host/plugin-host-context';
 import {
   isModePacksEnabled,
@@ -16,7 +15,10 @@ import {
   unregisterXueanModePack,
   type WhiteboardHostBridgeValue,
 } from '../features/classroom/mode-pack';
-import { shouldAutoSelectSegmentMain } from '../features/classroom/mode-pack/initialMiddleTab';
+import {
+  isXueanLessonForClassroom,
+  shouldAutoSelectSegmentMain,
+} from '../features/classroom/mode-pack/initialMiddleTab';
 import { getOptionalSocket, onSocketInstance } from '../services/socket-service';
 import { buildShowcaseDiffCandidateWorks } from '../features/classroom/showcase-diff/build-diff-works';
 import { useErrorStore } from '../store/errorStore';
@@ -1154,8 +1156,8 @@ export function LiveClassroomView({
   }
 
   const currentLesson = lessons.find((item) => item.id === selectedLesson);
-  const isXueanLesson =
-    resolveLessonModePackDeliveryMode(currentLesson?.mode_pack_id, currentLesson?.delivery_mode) === 'xuean';
+  // 与中间栏默认工作区共用同一判定：声明或时间轴表明是学案课，顶栏就不再按白板课处理。
+  const isXueanLesson = isXueanLessonForClassroom(currentLesson);
   const showToolbarSetup =
     Boolean(currentLesson) && Boolean(selectedLesson) && !isXueanLesson && toolbarSetupLessonId !== selectedLesson;
 

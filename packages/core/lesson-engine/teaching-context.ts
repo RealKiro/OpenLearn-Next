@@ -3,7 +3,7 @@
  * Provides a unified context accessible by any object, plugin, or component in the classroom.
  */
 
-import { TeachingContextData, Lesson, Flow, Stage, Activity, UserRef, UserRole } from './types.js';
+import { TeachingContextData, Lesson, Flow, Stage, Activity, UserRef } from './types.js';
 
 export class TeachingContextManager {
   private data: TeachingContextData = {

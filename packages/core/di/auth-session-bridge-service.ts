@@ -1,4 +1,3 @@
-import type { Database } from 'better-sqlite3';
 import crypto from 'node:crypto';
 import type { IAuthSessionBridgeService, AuthBridgeUser } from './interfaces.js';
 
