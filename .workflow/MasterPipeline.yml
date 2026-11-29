@@ -1,4 +1,4 @@
-# main 门禁 · 文档一致性（与 PRPipeline.yml 同一检查集）。
+# main 门禁 · 文档一致性（与 PRPipeline.yml 同一检查集，含 Node 版本标记校验）。
 #
 # 覆盖直推 main 的提交：PR 流水线只盯 PR，历史上 !46 的 docs-only 直推
 # 未经任何检查落进主干，本流水线保证主干上的同类提交也立刻可见。
@@ -25,3 +25,9 @@ stages:
         commands:
           - python3 scripts/check-docs-toctree.py
           - bash audit-tools/run.sh
+      - step: build@nodejs
+        name: doc_version
+        displayName: 文档版本标记一致性
+        nodeVersion: 24.22.1
+        commands:
+          - node scripts/check-doc-version.mjs

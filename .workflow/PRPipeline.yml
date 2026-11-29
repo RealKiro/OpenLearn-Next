@@ -4,10 +4,14 @@
 # 曾连续弄红文档严格构建而无人发现（!46 / !49 / !48，见 IKYPCC / IKYPDW）。
 # 本流水线覆盖其中实际发生的两类 toc 漂移与架构漂移审计。
 #
-# 版本约束：Gitee Go 云端托管 runner 的 Python 最高 3.9、Node 最高 15.12，
-# 装不了 docs/requirements.txt 的 sphinx>=9（需 3.11+），因此完整
-# `bash scripts/build-docs.sh` 仍由本地门禁与 Read the Docs（fail_on_warning）
-# 承担；这里用标准库脚本做轻量等价检查。后续接入自托管构建机可再升级。
+# 版本约束：托管 runner 装不了 docs/requirements.txt 的 sphinx>=9（需 3.11+），
+# 因此完整 `bash scripts/build-docs.sh` 仍由本地门禁与 Read the Docs
+# （fail_on_warning）承担；这里用标准库脚本做轻量等价检查。后续接入自托管
+# 构建机可再升级。
+#
+# Node 依赖：python-build 容器内没有 node，`audit-tools/run.sh` 的
+# doc-version 校验会被跳过（历史假绿灯）。因此单独增加 build@nodejs
+# 步骤跑 `scripts/check-doc-version.mjs`。
 version: '1.0'
 name: pr-docs-gate
 displayName: PR门禁-文档一致性
@@ -31,3 +35,9 @@ stages:
         commands:
           - python3 scripts/check-docs-toctree.py
           - bash audit-tools/run.sh
+      - step: build@nodejs
+        name: doc_version
+        displayName: 文档版本标记一致性
+        nodeVersion: 24.22.1
+        commands:
+          - node scripts/check-doc-version.mjs

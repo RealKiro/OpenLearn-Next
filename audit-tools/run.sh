@@ -107,8 +107,15 @@ EXTPT_DRIFT=$(python3 -c "import json;print(json.load(open('${EXTPT_JSON}'))['st
 #
 # 判据就一条：标记里的版本号 == 对应包 package.json 的 version。抬版本就得抬标记，
 # 一件本该在发版 PR 里顺手做完的事。误报率为零，故计入 drift。
-node scripts/check-doc-version.mjs --json "${DOCVER_JSON}" --md "${DOCVER_MD}" || true
-DOCVER_DRIFT=$(python3 -c "import json;print(json.load(open('${DOCVER_JSON}'))['drift'])" 2>/dev/null || echo 0)
+if command -v node >/dev/null 2>&1; then
+  node scripts/check-doc-version.mjs --json "${DOCVER_JSON}" --md "${DOCVER_MD}" || true
+  DOCVER_DRIFT=$(python3 -c "import json;print(json.load(open('${DOCVER_JSON}'))['drift'])" 2>/dev/null || echo 0)
+else
+  # 托管 runner 的 python-build 容器没有 node；静默记 0 会制造假绿灯。
+  # 流水线另有 build@nodejs 步骤执行同一检查，这里显式提示本段被跳过。
+  echo "::warning::未找到 node，doc-version 一致性检查已跳过（由流水线独立 Node 步骤执行）"
+  DOCVER_DRIFT=0
+fi
 
 # --- 2.10 AI 手册事实表漂移（枚举表必须与源码一致）---
 # docs/agent/contracts/*.json 是「AI 插件开发手册」（docs/agent/）正文引用的 7 张

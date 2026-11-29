@@ -108,7 +108,7 @@ All AI coding agents (including Antigravity, CodeBuddy, Cursor, Claude Code, Cop
 > - Issue / PR 编号沿用 Gitee 形式：Issue 为 `I...` 字符串、PR 为 `!N` 整数。
 > - **Issue / PR 模板**：`.gitee/ISSUE_TEMPLATE/`（缺陷报告 / 功能建议，Gitee 原生 YAML 表单）与 `.gitee/PULL_REQUEST_TEMPLATE.zh-CN.md`（PR 正文骨架）；新开单、新提 PR 直接用模板。
 >
-> ⚠️ **CI 现状（合并前必读）**：Gitee 侧合并**不会**触发 GitHub Actions，Gitee 不执行 `.github/workflows` 下的工作流。已接入的 Gitee Go 流水线（`.workflow/`，PR 与 `main` 直推双触发）只覆盖**文档一致性**（`scripts/check-docs-toctree.py` + `audit-tools/run.sh`）——云端托管 runner 的 Python/Node 版本跑不了 `sphinx>=9` 与 Node 24 工具链，完整文档构建仍由 Read the Docs（`fail_on_warning`）与本地承担。因此**合并前的本地全套质量门禁（第 3 节）仍是完整构建、类型与测试的唯一防线**，缺一不可；不要因为「反正有 CI 跑」而跳过本地门禁。
+> ⚠️ **CI 现状（合并前必读）**：Gitee 侧合并**不会**触发 GitHub Actions，Gitee 不执行 `.github/workflows` 下的工作流。已接入的 Gitee Go 流水线（`.workflow/`，PR 与 `main` 直推双触发）只覆盖**文档一致性**（`scripts/check-docs-toctree.py` + `audit-tools/run.sh` + Node 步骤的 `scripts/check-doc-version.mjs`）——托管 runner 装不了 `sphinx>=9`，完整文档构建仍由 Read the Docs（`fail_on_warning`）与本地承担。因此**合并前的本地全套质量门禁（第 3 节）仍是完整构建、类型与测试的唯一防线**，缺一不可；不要因为「反正有 CI 跑」而跳过本地门禁。
 
 ### 1. Issue-First 驱动流程 (Issue-Driven Workflow)
 
