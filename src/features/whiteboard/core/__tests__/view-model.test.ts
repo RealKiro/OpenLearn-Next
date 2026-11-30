@@ -31,8 +31,9 @@ describe('resolveFullscreenView：全屏优先级矩阵', () => {
       browserId: string | null;
       browserRemote: boolean;
       nativeBrowser: boolean;
-      /** 铺满白板可见区域（纯本地） */
+      /** 铺满白板可见区域 */
       fillId?: string | null;
+      fillRemote?: boolean;
     };
   }> = [
     {
@@ -193,6 +194,47 @@ describe('resolveFullscreenView：全屏优先级矩阵', () => {
       },
     },
     {
+      name: '远程铺满白板 + 跟随 → 不可本地退出',
+      input: { followRemoteFullscreen: true, remoteFillElementId: 'rf1' },
+      expected: {
+        surface: 'fill',
+        boardId: null,
+        boardRemote: false,
+        browserId: null,
+        browserRemote: false,
+        nativeBrowser: true,
+        fillId: 'rf1',
+        fillRemote: true,
+      },
+    },
+    {
+      name: '远程铺满白板 + 不跟随 → 忽略远程',
+      input: { followRemoteFullscreen: false, remoteFillElementId: 'rf1', localFillElementId: 'f1' },
+      expected: {
+        surface: 'fill',
+        boardId: null,
+        boardRemote: false,
+        browserId: null,
+        browserRemote: false,
+        nativeBrowser: true,
+        fillId: 'f1',
+      },
+    },
+    {
+      name: '远程铺满白板压过本地铺满白板',
+      input: { followRemoteFullscreen: true, remoteFillElementId: 'rf1', localFillElementId: 'f1' },
+      expected: {
+        surface: 'fill',
+        boardId: null,
+        boardRemote: false,
+        browserId: null,
+        browserRemote: false,
+        nativeBrowser: true,
+        fillId: 'rf1',
+        fillRemote: true,
+      },
+    },
+    {
       name: '白板全屏压过铺满白板',
       input: { localBoardElementId: 'b1', localFillElementId: 'f1' },
       expected: {
@@ -250,9 +292,8 @@ describe('resolveFullscreenView：全屏优先级矩阵', () => {
     expect(view.browser.isRemote).toBe(expected.browserRemote);
     expect(view.browser.dismissible).toBe(!expected.browserRemote);
     expect(view.fill.elementId).toBe(expected.fillId ?? null);
-    // 铺满白板是纯本地视图，永不同步、永远可本地退出
-    expect(view.fill.isRemote).toBe(false);
-    expect(view.fill.dismissible).toBe(true);
+    expect(view.fill.isRemote).toBe(expected.fillRemote ?? false);
+    expect(view.fill.dismissible).toBe(!(expected.fillRemote ?? false));
     expect(view.nativeBrowserFullscreenEnabled).toBe(expected.nativeBrowser);
   });
 });

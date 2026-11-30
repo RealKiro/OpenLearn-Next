@@ -22,6 +22,7 @@ function buildTeacher(overrides: Partial<Parameters<typeof buildTeacherWhiteboar
     classId: 'c1',
     initialPage: 2,
     elements,
+    broadcastFillToStudents: false,
     onFullscreenSync: vi.fn(),
     activeSegmentId: 'seg-a',
     onSegmentSync: vi.fn(),
@@ -121,10 +122,16 @@ describe('宿主适配器的语义契约', () => {
     expect(props.userRole).toBe('teacher');
     expect(props.isEditMode).toBe(false);
     expect(props.broadcastFullscreen).toBe(true);
+    expect(props.broadcastFillToStudents).toBe(false);
     expect(props.fullscreenBroadcastClassId).toBe('c1');
     expect(props.hidePageBar).toBe(true);
     expect(props.followRemoteFullscreen).toBeUndefined();
     expect(props).not.toHaveProperty('readOnly');
+  });
+
+  it('教师课堂的铺满白板广播开关随专注锁定入参透传', () => {
+    expect(buildTeacher({ broadcastFillToStudents: false }).broadcastFillToStudents).toBe(false);
+    expect(buildTeacher({ broadcastFillToStudents: true }).broadcastFillToStudents).toBe(true);
   });
 
   it('学生课堂固定跟随远程全屏，readOnly 与锁定状态同步', () => {

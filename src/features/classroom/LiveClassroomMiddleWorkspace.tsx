@@ -36,6 +36,8 @@ export type LiveClassroomMiddleWorkspaceProps = LiveSubmissionsPanelProps & {
   onWhiteboardRefresh: () => void;
   whiteboardRef: RefObject<WhiteboardHandle | null>;
   restoredCurrentPage: number | undefined;
+  /** 专注锁定下教师铺满白板需同步给学生 */
+  broadcastFillToStudents: boolean;
   onFullscreenSync: NonNullable<LazyWhiteboardProps['onFullscreenSync']>;
   elements: LazyWhiteboardProps['elements'];
   activeSegmentId: string | null;
@@ -77,6 +79,7 @@ export function LiveClassroomMiddleWorkspace(props: LiveClassroomMiddleWorkspace
     onWhiteboardRefresh,
     whiteboardRef,
     restoredCurrentPage,
+    broadcastFillToStudents,
     onFullscreenSync,
     elements,
     activeSegmentId,
@@ -271,6 +274,7 @@ export function LiveClassroomMiddleWorkspace(props: LiveClassroomMiddleWorkspace
                       lessonId: selectedLesson,
                       classId: liveClassSelectedClassId,
                       initialPage: restoredCurrentPage,
+                      broadcastFillToStudents,
                       onFullscreenSync,
                       elements,
                       activeSegmentId,

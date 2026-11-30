@@ -53,7 +53,8 @@ import {
   type StackDirection,
 } from './utils/auto-tiling';
 import { parseElementData } from './utils/element-cache';
-import { resolveCanvasReadOnlyPolicy, resolveFullscreenView, resolveSegmentFollow } from './core/view-model';
+import { resolveCanvasReadOnlyPolicy, resolveSegmentFollow } from './core/view-model';
+import { useFullscreenPresenter } from './hooks/useFullscreenPresenter';
 import {
   filterCurrentPageElements,
   isElementDataVisibleOnPage,
@@ -70,7 +71,7 @@ import {
 import { computeContentBounds, resolveCanvasLayout, toCanvasPoint } from './utils/canvas-bounds';
 import { clampOverlayPosition, runScopedTransition } from './utils/modern-web-utils';
 import { measurePaddingBox, measureScrollbarThickness } from './utils/scrollbar-thickness';
-import { whiteboardViewStore, useWhiteboardViewStore } from '../../store/whiteboardViewStore';
+import { whiteboardViewStore } from '../../store/whiteboardViewStore';
 import { usePluginHostStore } from '../../plugin-host/plugin-host-store';
 import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
 import { themeManager } from './theme';
@@ -215,6 +216,11 @@ export interface InteractiveWhiteboardProps {
    */
   broadcastFullscreen?: boolean;
   /**
+   * 教师端（专注锁定下）：铺满白板时把视图广播给同课节学生端，
+   * 学生跟随且不可本地退出。非专注锁定时保持铺满白板为纯本地视图。
+   */
+  broadcastFillToStudents?: boolean;
+  /**
    * 教师端：广播的班级 id（`class-<id>` 房间）。带上后即使学生处于
    * 作业工作区（已 leave-lesson）或从学习面板直接打开作业也能收到同步。
    */
@@ -227,7 +233,7 @@ export interface InteractiveWhiteboardProps {
   /**
    * 白板全屏/最大化状态变化回调（通知外层容器，如 LiveClassroomView 跨窗口信道广播）
    */
-  onFullscreenSync?: (elementId: string | null) => void;
+  onFullscreenSync?: (elementId: string | null, mode?: 'board' | 'browser' | 'fill') => void;
   /** 是否隐藏画布内的白板分页大纲栏（例如已在外层备课边栏中独立渲染大纲） */
   hidePageBar?: boolean;
   /** 宿主注入到工具栏右侧的附加内容（如课堂倒计时）。 */
@@ -310,6 +316,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       studentId,
       studentName,
       broadcastFullscreen = false,
+      broadcastFillToStudents = false,
       fullscreenBroadcastClassId = null,
       followRemoteFullscreen = false,
       onFullscreenSync,
@@ -468,41 +475,59 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
     const [fullscreenElementId, setFullscreenElementId] = useState<string | null>(null);
     // 整个浏览器全屏（脱离白板 + 原生全屏）的本地状态
     const [localBrowserFullscreenElementId, setLocalBrowserFullscreenElementId] = useState<string | null>(null);
-    // 铺满白板可见区域（第三种全屏）：纯本地视图，不广播、不进入原生全屏
+    // 铺满白板可见区域（第三种全屏）：专注锁定下可广播同步，否则纯本地
     const [fillElementId, setFillElementId] = useState<string | null>(null);
 
-    // ── 教师端最大化视图 → 学生端同步 ────────────────────────────────────
-    // 远程状态放在 store 中（而非组件内），因为学生切到互动课件/作业标签页时
-    // 白板会卸载，组件内的状态会在切回时丢失。
-    const remoteFullscreenElementId = useWhiteboardViewStore((s) => s.remoteFullscreenElementId);
-    const remoteBrowserFullscreenElementId = useWhiteboardViewStore((s) => s.remoteBrowserFullscreenElementId);
-
-    // 全屏优先级统一由 view-model 决定：同级远程 > 本地，跨级 browser > board。
-    const fullscreenView = resolveFullscreenView({
+    // ── 教师端主导视图 → 学生端同步 ──────────────────────────────────────
+    // presenter 统一订阅三种远程状态并解析优先级（browser > board > fill，
+    // 同级远程优先）；消费方只读 surface / elementId / isRemote / dismissible。
+    const fullscreenView = useFullscreenPresenter({
       followRemoteFullscreen,
-      remoteBoardElementId: remoteFullscreenElementId,
       localBoardElementId: fullscreenElementId,
-      remoteBrowserElementId: remoteBrowserFullscreenElementId,
       localBrowserElementId: localBrowserFullscreenElementId,
       localFillElementId: fillElementId,
     });
     // 远程视图优先：教师正在展示组件时，学生本地的最大化不能覆盖它
     const isRemoteFullscreen = fullscreenView.board.isRemote;
     const effectiveFullscreenElementId = fullscreenView.board.elementId;
-    const isFullscreenDismissible = fullscreenView.board.dismissible;
 
-    // ── 整个浏览器全屏（与上面的「白板全屏」是两种能力）────────────────────
-    // 白板全屏：组件在画布内最大化，仍能看到白板周边。
-    // 浏览器全屏：组件脱离白板占满视口，并（教师端）进入浏览器原生全屏，用于投屏。
-    const isRemoteBrowserFullscreen = fullscreenView.browser.isRemote;
+    // 浏览器全屏：组件脱离白板占满视口，教师端同时进入原生全屏用于投屏
     const browserFullscreenElementId = fullscreenView.browser.elementId;
-    // 学生端跟随教师时同样不可本地退出：与白板全屏保持一致口径
-    const isBrowserFullscreenDismissible = fullscreenView.browser.dismissible;
 
-    // ── 铺满白板可见区域（第三种全屏）────────────────────────────────────
-    // 只在本地把组件铺到画布视口上：不脱离白板、不进入浏览器原生全屏，
-    // 也不参与教师广播 —— 教师和学生各自决定自己要看的视图。
+    // 铺满白板：专注锁定下教师广播该视图，学生端跟随且不可本地退出
     const filledElementId = fullscreenView.fill.elementId;
+
+    /**
+     * 铺满白板广播的单一出口。独立于 `onFullscreenSync`：
+     * 后者服务于教师本地状态与跨窗口同步，学生端 fill 由这条通道单独下发，
+     * 避免与 board/browser 的生命周期互相牵连。
+     */
+    const emitFillBroadcast = React.useCallback(
+      (elementId: string | null) => {
+        if (!broadcastFillToStudents || !socketRef.current) return;
+        socketRef.current.emit('teacher-broadcast-fullscreen', {
+          classId: fullscreenBroadcastClassId,
+          lessonId,
+          elementId,
+          mode: 'fill',
+        });
+      },
+      [broadcastFillToStudents, fullscreenBroadcastClassId, lessonId],
+    );
+    const setFill = React.useCallback(
+      (elementId: string | null) => {
+        setFillElementId(elementId);
+        emitFillBroadcast(elementId);
+      },
+      [emitFillBroadcast],
+    );
+
+    // `onFullscreenSync` 多为调用方内联传入，每次渲染都是新引用；放进 effect
+    // 依赖会导致父组件每次重渲染都拆解重跑、反复广播 null。只保留 ref 供回调读取。
+    const onFullscreenSyncRef = useRef(onFullscreenSync);
+    useEffect(() => {
+      onFullscreenSyncRef.current = onFullscreenSync;
+    }, [onFullscreenSync]);
 
     const browserFullscreen = useBrowserFullscreen({
       elementId: browserFullscreenElementId,
@@ -510,6 +535,8 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       enableNativeFullscreen: fullscreenView.nativeBrowserFullscreenEnabled,
       onChange: (id) => {
         setLocalBrowserFullscreenElementId(id);
+        // 跨窗口同步也带 mode，避免被 presence 默认归为 board
+        onFullscreenSyncRef.current?.(id, 'browser');
         // 广播给其他客户端：他们跟随「占满视口」，但不代其打开原生全屏
         if (broadcastFullscreen && socketRef.current) {
           socketRef.current.emit('teacher-broadcast-fullscreen', {
@@ -534,22 +561,11 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
      * null 表示退出最大化，学生端据此收起同步视图并恢复被中断的视图。
      * 同时投递到课节房间与班级房间，保证学生在任意视图下都能收到。
      */
-    /**
-     * `onFullscreenSync` 多为调用方内联传入（如 LiveClassroomView 的 inline arrow），
-     * 每次渲染都是新引用。若直接把它放进下面 cleanup effect 的依赖数组，effect 会在父组件
-     * **每次重渲染**时都拆解重跑，从而反复广播 `elementId: null`，把刚建立的最大化视图取消掉。
-     * 因此只保留在 ref 里供 cleanup 读取，依赖数组仅保留稳定基础值。
-     */
-    const onFullscreenSyncRef = useRef(onFullscreenSync);
-    useEffect(() => {
-      onFullscreenSyncRef.current = onFullscreenSync;
-    }, [onFullscreenSync]);
-
     const applyFullscreen = (elementId: string | null) => {
-      // 进入白板全屏时收起「铺满白板」：两种本地视图互斥，避免退出后旧视图残留。
-      if (elementId) setFillElementId(null);
+      // 进入白板全屏时收起「铺满白板」：两种视图互斥，教师端需广播 fill 退出
+      if (elementId && fillElementId) setFill(null);
       setFullscreenElementId(elementId);
-      onFullscreenSync?.(elementId);
+      onFullscreenSync?.(elementId, 'board');
       if (broadcastFullscreen && socketRef.current) {
         socketRef.current.emit('teacher-broadcast-fullscreen', {
           classId: fullscreenBroadcastClassId,
@@ -564,50 +580,66 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
      * 进入「铺满白板可见区域」。
      *
      * 与另外两种全屏互斥：先收起本地的白板全屏 / 浏览器全屏（教师端会一并广播退出），
-     * 避免退出填充后旧视图又冒出来。纯本地视图，不广播。
+     * 避免退出填充后旧视图又冒出来。专注锁定下广播给同课节学生端。
      */
     const openFill = (elementId: string) => {
       if (fullscreenElementId) applyFullscreen(null);
       if (localBrowserFullscreenElementId) void browserFullscreen.exit();
-      setFillElementId(elementId);
+      setFill(elementId);
     };
 
-    const closeFill = () => setFillElementId(null);
+    const closeFill = () => setFill(null);
+
+    // 换页时退出铺满：铺满的是「某一页的单个元素」，翻页后继续铺满旧页内容
+    // 会让教师/学生停留在上一页。本地换页与收到远程 page-change 都会改变
+    // currentPage，因此统一在此收敛，并借 setFill 广播给专注锁定下的学生端。
+    const fillPageRef = useRef(currentPage);
+    useEffect(() => {
+      if (fillPageRef.current === currentPage) return;
+      fillPageRef.current = currentPage;
+      if (fillElementId) setFill(null);
+    }, [currentPage, fillElementId, setFill]);
 
     // 浏览器全屏入口：先收起「铺满白板」，避免两种视图状态互相残留。
     const enterBrowserFullscreen = (elementId: string) => {
-      setFillElementId(null);
+      if (fillElementId) setFill(null);
       void browserFullscreen.enter(elementId);
     };
 
-    // 铺满白板的元素被删除 / 切换课节后不存在：本地静默退出，避免停留在空白视图。
+    // 铺满白板的元素被删除 / 切换课节后不存在：退出并广播，避免停留在空白视图。
     useEffect(() => {
       if (fillElementId && !safeElements.some((el) => el.id === fillElementId)) {
-        setFillElementId(null);
+        setFill(null);
       }
-    }, [fillElementId, safeElements]);
+    }, [fillElementId, safeElements, setFill]);
 
-    // 被更高优先级视图覆盖（如教师广播的白板 / 浏览器全屏）时丢弃本地 fill 状态，
-    // 否则教师退出后学生本地会突然冒出一个没人再要求的铺满视图。
+    // 被更高优先级视图覆盖（教师广播的白板/浏览器全屏、或远程 fill 到达）时
+    // 丢弃本地 fill 状态，否则退出后学生本地会突然冒出一个没人再要求的铺满视图。
     useEffect(() => {
       if (!fillElementId) return;
-      if (fullscreenView.surface === 'board' || fullscreenView.surface === 'browser') {
-        setFillElementId(null);
+      if (fullscreenView.surface === 'board' || fullscreenView.surface === 'browser' || fullscreenView.fill.isRemote) {
+        setFill(null);
       }
-    }, [fillElementId, fullscreenView.surface]);
+    }, [fillElementId, fullscreenView.surface, fullscreenView.fill.isRemote, setFill]);
 
     // 教师端离开白板（切中控台 Tab / 换课节 / 卸载）时解除学生端的最大化，
     // 否则学生将卡在一个无法自行退出的全屏视图里。
-    // 两种全屏分别广播：学生端状态独立，退出一种不应误清另一种。
+    // 三种全屏分别广播：学生端状态独立，退出一种不应误清另一种。
     useEffect(() => {
       if (!broadcastFullscreen) return;
       return () => {
-        onFullscreenSyncRef.current?.(null);
         const common = { classId: fullscreenBroadcastClassId, lessonId, elementId: null };
+        onFullscreenSyncRef.current?.(null, 'board');
+        onFullscreenSyncRef.current?.(null, 'browser');
+        if (broadcastFillToStudents) onFullscreenSyncRef.current?.(null, 'fill');
         socketRef.current?.emit('teacher-broadcast-fullscreen', { ...common, mode: 'board' });
         socketRef.current?.emit('teacher-broadcast-fullscreen', { ...common, mode: 'browser' });
+        // 专注锁定下的铺满白板也要收起；非锁定时本就没广播过，多一次 null 无害
+        if (broadcastFillToStudents) {
+          socketRef.current?.emit('teacher-broadcast-fullscreen', { ...common, mode: 'fill' });
+        }
       };
-    }, [broadcastFullscreen, fullscreenBroadcastClassId, lessonId]);
+    }, [broadcastFullscreen, broadcastFillToStudents, fullscreenBroadcastClassId, lessonId]);
 
     // 被最大化的元素从白板上消失了（被删除 / 切换课节后不存在）：
     // 收敛本地状态，并在教师端广播 null，避免学生被永久卡在不可退出的全屏里。
@@ -634,6 +666,21 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
         whiteboardViewStore.getState().clearRemoteFullscreen();
       }
     }, [fullscreenElementMissing, isRemoteFullscreen]);
+
+    // 远程铺满白板的元素缺失超过一个对账周期仍不出现：教师可能已删组件或换课节，
+    // 学生本地自动退出该视图（fill 不切换标签页，没有中断视图可恢复）。
+    const remoteFillMissing =
+      !!fullscreenView.fill.isRemote && !!filledElementId && !safeElements.some((el) => el.id === filledElementId);
+    useEffect(() => {
+      if (!remoteFillMissing || !filledElementId) return;
+      const target = filledElementId;
+      const timer = window.setTimeout(() => {
+        if (whiteboardViewStore.getState().remoteFillElementId === target) {
+          whiteboardViewStore.getState().setRemoteFillElementId(null);
+        }
+      }, 3000);
+      return () => window.clearTimeout(timer);
+    }, [remoteFillMissing, filledElementId]);
 
     useEffect(() => {
       if (!fullscreenElementMissing || isRemoteFullscreen) return;
@@ -4059,15 +4106,9 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
               >
                 <WhiteboardFullscreenOverlay
                   containerSize={containerSize}
-                  browserFullscreenElementId={browserFullscreenElementId}
-                  isRemoteBrowserFullscreen={isRemoteBrowserFullscreen}
-                  isBrowserFullscreenDismissible={isBrowserFullscreenDismissible}
+                  presenter={fullscreenView}
                   browserFullscreen={browserFullscreen}
-                  effectiveFullscreenElementId={effectiveFullscreenElementId}
-                  isRemoteFullscreen={isRemoteFullscreen}
-                  isFullscreenDismissible={isFullscreenDismissible}
                   applyFullscreen={applyFullscreen}
-                  fillElementId={filledElementId}
                   onCloseFill={closeFill}
                   viewportRef={containerRef}
                   safeElements={safeElements}

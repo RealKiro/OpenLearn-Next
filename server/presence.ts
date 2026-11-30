@@ -635,7 +635,12 @@ export function setupPresence({
 
     socket.on(
       'teacher-broadcast-fullscreen',
-      (data: { classId?: string | null; lessonId: string; elementId: string | null; mode?: 'board' | 'browser' }) => {
+      (data: {
+        classId?: string | null;
+        lessonId: string;
+        elementId: string | null;
+        mode?: 'board' | 'browser' | 'fill';
+      }) => {
         // SEC-AUTH: 仅教师或管理员可广播授课白板的最大化视图
         if (session && !isTeacherOrAdmin) {
           plog.warn(`[Presence Security] Unauthorized teacher-broadcast-fullscreen by ${session?.userId}`);
@@ -645,12 +650,17 @@ export function setupPresence({
         }
         if (!data?.lessonId) return;
 
-        // mode 区分「白板内最大化」与「整个浏览器全屏」：两者状态独立，
-        // 学生端需要分别记录，退出一种不应影响另一种。
+        // mode 区分「白板内最大化」「整个浏览器全屏」「铺满白板」：三者状态独立，
+        // 学生端分别记录，退出一种不应影响另一种。缺省/未知仍归 board，兼容旧客户端。
         const payload = {
           lessonId: data.lessonId,
           elementId: data.elementId ?? null,
-          mode: data.mode === 'browser' ? ('browser' as const) : ('board' as const),
+          mode:
+            data.mode === 'browser'
+              ? ('browser' as const)
+              : data.mode === 'fill'
+                ? ('fill' as const)
+                : ('board' as const),
         };
         // 投递到课节房间：学生正停留在该课节的任意标签页（白板/课件/作业）
         io.to(data.lessonId).emit(WHITEBOARD_FULLSCREEN_CHANGED, payload);

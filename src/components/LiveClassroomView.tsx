@@ -441,6 +441,10 @@ export function LiveClassroomView({
       fetchAttempts,
     });
 
+  // 专注锁定（full）下教师铺满白板才同步给学生；navigation 答题锁定保持本地视图。
+  // classLockMode 在无锁定学生时默认返回 'full'，必须与 isClassLocked 做与运算。
+  const broadcastFillToStudents = isClassLocked && classLockMode === 'full';
+
   const { syncChannelRef, isStudentWindowOpen, handleOpenStudentWindow, handleSyncShowcaseDiffToClass } =
     useLiveClassroomSyncBroadcast({
       selectedLesson,
@@ -458,9 +462,9 @@ export function LiveClassroomView({
     });
 
   const handleFullscreenSync = useCallback(
-    (elId: string | null) => {
+    (elId: string | null, mode: 'board' | 'browser' | 'fill' = 'board') => {
       setLiveClassFullscreenElementId(elId);
-      syncChannelRef.current?.broadcastFullscreen(elId, selectedLesson || undefined);
+      syncChannelRef.current?.broadcastFullscreen(elId, selectedLesson || undefined, mode);
     },
     [selectedLesson, syncChannelRef],
   );
@@ -1095,6 +1099,7 @@ export function LiveClassroomView({
         lessonId: selectedLesson,
         classId: liveClassSelectedClassId,
         initialPage: restoredCurrentPage,
+        broadcastFillToStudents,
         onFullscreenSync: handleFullscreenSync,
         elements,
         activeSegmentId,
@@ -1488,6 +1493,7 @@ export function LiveClassroomView({
           onWhiteboardRefresh: handleWhiteboardRefresh,
           whiteboardRef,
           restoredCurrentPage,
+          broadcastFillToStudents,
           onFullscreenSync: handleFullscreenSync,
           elements,
           activeSegmentId,

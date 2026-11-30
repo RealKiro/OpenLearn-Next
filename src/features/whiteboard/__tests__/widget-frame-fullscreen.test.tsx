@@ -92,6 +92,7 @@ afterEach(() => {
   vi.clearAllMocks();
   whiteboardViewStore.getState().setRemoteBrowserFullscreenElementId(null);
   whiteboardViewStore.getState().setRemoteFullscreenElementId(null);
+  whiteboardViewStore.getState().setRemoteFillElementId(null);
 });
 
 const dummyAdd = vi.fn(async () => {});
@@ -353,6 +354,53 @@ describe('铺满白板 · 贴合画布可见区域', () => {
 
       await act(async () => {
         fireEvent.click(screen.getByText('退出全屏'));
+      });
+      await act(async () => {});
+
+      expect(screen.queryByTestId('whiteboard-fill-overlay')).toBeNull();
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it('切换页面时退出铺满白板，避免停留在上一页', async () => {
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      top: 0,
+      left: 0,
+      width: 800,
+      height: 600,
+      right: 800,
+      bottom: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    try {
+      renderBoard({
+        elements: [
+          {
+            id: 'page-meta',
+            type: 'page_meta',
+            data: JSON.stringify({
+              pages: [
+                { id: 'p1', title: 'P1' },
+                { id: 'p2', title: 'P2' },
+              ],
+            }),
+          },
+          ...ELEMENTS,
+        ],
+      });
+      await act(async () => {});
+
+      await act(async () => {
+        fireEvent.click(getTitleBar().querySelector('[data-testid="widget-titlebar-fill-whiteboard"]') as HTMLElement);
+      });
+      expect(screen.getByTestId('whiteboard-fill-overlay')).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.click(screen.getAllByTitle('下一页')[0]);
       });
       await act(async () => {});
 

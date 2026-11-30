@@ -648,17 +648,22 @@ export function useClassroomSocket(options: UseClassroomSocketOptions) {
      */
     socket.on(
       'whiteboard-fullscreen-changed',
-      (data: { lessonId?: string; elementId?: string | null; mode?: 'board' | 'browser' }) => {
+      (data: { lessonId?: string; elementId?: string | null; mode?: 'board' | 'browser' | 'fill' }) => {
         if (activeRoleRef.current !== 'student') return;
         const targetLesson = data?.lessonId;
         const elementId = data?.elementId ?? null;
-        // 两种全屏独立记录：退出其中一种不应影响另一种
-        const isBrowserMode = data?.mode === 'browser';
+        // 三种全屏独立记录：退出其中一种不应影响另一种；缺省归 board 兼容旧服务端
+        const mode = data?.mode ?? 'board';
         const store = whiteboardViewStore.getState();
 
         if (!elementId) {
           // 教师退出该模式的全屏（或离开白板 / 元素被删 / 重连兜底）：原路返回
-          if (isBrowserMode) {
+          if (mode === 'fill') {
+            // 铺满白板不切换标签页、不改写作业上下文，没有可恢复的被打断视图
+            store.setRemoteFillElementId(null);
+            return;
+          }
+          if (mode === 'browser') {
             store.setRemoteBrowserFullscreenElementId(null);
             if (!store.remoteFullscreenElementId) restoreInterruptedView();
             return;
@@ -677,6 +682,13 @@ export function useClassroomSocket(options: UseClassroomSocketOptions) {
           viewStatus === 'lesson' ? selectedLessonRef.current === targetLesson : viewStatus === 'assignment';
         if (!isAttending) return;
 
+        if (mode === 'fill') {
+          // 铺满白板是白板画布内的叠加视图：只记录远程 id，
+          // 不捕获/恢复被中断的视图，不强制切回白板标签页
+          store.setRemoteFillElementId(elementId);
+          return;
+        }
+
         if (!store.remoteFullscreenElementId && !store.remoteBrowserFullscreenElementId) {
           interruptedViewRef.current = {
             viewStatus,
@@ -687,7 +699,7 @@ export function useClassroomSocket(options: UseClassroomSocketOptions) {
           };
         }
 
-        if (isBrowserMode) {
+        if (mode === 'browser') {
           // 学生端只跟随「占满视口」；浏览器原生全屏是本机权限/体验选择，不代其开启
           store.setRemoteBrowserFullscreenElementId(elementId);
         } else {
@@ -711,6 +723,9 @@ export function useClassroomSocket(options: UseClassroomSocketOptions) {
     socket.on('connect', () => {
       syncPresenceAndRooms();
       restoreInterruptedView();
+      // 断线期间教师可能删除了铺满的组件或退出铺满；fill 没有中断视图可恢复，
+      // 直接清空即可，避免学生重连后卡在同步铺满视图
+      whiteboardViewStore.getState().setRemoteFillElementId(null);
       // 教师端重连（或首次连上）时把本地当前环节重新广播一次：期间服务端可能
       // 保留着旧会话 / 上次演示的指针，学生会一直停在「请跟随课堂当前环节」。
       if (activeRoleRef.current === 'teacher' && selectedLessonRef.current && activeSegmentIdRef.current) {

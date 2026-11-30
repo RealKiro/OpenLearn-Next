@@ -45,7 +45,10 @@ export type ClassroomSyncMessage =
   | { type: 'TEACHER_SYNC_TIMER'; payload: { timeRemaining: number; isRunning: boolean; lessonId?: string | null } }
   | { type: 'TEACHER_BROADCAST_COUNTDOWN'; payload: ClassroomCountdownState }
   | { type: 'TEACHER_PING_STUDENT'; payload: { studentId: string; message?: string } }
-  | { type: 'TEACHER_BROADCAST_FULLSCREEN'; payload: { elementId: string | null; lessonId?: string } }
+  | {
+      type: 'TEACHER_BROADCAST_FULLSCREEN';
+      payload: { elementId: string | null; lessonId?: string; mode: 'board' | 'browser' | 'fill' };
+    }
   | {
       type: 'TEACHER_SHOWCASE_DIFF_SYNC';
       payload: {
@@ -258,12 +261,24 @@ export class ClassroomSyncChannel {
     }
   }
 
-  public broadcastFullscreen(elementId: string | null, lessonId?: string): void {
+  public broadcastFullscreen(
+    elementId: string | null,
+    lessonId?: string,
+    mode: 'board' | 'browser' | 'fill' = 'board',
+  ): void {
     const targetLesson = lessonId || this.lessonId || undefined;
-    this.postMessage({ type: 'TEACHER_BROADCAST_FULLSCREEN', payload: { elementId, lessonId: targetLesson } });
+    this.postMessage({
+      type: 'TEACHER_BROADCAST_FULLSCREEN',
+      payload: { elementId, lessonId: targetLesson, mode },
+    });
     const socket = getOptionalSocket();
     if (socket && targetLesson) {
-      socket.emit('teacher-broadcast-fullscreen', { elementId, lessonId: targetLesson, classId: this.classId });
+      socket.emit('teacher-broadcast-fullscreen', {
+        elementId,
+        lessonId: targetLesson,
+        classId: this.classId,
+        mode,
+      });
     }
   }
 
