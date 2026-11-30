@@ -54,6 +54,7 @@ describe('PreClassReadyView 班级上课临时密码与第三方插件扩展槽'
         isClassLocked={false}
         onToggleClassLock={vi.fn()}
         onStartClass={vi.fn()}
+        onBackToPortal={vi.fn()}
         onOpenStudentWindow={vi.fn()}
         isStudentWindowOpen={false}
         addToast={vi.fn()}
@@ -128,6 +129,7 @@ describe('PreClassReadyView 班级上课临时密码与第三方插件扩展槽'
         isClassLocked={false}
         onToggleClassLock={vi.fn()}
         onStartClass={vi.fn()}
+        onBackToPortal={vi.fn()}
         onOpenStudentWindow={vi.fn()}
         isStudentWindowOpen={false}
         addToast={addToast}

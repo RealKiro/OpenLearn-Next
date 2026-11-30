@@ -43,6 +43,7 @@ describe('Classroom Workflow Stage Specific Views', () => {
           isClassLocked={false}
           onToggleClassLock={onToggleClassLock}
           onStartClass={onStartClass}
+          onBackToPortal={vi.fn()}
           onPingStudent={vi.fn()}
           onOpenStudentWindow={vi.fn()}
           isStudentWindowOpen={false}
@@ -80,6 +81,34 @@ describe('Classroom Workflow Stage Specific Views', () => {
       expect(onBroadcastNotice).toHaveBeenCalledWith(expect.stringContaining('请大家翻到课本对应章节'));
     });
 
+    it('renders a back-to-portal button that calls onBackToPortal', () => {
+      const onBackToPortal = vi.fn();
+      render(
+        <PreClassReadyView
+          selectedLesson="lesson-101"
+          lessonTitle="Introduction to Physics"
+          selectedClassId="class-1"
+          className="Grade 8 Class A"
+          students={mockStudents}
+          onlineStudentIds={[]}
+          timelineSegments={mockTimelineSegments}
+          lang="zh"
+          isClassLocked={false}
+          onToggleClassLock={vi.fn()}
+          onStartClass={vi.fn()}
+          onBackToPortal={onBackToPortal}
+          onOpenStudentWindow={vi.fn()}
+          isStudentWindowOpen={false}
+          addToast={vi.fn()}
+        />,
+      );
+
+      const backBtn = screen.getByRole('button', { name: '返回上课门户' });
+      expect(backBtn).toBeDefined();
+      fireEvent.click(backBtn);
+      expect(onBackToPortal).toHaveBeenCalledTimes(1);
+    });
+
     it('字符串时长与缺失时长不渲染 NaN', () => {
       render(
         <PreClassReadyView
@@ -99,6 +128,7 @@ describe('Classroom Workflow Stage Specific Views', () => {
           isClassLocked={false}
           onToggleClassLock={vi.fn()}
           onStartClass={vi.fn()}
+          onBackToPortal={vi.fn()}
           onPingStudent={vi.fn()}
           onOpenStudentWindow={vi.fn()}
           isStudentWindowOpen={false}

@@ -551,9 +551,13 @@ export function ClassroomHome({
                           className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
                           title={zh ? '填入课程与班级' : 'Fill course and class'}
                         >
-                          <span className="text-2xs font-mono font-bold text-primary-theme bg-primary-theme-light border border-primary-theme/30 rounded-lg px-2 py-1 shrink-0 min-w-[74px] text-center">
-                            {item.time_slot || (zh ? '未定' : 'TBD')}
-                          </span>
+                          {item.time_slot && (
+                            <span className="inline-flex items-center gap-1 text-2xs font-mono font-bold text-primary-theme bg-primary-theme-light border border-primary-theme/30 rounded-lg px-2 py-1 shrink-0 whitespace-nowrap">
+                              <Clock size={11} aria-hidden="true" />
+                              <span>{zh ? '上课时间' : 'Class time'}</span>
+                              <span>{item.time_slot}</span>
+                            </span>
+                          )}
                           <span className="min-w-0 flex-1 text-xs font-bold text-main truncate">
                             {item.lesson_title}
                           </span>

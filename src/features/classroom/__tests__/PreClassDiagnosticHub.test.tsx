@@ -187,6 +187,7 @@ describe('PreClassDiagnosticHub & Pre-Class Enhancements', () => {
           isClassLocked={false}
           onToggleClassLock={vi.fn()}
           onStartClass={vi.fn()}
+          onBackToPortal={vi.fn()}
           onOpenStudentWindow={vi.fn()}
           isStudentWindowOpen={false}
           addToast={vi.fn()}

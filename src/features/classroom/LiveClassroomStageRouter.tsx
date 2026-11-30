@@ -12,7 +12,7 @@ type StudentMonitorProps = ComponentProps<typeof LiveStudentMonitorPanel>;
 type TimelineSidebarProps = ComponentProps<typeof ClassroomTimelineSidebar>;
 
 type PreClassReadyViewInjected =
-  'selectedLesson' | 'lessonTitle' | 'isClassLocked' | 'onToggleClassLock' | 'onStartClass';
+  'selectedLesson' | 'lessonTitle' | 'isClassLocked' | 'onToggleClassLock' | 'onStartClass' | 'onBackToPortal';
 type PostClassWrapupViewInjected = 'selectedLesson' | 'lessonTitle' | 'onAdvanceToReport' | 'onReturnToTeaching';
 type ClassroomBriefingViewInjected =
   'selectedLesson' | 'lessonTitle' | 'onReturnToTeaching' | 'onReturnToPreClass' | 'onArchived';
@@ -27,6 +27,7 @@ export function LiveClassroomStageRouter({
   isLeftSidebarCollapsed,
   onToggleClassLock,
   onStageChange,
+  onBackToPortal,
   onClassArchived,
   preClassProps,
   wrapUpProps,
@@ -44,6 +45,8 @@ export function LiveClassroomStageRouter({
   isLeftSidebarCollapsed: boolean;
   onToggleClassLock: () => void;
   onStageChange: (stage: string) => void;
+  /** 课前检查页返回起始门户（不归档，会话仍可继续）。 */
+  onBackToPortal: () => void;
   /** 归档并结束课堂后回到起始门户。 */
   onClassArchived: () => void;
   preClassProps: Omit<ComponentProps<typeof PreClassReadyView>, PreClassReadyViewInjected>;
@@ -81,6 +84,7 @@ export function LiveClassroomStageRouter({
         isClassLocked={isClassLocked}
         onToggleClassLock={onToggleClassLock}
         onStartClass={() => onStageChange('IN_CLASS_TEACHING')}
+        onBackToPortal={onBackToPortal}
       />
     );
   }

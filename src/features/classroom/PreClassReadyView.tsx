@@ -21,6 +21,7 @@ import {
   Timer,
   Save,
   X,
+  ArrowLeft,
 } from 'lucide-react';
 import type { StudentType } from '../../types/app';
 import { PreClassDiagnosticHub } from './PreClassDiagnosticHub';
@@ -40,6 +41,8 @@ export interface PreClassReadyViewProps {
   isClassLocked: boolean;
   onToggleClassLock: () => void;
   onStartClass: () => void;
+  /** 返回上课门户（起始门户）。课前会话保持未归档，可在门户中继续上课。 */
+  onBackToPortal: () => void;
   onPingStudent?: (studentId: string, message?: string) => void;
   onOpenStudentWindow: () => void;
   isStudentWindowOpen: boolean;
@@ -60,6 +63,7 @@ export function PreClassReadyView({
   isClassLocked: _isClassLocked,
   onToggleClassLock: _onToggleClassLock,
   onStartClass,
+  onBackToPortal,
   onPingStudent,
   onOpenStudentWindow: _onOpenStudentWindow,
   isStudentWindowOpen: _isStudentWindowOpen,
@@ -354,6 +358,17 @@ export function PreClassReadyView({
 
         {/* Action Controls: Focused Hero Actions (No duplicated global controls) */}
         <div className="flex items-center gap-2.5 flex-wrap w-full md:w-auto justify-end">
+          {/* Back to the teaching portal; the pre-class session stays resumable. */}
+          <button
+            id="pre-class-back-to-portal-btn"
+            type="button"
+            onClick={onBackToPortal}
+            className="px-3.5 py-2.5 text-xs font-bold rounded-xl border border-theme bg-surface hover:bg-surface-secondary text-muted hover:text-main transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs"
+          >
+            <ArrowLeft size={14} aria-hidden="true" />
+            <span>{lang === 'zh' ? '返回上课门户' : 'Back to Portal'}</span>
+          </button>
+
           {/* Pre-flight Environmental Healthcheck Button */}
           <button
             id="pre-class-healthcheck-btn"

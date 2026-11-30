@@ -736,6 +736,16 @@ export function LiveClassroomView({
     setShowEntryPortal(false);
   };
 
+  /** 课前检查页「返回上课门户」：回到起始门户，但保留未归档会话供首页继续上课。 */
+  const handleBackToPortalFromPreClass = () => {
+    userReturnedToPortalRef.current = true;
+    enteredClassroomRef.current = false;
+    rememberActiveLesson(null);
+    setEntryDecisionReady(true);
+    setShowSessionManager(false);
+    setShowEntryPortal(true);
+  };
+
   /** 归档并结束课堂：清掉当前会话状态并回到起始门户，避免停留在学情简报页。 */
   const handleClassArchived = () => {
     viewingSpecificReportRef.current = null;
@@ -1424,6 +1434,7 @@ export function LiveClassroomView({
         isLeftSidebarCollapsed={isLeftSidebarCollapsed}
         onToggleClassLock={() => handleToggleClassLock(!isClassLocked)}
         onStageChange={handleStageChange}
+        onBackToPortal={handleBackToPortalFromPreClass}
         onClassArchived={handleClassArchived}
         preClassProps={preClassData}
         wrapUpProps={{
