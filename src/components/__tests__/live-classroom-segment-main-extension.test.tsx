@@ -236,4 +236,64 @@ describe('LiveClassroomView - classroom.active_segment.main extension slot', () 
     expect(await screen.findByTestId('classroom-active-segment-main-container')).toBeTruthy();
     expect(screen.queryByTestId('classroom-toolbar-setup-dialog')).toBeNull();
   });
+
+  it('学案课手动切到提交/成绩/榜单页后，依赖刷新不会闪退回环节工作区', async () => {
+    usePluginHostStore.getState().registerExtensionPoint('classroom.active_segment.main', {
+      id: 'xuean-primary-main',
+      label: '学案主工作区',
+      pluginId: 'prov-physics-lab',
+      component: createLazyComponent(() => <div data-testid="mock-xuean-preview-workspace" />),
+      slotProps: { primary: true, targetType: 'xuean' },
+    });
+    setModePacksEnabledForTests(true);
+
+    const host = new FrontendPluginHost();
+    const xueanValue = {
+      ...baseProps,
+      lessons: [
+        {
+          id: 'lesson-101',
+          title: '学案课',
+          timeline: JSON.stringify([{ id: 'seg-1', title: '预习', type: 'xuean:preview' }]),
+        },
+      ],
+      timelineSegments: [{ id: 'seg-1', title: '预习', type: 'xuean:preview' }],
+      activeSegmentId: 'seg-1',
+    } as unknown as AppDataValue;
+
+    const { rerender } = render(
+      <PluginHostProvider host={host}>
+        <AppDataProvider value={xueanValue}>
+          <LiveClassroomView initialPortalOpen={false} />
+        </AppDataProvider>
+      </PluginHostProvider>,
+    );
+
+    // 首屏落在学案「预习」环节工作区（primary 扩展自动接管）。
+    expect(await screen.findByTestId('mock-xuean-preview-workspace')).toBeTruthy();
+
+    // 教师手动点开「学生提交数据」页。
+    fireEvent.click(screen.getByText(/学生提交数据/));
+    await waitFor(() => {
+      expect(screen.queryAllByText(/提交数据|录入成绩|正在加载学生提交数据/).length).toBeGreaterThan(0);
+    });
+    expect(screen.queryByTestId('mock-xuean-preview-workspace')).toBeNull();
+
+    // 模拟轮询/广播带来的依赖刷新（新数组引用，内容不变）——不得闪退回预习工作区。
+    rerender(
+      <PluginHostProvider host={host}>
+        <AppDataProvider
+          value={
+            { ...xueanValue, timelineSegments: [{ id: 'seg-1', title: '预习', type: 'xuean:preview' }] } as AppDataValue
+          }
+        >
+          <LiveClassroomView initialPortalOpen={false} />
+        </AppDataProvider>
+      </PluginHostProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.queryByTestId('mock-xuean-preview-workspace')).toBeNull();
+    });
+    expect(screen.queryAllByText(/提交数据|录入成绩|正在加载学生提交数据/).length).toBeGreaterThan(0);
+  });
 });

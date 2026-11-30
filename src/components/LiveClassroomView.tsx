@@ -19,7 +19,7 @@ import {
   isXueanLessonForClassroom,
   shouldAutoSelectSegmentMain,
 } from '../features/classroom/mode-pack/initialMiddleTab';
-import { getOptionalSocket, onSocketInstance } from '../services/socket-service';
+import { onSocketInstance } from '../services/socket-service';
 import { buildShowcaseDiffCandidateWorks } from '../features/classroom/showcase-diff/build-diff-works';
 import { useErrorStore } from '../store/errorStore';
 import { ClassroomInteractiveCockpit } from '../features/classroom/ClassroomInteractiveCockpit';
@@ -281,7 +281,6 @@ export function LiveClassroomView({
   const [isShowcaseDiffOpen, setIsShowcaseDiffOpen] = useState(false);
   const [isMacroRunnerOpen, setIsMacroRunnerOpen] = useState(false);
   const [isHardwareSettingsOpen, setIsHardwareSettingsOpen] = useState(false);
-  const [isSocketConnected, setIsSocketConnected] = useState<boolean>(() => Boolean(getOptionalSocket()?.connected));
   /** 真实开课时间（来自 classroom_sessions.started_at），用于计算已用时长 */
   const [sessionStartedAt, setSessionStartedAt] = useState<number | null>(null);
   /**
@@ -918,29 +917,6 @@ export function LiveClassroomView({
     [selectedLesson, notifyWhiteboardSaveFailure, fetchElements],
   );
 
-  // 订阅真实 Socket.IO 连接态，驱动顶部「Live Broadcaster」状态指示灯
-  useEffect(() => {
-    let cleanupListeners: (() => void) | null = null;
-    const offReady = onSocketInstance((socket) => {
-      cleanupListeners?.();
-      setIsSocketConnected(Boolean(socket.connected));
-      const handleConnect = () => setIsSocketConnected(true);
-      const handleDisconnect = () => setIsSocketConnected(false);
-      socket.on('connect', handleConnect);
-      socket.on('disconnect', handleDisconnect);
-      socket.on('connect_error', handleDisconnect);
-      cleanupListeners = () => {
-        socket.off('connect', handleConnect);
-        socket.off('disconnect', handleDisconnect);
-        socket.off('connect_error', handleDisconnect);
-      };
-    });
-    return () => {
-      offReady();
-      cleanupListeners?.();
-    };
-  }, []);
-
   const showcaseCandidateWorks = useMemo(
     () => buildShowcaseDiffCandidateWorks(showcaseWorks, attempts, students),
     [showcaseWorks, attempts, students],
@@ -958,8 +934,13 @@ export function LiveClassroomView({
   // 最小授课壳：若当前环节命中一个声明 primary:true 的工作区扩展（如"学案模式"），
   // 自动切到环节工作区 tab，使该模式真正接管课中主视图而非停留在白板。
   // 未声明 primary 的扩展保持旧行为（教师手动点 tab）。
+  // 只在本课节+本环节首次命中时自动切换一次：轮询/广播导致的依赖刷新不得把教师
+  // 手动点开的「学生提交数据 / 作业成绩评定 / 随堂测验榜」页闪退回「预习」工作区。
+  const autoPrimarySegmentTabRef = useRef<string | null>(null);
   useEffect(() => {
     if (!activeSegmentId || classroomStage !== 'IN_CLASS_TEACHING' || !host) return;
+    const guardKey = `${selectedLesson ?? ''}:${activeSegmentId}`;
+    if (autoPrimarySegmentTabRef.current === guardKey) return;
     const seg = timelineSegments.find((s) => s.id === activeSegmentId) as { type?: string } | undefined;
     const segmentType = isModePacksEnabled() ? normalizeSegmentType(seg?.type) : seg?.type;
     if (!segmentType) return;
@@ -977,8 +958,11 @@ export function LiveClassroomView({
         )
       );
     });
-    if (primary) setMiddleTab('segment_main');
-  }, [activeSegmentId, classroomStage, timelineSegments, host]);
+    if (primary) {
+      autoPrimarySegmentTabRef.current = guardKey;
+      setMiddleTab('segment_main');
+    }
+  }, [activeSegmentId, classroomStage, timelineSegments, host, selectedLesson]);
 
   // 服务端课堂动态流（classroom_feed 落库后广播）：实时追加，与本地事件同池渲染。
   useEffect(() => {
@@ -1497,7 +1481,6 @@ export function LiveClassroomView({
           hasSegmentMainExtension,
           currentActiveSegment,
           studentErrors,
-          isSocketConnected,
           onFinishTeaching: () => handleStageChange('WRAP_UP_EXIT_TICKET'),
           teacherWhiteboardBridge,
           liveClassSelectedClassId,
