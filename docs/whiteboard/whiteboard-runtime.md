@@ -18,7 +18,7 @@ InteractiveWhiteboard.tsx (主组件)
 │   ├── WhiteboardPageBar.tsx        # 底部页面切换 & 缩略图抽屉
 │   ├── WhiteboardDialog.tsx         # 通用弹窗
 │   ├── WhiteboardPropertiesSidebar.tsx  # 右侧属性编辑器
-│   └── WhiteboardFullscreenOverlay.tsx  # 白板 / 浏览器全屏覆盖层
+│   └── WhiteboardFullscreenOverlay.tsx  # 白板 / 铺满白板 / 浏览器全屏覆盖层
 ├── widgets/
 │   ├── WidgetFrame.tsx              # 统一窗口框架（标题栏 / 最小化 / 全屏 / 删除）
 │   ├── PluginCardRenderer.tsx       # 插件白板组件渲染器
@@ -95,6 +95,16 @@ fullscreenRendererRegistry.register(type, (props) => <JSX />, pluginId);
 > `getEffectiveRenderer` 只接受**带 `pluginId` 的插件注册**或 `registerHostBuiltin` 标记的条目；无 `pluginId` 的 `register` 调用**不生效**（`InteractiveWhiteboard.tsx` 目前只用 `registerHostBuiltin('quiz', QuizFullscreenView)` 标记了一个宿主内置渲染器）。这是为避免「逐类型手写的第二套实现」与画布内真实组件漂移而设。
 
 全屏 overlay 通过 `createPortal` 渲染到 `document.body`，`fixed` 定位覆盖整个浏览器视口。默认渲染器按 `PRIORITY_FIELDS` 优先级自动识别：`text → markdown → code → question（需同时有 options）→ equation → url → src → coursewareUuid`，全部未命中则回落 JSON 预览。
+
+组件标题栏提供三种全屏，优先级由 `core/view-model.ts` 的 `resolveFullscreenView` 统一决定（`browser > board > fill`）：
+
+| 模式                  | 呈现范围                                                                   | 原生全屏       | 教师广播     | 入口                  |
+| --------------------- | -------------------------------------------------------------------------- | -------------- | ------------ | --------------------- |
+| 白板全屏（board）     | 浏览器视口（半透明遮罩 + 居中面板）                                        | 否             | 是           | `onMaximize`          |
+| 铺满白板（fill）      | 画布视口矩形（`WhiteboardFullscreenOverlay` 实测 `getBoundingClientRect`） | 否             | 否（纯本地） | `onFillWhiteboard`    |
+| 浏览器全屏（browser） | 整个浏览器视口                                                             | 是（仅控制端） | 是           | `onBrowserFullscreen` |
+
+`FullscreenOverlay` 的 `bounds` 属性用于 fill：传入画布视口矩形后覆盖层贴合该矩形且不加内边距；省略时保持 board 的既有外观。
 
 `updateData(partial)` 立即触发布局态更新 + 持久化到后端。通用属性（x/y/宽/高）和删除按钮由平台统一管理，插件编辑器接管剩余区域。
 

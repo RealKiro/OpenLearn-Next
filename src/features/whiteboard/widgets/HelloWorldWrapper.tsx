@@ -21,6 +21,7 @@ export function HelloWorldWrapper({
   onMinimize,
   onRestore,
   onMaximize,
+  onFillWhiteboard,
 }: {
   elementId: string;
   data: any;
@@ -38,6 +39,8 @@ export function HelloWorldWrapper({
   hidden?: boolean;
   /** 进入「整个浏览器全屏」（宿主注入） */
   onBrowserFullscreen?: () => void;
+  /** 铺满白板可见区域（宿主注入） */
+  onFillWhiteboard?: () => void;
   isPropertiesOpen?: boolean;
   onOpenProperties?: () => void;
   onMinimize?: () => void;
@@ -90,6 +93,7 @@ export function HelloWorldWrapper({
         onMinimize={onMinimize}
         onRestore={onRestore}
         onMaximize={onMaximize}
+        onFillWhiteboard={onFillWhiteboard}
         onDelete={onDelete}
       />
       {!isMinimized && (

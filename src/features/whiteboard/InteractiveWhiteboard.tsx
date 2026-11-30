@@ -450,6 +450,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
         setCurrentDrawing(null);
         setIsDrawing(false);
         setFullscreenElementId(null);
+        setFillElementId(null);
       }
     }, [readOnly]);
 
@@ -467,6 +468,8 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
     const [fullscreenElementId, setFullscreenElementId] = useState<string | null>(null);
     // 整个浏览器全屏（脱离白板 + 原生全屏）的本地状态
     const [localBrowserFullscreenElementId, setLocalBrowserFullscreenElementId] = useState<string | null>(null);
+    // 铺满白板可见区域（第三种全屏）：纯本地视图，不广播、不进入原生全屏
+    const [fillElementId, setFillElementId] = useState<string | null>(null);
 
     // ── 教师端最大化视图 → 学生端同步 ────────────────────────────────────
     // 远程状态放在 store 中（而非组件内），因为学生切到互动课件/作业标签页时
@@ -481,6 +484,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       localBoardElementId: fullscreenElementId,
       remoteBrowserElementId: remoteBrowserFullscreenElementId,
       localBrowserElementId: localBrowserFullscreenElementId,
+      localFillElementId: fillElementId,
     });
     // 远程视图优先：教师正在展示组件时，学生本地的最大化不能覆盖它
     const isRemoteFullscreen = fullscreenView.board.isRemote;
@@ -494,6 +498,11 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
     const browserFullscreenElementId = fullscreenView.browser.elementId;
     // 学生端跟随教师时同样不可本地退出：与白板全屏保持一致口径
     const isBrowserFullscreenDismissible = fullscreenView.browser.dismissible;
+
+    // ── 铺满白板可见区域（第三种全屏）────────────────────────────────────
+    // 只在本地把组件铺到画布视口上：不脱离白板、不进入浏览器原生全屏，
+    // 也不参与教师广播 —— 教师和学生各自决定自己要看的视图。
+    const filledElementId = fullscreenView.fill.elementId;
 
     const browserFullscreen = useBrowserFullscreen({
       elementId: browserFullscreenElementId,
@@ -537,6 +546,8 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
     }, [onFullscreenSync]);
 
     const applyFullscreen = (elementId: string | null) => {
+      // 进入白板全屏时收起「铺满白板」：两种本地视图互斥，避免退出后旧视图残留。
+      if (elementId) setFillElementId(null);
       setFullscreenElementId(elementId);
       onFullscreenSync?.(elementId);
       if (broadcastFullscreen && socketRef.current) {
@@ -548,6 +559,42 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
         });
       }
     };
+
+    /**
+     * 进入「铺满白板可见区域」。
+     *
+     * 与另外两种全屏互斥：先收起本地的白板全屏 / 浏览器全屏（教师端会一并广播退出），
+     * 避免退出填充后旧视图又冒出来。纯本地视图，不广播。
+     */
+    const openFill = (elementId: string) => {
+      if (fullscreenElementId) applyFullscreen(null);
+      if (localBrowserFullscreenElementId) void browserFullscreen.exit();
+      setFillElementId(elementId);
+    };
+
+    const closeFill = () => setFillElementId(null);
+
+    // 浏览器全屏入口：先收起「铺满白板」，避免两种视图状态互相残留。
+    const enterBrowserFullscreen = (elementId: string) => {
+      setFillElementId(null);
+      void browserFullscreen.enter(elementId);
+    };
+
+    // 铺满白板的元素被删除 / 切换课节后不存在：本地静默退出，避免停留在空白视图。
+    useEffect(() => {
+      if (fillElementId && !safeElements.some((el) => el.id === fillElementId)) {
+        setFillElementId(null);
+      }
+    }, [fillElementId, safeElements]);
+
+    // 被更高优先级视图覆盖（如教师广播的白板 / 浏览器全屏）时丢弃本地 fill 状态，
+    // 否则教师退出后学生本地会突然冒出一个没人再要求的铺满视图。
+    useEffect(() => {
+      if (!fillElementId) return;
+      if (fullscreenView.surface === 'board' || fullscreenView.surface === 'browser') {
+        setFillElementId(null);
+      }
+    }, [fillElementId, fullscreenView.surface]);
 
     // 教师端离开白板（切中控台 Tab / 换课节 / 卸载）时解除学生端的最大化，
     // 否则学生将卡在一个无法自行退出的全屏视图里。
@@ -2254,8 +2301,10 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
             }
           },
           onMaximize: () => applyFullscreen(el.id),
+          // 铺满白板可见区域：宿主统一注入，组件内容无需任何实现
+          onFillWhiteboard: () => openFill(el.id),
           // 整个浏览器全屏：宿主统一注入，组件内容无需任何实现
-          onBrowserFullscreen: () => void browserFullscreen.enter(el.id),
+          onBrowserFullscreen: () => enterBrowserFullscreen(el.id),
           onDelete: () => handleElementDelete(el.id),
         });
 
@@ -2665,7 +2714,8 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
                       'indigo',
                     )}
                     onMaximize={() => applyFullscreen(el.id)}
-                    onBrowserFullscreen={() => void browserFullscreen.enter(el.id)}
+                    onFillWhiteboard={() => openFill(el.id)}
+                    onBrowserFullscreen={() => enterBrowserFullscreen(el.id)}
                   />
                   {!data.isMinimized && (
                     <div className="p-4 text-center flex-1 overflow-y-auto flex flex-col justify-between min-h-0">
@@ -3184,7 +3234,8 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
                       }
                     }}
                     onMaximize={() => applyFullscreen(el.id)}
-                    onBrowserFullscreen={() => void browserFullscreen.enter(el.id)}
+                    onFillWhiteboard={() => openFill(el.id)}
+                    onBrowserFullscreen={() => enterBrowserFullscreen(el.id)}
                     onElementUpdate={
                       onElementUpdate
                         ? async (id, d) => {
@@ -3296,7 +3347,8 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
                       }
                     }}
                     onMaximize={() => applyFullscreen(el.id)}
-                    onBrowserFullscreen={() => void browserFullscreen.enter(el.id)}
+                    onFillWhiteboard={() => openFill(el.id)}
+                    onBrowserFullscreen={() => enterBrowserFullscreen(el.id)}
                     onElementUpdate={
                       onElementUpdate
                         ? async (id, d) => {
@@ -3991,7 +4043,8 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
                 isVisible={
                   filterCurrentPageElements(safeElements, currentPage, pages, activeSegmentId).length === 0 &&
                   !effectiveFullscreenElementId &&
-                  !browserFullscreenElementId
+                  !browserFullscreenElementId &&
+                  !filledElementId
                 }
               />
 
@@ -4014,6 +4067,9 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
                   isRemoteFullscreen={isRemoteFullscreen}
                   isFullscreenDismissible={isFullscreenDismissible}
                   applyFullscreen={applyFullscreen}
+                  fillElementId={filledElementId}
+                  onCloseFill={closeFill}
+                  viewportRef={containerRef}
                   safeElements={safeElements}
                   lessonId={lessonId}
                   readOnly={readOnly}

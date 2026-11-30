@@ -61,6 +61,8 @@ export interface RollCallWrapperProps {
   onMinimize?: () => void;
   onRestore?: () => void;
   onMaximize?: () => void;
+  /** 铺满白板可见区域（宿主注入） */
+  onFillWhiteboard?: () => void;
 }
 
 export function RollCallWrapper({
@@ -84,6 +86,7 @@ export function RollCallWrapper({
   onMinimize,
   onRestore,
   onMaximize,
+  onFillWhiteboard,
 }: RollCallWrapperProps) {
   const classes = useAppStore((s) => s.classes) || [];
   const onlineStudentIds = useAppStore((s) => s.onlineStudentIds);
@@ -432,6 +435,7 @@ export function RollCallWrapper({
         onMinimize={onMinimize}
         onRestore={onRestore}
         onMaximize={onMaximize}
+        onFillWhiteboard={onFillWhiteboard}
         onDelete={onDelete}
         extraActions={
           classes.length > 1 && canEvaluate ? (
