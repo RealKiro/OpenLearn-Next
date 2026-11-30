@@ -1,5 +1,5 @@
 import React, { useEffect, type ComponentProps, type RefObject } from 'react';
-import { Presentation, ChevronRight, Activity, AlertTriangle, Trophy, Sparkles } from 'lucide-react';
+import { Presentation, ChevronRight, AlertTriangle, Trophy, Sparkles } from 'lucide-react';
 import { LazyWhiteboard } from '../../components/LazyWhiteboard';
 import { buildTeacherWhiteboardHostProps } from '../whiteboard/host/whiteboard-host-contract';
 import type { WhiteboardHandle } from '../whiteboard/InteractiveWhiteboard';
@@ -30,7 +30,6 @@ export type LiveClassroomMiddleWorkspaceProps = LiveSubmissionsPanelProps & {
   hasSegmentMainExtension: boolean;
   currentActiveSegment: { id: string; title?: string; type?: string } | undefined;
   studentErrors: { studentId?: string }[];
-  isSocketConnected: boolean;
   onFinishTeaching: () => void;
   teacherWhiteboardBridge: WhiteboardHostBridgeValue;
   segmentMainFlowController: ClassroomFlowController;
@@ -71,7 +70,6 @@ export function LiveClassroomMiddleWorkspace(props: LiveClassroomMiddleWorkspace
     hasSegmentMainExtension,
     currentActiveSegment,
     studentErrors,
-    isSocketConnected,
     onFinishTeaching,
     teacherWhiteboardBridge,
     liveClassSelectedClassId,
@@ -209,23 +207,6 @@ export function LiveClassroomMiddleWorkspace(props: LiveClassroomMiddleWorkspace
                     </span>
                   </button>
                 )}
-                <span
-                  data-testid="live-broadcaster-status"
-                  className={`font-mono tracking-widest flex items-center gap-1 ${
-                    isSocketConnected ? 'text-primary-ink animate-pulse' : 'text-amber-600 dark:text-amber-400'
-                  }`}
-                  title={
-                    isSocketConnected
-                      ? lang === 'zh'
-                        ? '实时广播信令通道已连接'
-                        : 'Socket.IO real-time broadcaster connected'
-                      : lang === 'zh'
-                        ? '实时信令连接断开/重连中，将自动恢复'
-                        : 'Socket.IO disconnected / reconnecting'
-                  }
-                >
-                  <Activity size={10} /> {isSocketConnected ? 'Live Broadcaster Connected' : 'Broadcaster Reconnecting'}
-                </span>
                 <button
                   type="button"
                   onClick={() => onFinishTeaching()}

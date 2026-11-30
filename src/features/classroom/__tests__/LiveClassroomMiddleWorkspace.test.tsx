@@ -32,7 +32,6 @@ function makeProps(overrides: Record<string, unknown> = {}) {
     hasSegmentMainExtension: false,
     currentActiveSegment: { id: 'seg-1', type: 'lecture', title: '导入' },
     studentErrors: [],
-    isSocketConnected: true,
     onFinishTeaching: vi.fn(),
     teacherWhiteboardBridge: { canvasProps: {} },
     liveClassSelectedClassId: 'class-1',
