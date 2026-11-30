@@ -467,6 +467,34 @@ describe('setupPresence', () => {
       ]);
     });
 
+    it('teacher-broadcast-fullscreen forwards mode:fill to both rooms', () => {
+      const m = buildMocks();
+      const socket = m.connect();
+      m.globalEmitted.length = 0;
+
+      socket.trigger('teacher-broadcast-fullscreen', {
+        classId: 'c1',
+        lessonId: 'L1',
+        elementId: 'el-1',
+        mode: 'fill',
+      });
+
+      expect(m.globalEmitted).toEqual([
+        {
+          scope: 'room',
+          room: 'L1',
+          event: 'whiteboard-fullscreen-changed',
+          payload: { lessonId: 'L1', elementId: 'el-1', mode: 'fill' },
+        },
+        {
+          scope: 'room',
+          room: 'class-c1',
+          event: 'whiteboard-fullscreen-changed',
+          payload: { lessonId: 'L1', elementId: 'el-1', mode: 'fill' },
+        },
+      ]);
+    });
+
     it('teacher-broadcast-fullscreen falls back to the lesson room when no class is given', () => {
       const m = buildMocks();
       const socket = m.connect();

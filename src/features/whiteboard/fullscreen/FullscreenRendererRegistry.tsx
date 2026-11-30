@@ -168,9 +168,19 @@ export const FullscreenOverlay: React.FC<{
     const node = contentRef.current;
     if (!node) return;
     const style = window.getComputedStyle(node);
-    const w = node.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
-    const h = node.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
-    setContentSize({ width: Math.max(0, w), height: Math.max(0, h) });
+    const w = Math.max(
+      0,
+      node.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0),
+    );
+    const h = Math.max(
+      0,
+      node.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0),
+    );
+    // 尺寸没变时返回同一个对象：否则 ResizeObserver 每次回调都触发重渲染，
+    // 与滚动条出现/消失引起的 clientWidth 变化叠加成「缩放闪动」循环。
+    setContentSize((prev) =>
+      Math.abs(prev.width - w) < 0.5 && Math.abs(prev.height - h) < 0.5 ? prev : { width: w, height: h },
+    );
   }, []);
   const attachContent = React.useCallback(
     (node: HTMLDivElement | null) => {
@@ -220,18 +230,19 @@ export const FullscreenOverlay: React.FC<{
             : { width: Math.max(400, viewport.width - 32), height: Math.max(300, viewport.height - 32) }
         }
       >
-        <div className="bg-indigo-50 text-indigo-700 px-4 py-2 flex justify-between items-center text-sm font-semibold border-b border-indigo-100 shrink-0">
+        <div className="bg-indigo-50 text-indigo-700 px-3 py-1 flex justify-between items-center text-xs font-semibold border-b border-indigo-100 shrink-0">
           <span className="truncate">{title}</span>
           {dismissible ? (
             <button
+              type="button"
               onClick={onClose}
-              className="p-1.5 hover:bg-indigo-200/50 rounded-lg text-indigo-600 hover:text-indigo-900 transition-colors cursor-pointer flex items-center gap-1 text-xs"
+              className="min-h-6 min-w-6 px-1.5 py-0.5 hover:bg-indigo-200/50 rounded-md text-indigo-600 hover:text-indigo-900 transition-colors cursor-pointer flex items-center gap-1 text-xs"
             >
-              <Minimize2 size={14} /> 退出全屏
+              <Minimize2 size={12} aria-hidden="true" /> 退出全屏
             </button>
           ) : (
             <span
-              className={`px-2 py-1 rounded-md text-xs font-bold flex items-center gap-1 select-none ${
+              className={`px-1.5 py-0.5 rounded-md text-xs font-bold flex items-center gap-1 select-none ${
                 readOnly ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-indigo-100 text-indigo-600'
               }`}
               title={readOnly ? '教师已开启全班专注锁定，当前为只读演示视图' : '由教师端控制，无法在本地退出'}
@@ -254,7 +265,7 @@ export const FullscreenOverlay: React.FC<{
             <div
               ref={attachContent}
               data-testid="fullscreen-content"
-              className={`flex-1 overflow-auto relative ${bounded ? '' : 'p-6'}`}
+              className={`flex-1 overflow-auto relative [scrollbar-gutter:stable] ${bounded ? '' : 'p-6'}`}
               style={{ pointerEvents: readOnlyPolicy.pointerEvents }}
             >
               {/* 插件注册的自定义全屏视图 > 宿主注入的真实组件 > 字段预览兜底 */}

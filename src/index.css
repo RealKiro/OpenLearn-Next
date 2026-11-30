@@ -167,6 +167,24 @@
   ::backdrop {
     border-color: var(--border-theme);
   }
+  /* 滚动条显隐不再改变可用宽度：切断「内容高度变化 → 滚动条切换 →
+     client 宽度变化 → 内容重排 → 再触发」的反馈环。scrollbar-gutter 只对
+     可滚动盒子生效，对 overflow: visible / clip 无副作用；经典滚动条浏览器
+     会预留一条槽位，叠加滚动条（macOS）本身不占位。Safari < 18.2 忽略该
+     声明，退回到原行为（渐进增强）。 */
+  :where(html) {
+    scrollbar-gutter: stable;
+  }
+  :where(
+    [class*='overflow-auto'],
+    [class*='overflow-scroll'],
+    [class*='overflow-y-auto'],
+    [class*='overflow-y-scroll'],
+    [class*='overflow-x-auto'],
+    [class*='overflow-x-scroll']
+  ) {
+    scrollbar-gutter: stable;
+  }
   dialog:modal {
     overscroll-behavior: contain;
   }

@@ -26,6 +26,12 @@ export interface WhiteboardViewState {
    */
   remoteBrowserFullscreenElementId: string | null;
   setRemoteBrowserFullscreenElementId: (elementId: string | null) => void;
+  /**
+   * 教师「铺满白板」（专注锁定下同步）的组件 id（null 表示未铺满）。
+   * 与 board / browser 分开记录：退出一种不应影响另一种。
+   */
+  remoteFillElementId: string | null;
+  setRemoteFillElementId: (elementId: string | null) => void;
 }
 
 export const whiteboardViewStore = createStore<WhiteboardViewState>((set) => ({
@@ -34,6 +40,8 @@ export const whiteboardViewStore = createStore<WhiteboardViewState>((set) => ({
   clearRemoteFullscreen: () => set({ remoteFullscreenElementId: null }),
   remoteBrowserFullscreenElementId: null,
   setRemoteBrowserFullscreenElementId: (remoteBrowserFullscreenElementId) => set({ remoteBrowserFullscreenElementId }),
+  remoteFillElementId: null,
+  setRemoteFillElementId: (remoteFillElementId) => set({ remoteFillElementId }),
 }));
 
 export const useWhiteboardViewStore = <T>(selector: (state: WhiteboardViewState) => T) =>

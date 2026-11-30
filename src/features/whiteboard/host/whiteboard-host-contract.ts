@@ -31,6 +31,7 @@ export const WHITEBOARD_HOST_REQUIRED_KEYS: Record<WhiteboardHostKind, readonly 
     'initialPage',
     'isEditMode',
     'broadcastFullscreen',
+    'broadcastFillToStudents',
     'fullscreenBroadcastClassId',
     'onFullscreenSync',
     'activeSegmentId',
@@ -132,6 +133,8 @@ export interface TeacherWhiteboardHostInput {
   elements: Elements;
   classId?: string | null;
   initialPage?: number;
+  /** 专注锁定（lock_mode=full）时把铺满白板广播给学生；由课堂宿主派生 */
+  broadcastFillToStudents: boolean;
   onFullscreenSync?: InteractiveWhiteboardProps['onFullscreenSync'];
   activeSegmentId?: string | null;
   onSegmentSync?: InteractiveWhiteboardProps['onSegmentSync'];
@@ -159,6 +162,7 @@ export function buildTeacherWhiteboardHostProps(input: TeacherWhiteboardHostInpu
     initialPage: input.initialPage,
     isEditMode: false,
     broadcastFullscreen: true,
+    broadcastFillToStudents: input.broadcastFillToStudents,
     fullscreenBroadcastClassId: input.classId ?? null,
     onFullscreenSync: input.onFullscreenSync,
     activeSegmentId: input.activeSegmentId,

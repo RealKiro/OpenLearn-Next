@@ -91,7 +91,28 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   whiteboardViewStore.getState().setRemoteFullscreenElementId(null);
+  whiteboardViewStore.getState().setRemoteFillElementId(null);
 });
+
+/** 铺满白板要贴合画布视口矩形；jsdom 里 getBoundingClientRect 恒为 0，需桩一个有尺寸的矩形 */
+async function withViewportRect(run: () => Promise<void> | void) {
+  const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+    top: 0,
+    left: 0,
+    width: 800,
+    height: 600,
+    right: 800,
+    bottom: 600,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  } as DOMRect);
+  try {
+    await run();
+  } finally {
+    spy.mockRestore();
+  }
+}
 
 function renderBoard(props: Record<string, unknown> = {}) {
   const utils = render(
@@ -184,10 +205,10 @@ describe('教师端最大化 → 学生端同步', () => {
       renderBoard({ userRole: 'teacher', broadcastFullscreen: true, onFullscreenSync });
 
       fireEvent.click(screen.getAllByTitle('白板全屏（组件在画布内最大化）')[0]);
-      expect(onFullscreenSync).toHaveBeenCalledWith('el-assign-1');
+      expect(onFullscreenSync).toHaveBeenCalledWith('el-assign-1', 'board');
 
       fireEvent.click(screen.getByText('退出全屏'));
-      expect(onFullscreenSync).toHaveBeenCalledWith(null);
+      expect(onFullscreenSync).toHaveBeenCalledWith(null, 'board');
     });
 
     it('does not broadcast when broadcastFullscreen is not enabled (e.g. lesson editor)', () => {
@@ -237,7 +258,78 @@ describe('教师端最大化 → 学生端同步', () => {
       fireEvent.click(screen.getByText('force-parent-rerender'));
 
       expect(fullscreenEmissions()).toEqual([]);
-      expect(onFullscreenSync).not.toHaveBeenCalledWith(null);
+      expect(onFullscreenSync).not.toHaveBeenCalledWith(null, 'board');
+    });
+
+    it('emits mode:fill under focus lock without going through onFullscreenSync', async () => {
+      await withViewportRect(async () => {
+        const onFullscreenSync = vi.fn();
+        renderBoard({
+          userRole: 'teacher',
+          broadcastFullscreen: true,
+          broadcastFillToStudents: true,
+          onFullscreenSync,
+        });
+        await act(async () => {});
+
+        await act(async () => {
+          fireEvent.click(screen.getAllByTestId('widget-titlebar-fill-whiteboard')[0]);
+        });
+
+        expect(fullscreenPayloads()).toEqual([
+          expect.objectContaining({ lessonId: 'l1', elementId: 'el-assign-1', mode: 'fill' }),
+        ]);
+        expect(onFullscreenSync).not.toHaveBeenCalled();
+      });
+    });
+
+    it('does not broadcast fill when broadcastFillToStudents is false', async () => {
+      await withViewportRect(async () => {
+        renderBoard({ userRole: 'teacher', broadcastFullscreen: true });
+        await act(async () => {});
+
+        await act(async () => {
+          fireEvent.click(screen.getAllByTestId('widget-titlebar-fill-whiteboard')[0]);
+        });
+
+        expect(fullscreenPayloads()).toEqual([]);
+      });
+    });
+
+    it('emits fill:null when the teacher closes the fill overlay', async () => {
+      await withViewportRect(async () => {
+        renderBoard({ userRole: 'teacher', broadcastFullscreen: true, broadcastFillToStudents: true });
+        await act(async () => {});
+        await act(async () => {
+          fireEvent.click(screen.getAllByTestId('widget-titlebar-fill-whiteboard')[0]);
+        });
+        fakeSocket.emit.mockClear();
+
+        await act(async () => {
+          fireEvent.click(screen.getByText('退出全屏'));
+        });
+
+        expect(fullscreenPayloads()).toEqual([
+          expect.objectContaining({ lessonId: 'l1', elementId: null, mode: 'fill' }),
+        ]);
+      });
+    });
+
+    it('emits fill:null on unmount when broadcastFillToStudents is true', async () => {
+      let unmount: (() => void) | undefined;
+      await withViewportRect(async () => {
+        const result = renderBoard({ userRole: 'teacher', broadcastFullscreen: true, broadcastFillToStudents: true });
+        unmount = result.unmount;
+        await act(async () => {});
+      });
+      fakeSocket.emit.mockClear();
+
+      unmount?.();
+
+      const modes = fullscreenPayloads()
+        .map((p: any) => p.mode)
+        .sort();
+      expect(modes).toEqual(['board', 'browser', 'fill']);
     });
   });
 
@@ -295,6 +387,40 @@ describe('教师端最大化 → 学生端同步', () => {
       fireEvent.click(screen.getAllByTitle('白板全屏（组件在画布内最大化）')[0]);
 
       expect(screen.getByText('退出全屏')).toBeTruthy();
+    });
+
+    it('renders the synced fill overlay and forbids local dismissal', async () => {
+      await withViewportRect(async () => {
+        renderBoard({ userRole: 'student', followRemoteFullscreen: true });
+        await act(async () => {});
+
+        act(() => {
+          whiteboardViewStore.getState().setRemoteFillElementId('el-quiz-1');
+        });
+        await act(async () => {});
+
+        expect(screen.getByTestId('whiteboard-fill-overlay')).toBeTruthy();
+        expect(screen.queryByText('退出全屏')).toBeNull();
+        expect(screen.getByText('教师同步视图')).toBeTruthy();
+
+        act(() => {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        });
+        expect(whiteboardViewStore.getState().remoteFillElementId).toBe('el-quiz-1');
+        expect(screen.getByTestId('whiteboard-fill-overlay')).toBeTruthy();
+      });
+    });
+
+    it('ignores remote fill when followRemoteFullscreen is not enabled', async () => {
+      await withViewportRect(async () => {
+        renderBoard({ userRole: 'student' });
+        await act(async () => {});
+        act(() => {
+          whiteboardViewStore.getState().setRemoteFillElementId('el-quiz-1');
+        });
+        await act(async () => {});
+        expect(screen.queryByTestId('whiteboard-fill-overlay')).toBeNull();
+      });
     });
   });
 });

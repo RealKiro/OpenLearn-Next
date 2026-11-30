@@ -115,7 +115,7 @@ describe('ClassroomSyncChannel', () => {
     expect(received).toHaveLength(1);
     expect(received[0]).toEqual({
       type: 'TEACHER_BROADCAST_FULLSCREEN',
-      payload: { elementId: 'el-quiz-1', lessonId: 'L1' },
+      payload: { elementId: 'el-quiz-1', lessonId: 'L1', mode: 'board' },
     });
 
     // 2. Exit fullscreen broadcast
@@ -123,7 +123,7 @@ describe('ClassroomSyncChannel', () => {
     expect(received).toHaveLength(2);
     expect(received[1]).toEqual({
       type: 'TEACHER_BROADCAST_FULLSCREEN',
-      payload: { elementId: null, lessonId: 'L1' },
+      payload: { elementId: null, lessonId: 'L1', mode: 'board' },
     });
 
     // 3. Fullscreen broadcast carrying elementId
@@ -131,6 +131,10 @@ describe('ClassroomSyncChannel', () => {
     expect(received).toHaveLength(3);
     expect(received[2].type).toBe('TEACHER_BROADCAST_FULLSCREEN');
     expect(received[2].payload.elementId).toBe('el-quiz-1');
+
+    // 4. 显式 mode（fill）不被 presence 默认归为 board
+    channel.broadcastFullscreen('el-quiz-1', 'L1', 'fill');
+    expect(received[3].payload.mode).toBe('fill');
 
     channel.destroy();
   });

@@ -171,9 +171,12 @@ export interface FullscreenResolutionInput {
   localBrowserElementId?: string | null;
   /**
    * 铺满白板可见区域（第三种全屏）：只在本地把组件铺到画布视口上，
-   * 既不脱离白板，也不进入浏览器原生全屏。仅本地状态，不参与远程同步。
+   * 既不脱离白板，也不进入浏览器原生全屏。
+   * 专注锁定下教师会广播该视图，学生端按 remoteFillElementId 跟随。
    */
   localFillElementId?: string | null;
+  /** 教师广播的铺满白板组件 id（仅学生在跟随模式下生效） */
+  remoteFillElementId?: string | null;
 }
 
 export interface FullscreenSurface {
@@ -189,7 +192,7 @@ export interface FullscreenResolution {
   surface: 'browser' | 'board' | 'fill' | null;
   board: FullscreenSurface;
   browser: FullscreenSurface;
-  /** 铺满白板可见区域（本地专用，无远程同步） */
+  /** 铺满白板可见区域（专注锁定下可远程同步） */
   fill: FullscreenSurface;
   /** 原生浏览器全屏只由本机控制端发起，学生端只跟随占满视口 */
   nativeBrowserFullscreenEnabled: boolean;
@@ -212,6 +215,7 @@ export function resolveFullscreenView({
   remoteBrowserElementId,
   localBrowserElementId,
   localFillElementId,
+  remoteFillElementId,
 }: FullscreenResolutionInput): FullscreenResolution {
   const followRemote = Boolean(followRemoteFullscreen);
 
@@ -219,8 +223,9 @@ export function resolveFullscreenView({
   const boardId = remoteBoardId ?? normalizeElementId(localBoardElementId);
   const remoteBrowserId = followRemote ? normalizeElementId(remoteBrowserElementId) : null;
   const browserId = remoteBrowserId ?? normalizeElementId(localBrowserElementId);
-  // 铺满白板是纯本地视图，不参与教师广播，也不分远程 / 本地。
-  const fillId = normalizeElementId(localFillElementId);
+  // 铺满白板：专注锁定下教师广播的远程视图优先于学生本地 fill。
+  const remoteFillId = followRemote ? normalizeElementId(remoteFillElementId) : null;
+  const fillId = remoteFillId ?? normalizeElementId(localFillElementId);
 
   const surface = browserId ? 'browser' : boardId ? 'board' : fillId ? 'fill' : null;
 
@@ -239,8 +244,8 @@ export function resolveFullscreenView({
     },
     fill: {
       elementId: fillId,
-      isRemote: false,
-      dismissible: true,
+      isRemote: remoteFillId !== null,
+      dismissible: remoteFillId === null,
     },
     nativeBrowserFullscreenEnabled: remoteBrowserId === null,
   };

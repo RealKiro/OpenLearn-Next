@@ -83,18 +83,28 @@ function trigger(event: string, payload?: unknown) {
 const maximize = (elementId = 'el-quiz-1', lessonId = 'l1') =>
   trigger('whiteboard-fullscreen-changed', { lessonId, elementId });
 const exitFullscreen = (lessonId = 'l1') => trigger('whiteboard-fullscreen-changed', { lessonId, elementId: null });
+const fillIn = (elementId = 'el-quiz-1', lessonId = 'l1') =>
+  trigger('whiteboard-fullscreen-changed', { lessonId, elementId, mode: 'fill' });
+const fillOut = (lessonId = 'l1') =>
+  trigger('whiteboard-fullscreen-changed', { lessonId, elementId: null, mode: 'fill' });
 
 describe('useClassroomSocket — 教师端最大化视图同步', () => {
   beforeEach(() => {
     socketHandlers.clear();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
     whiteboardViewStore.getState().setRemoteFullscreenElementId(null);
+    whiteboardViewStore.getState().setRemoteFillElementId(null);
   });
 
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    // 三种远程视图状态都要清：fill 用例会显式设置 board/browser，
+    // 残留会让后续用例误判「已有全屏」而不捕获被中断的视图
+    whiteboardViewStore.getState().setRemoteFullscreenElementId(null);
+    whiteboardViewStore.getState().setRemoteBrowserFullscreenElementId(null);
+    whiteboardViewStore.getState().setRemoteFillElementId(null);
   });
 
   describe('进入同步最大化视图', () => {
@@ -168,6 +178,47 @@ describe('useClassroomSocket — 教师端最大化视图同步', () => {
       // 恢复到最初被中断的作业工作区，而不是两次 maximize 之间的白板状态
       expect(options.setStudentViewStatus).toHaveBeenCalledWith('assignment');
       expect(options.setSelectedAssignment).toHaveBeenLastCalledWith(ASSIGNMENT);
+    });
+  });
+
+  describe('铺满白板同步（mode:fill）', () => {
+    it('只写 remoteFillElementId，不切页、不写作业上下文', () => {
+      const options = makeOptions({ studentViewStatus: 'assignment', selectedAssignment: ASSIGNMENT });
+      renderHook(() => useClassroomSocket(options));
+
+      fillIn();
+
+      expect(whiteboardViewStore.getState().remoteFillElementId).toBe('el-quiz-1');
+      expect(options.setStudentLessonTab).not.toHaveBeenCalled();
+      expect(options.setStudentViewStatus).not.toHaveBeenCalled();
+      expect(options.setSelectedLesson).not.toHaveBeenCalled();
+      expect(options.setSelectedAssignment).not.toHaveBeenCalled();
+      expect(options.fetchElements).not.toHaveBeenCalled();
+    });
+
+    it('退出只清 fill，保留 board/browser 且不恢复被打断的视图', () => {
+      const options = makeOptions({ studentLessonTab: 'courseware' });
+      renderHook(() => useClassroomSocket(options));
+      whiteboardViewStore.getState().setRemoteFullscreenElementId('el-board');
+      whiteboardViewStore.getState().setRemoteBrowserFullscreenElementId('el-browser');
+
+      fillIn();
+      vi.mocked(options.setStudentLessonTab).mockClear();
+      fillOut();
+
+      expect(whiteboardViewStore.getState().remoteFillElementId).toBeNull();
+      expect(whiteboardViewStore.getState().remoteFullscreenElementId).toBe('el-board');
+      expect(whiteboardViewStore.getState().remoteBrowserFullscreenElementId).toBe('el-browser');
+      expect(options.setStudentLessonTab).not.toHaveBeenCalled();
+    });
+
+    it('非听课学生忽略 fill 广播', () => {
+      const options = makeOptions({ selectedLesson: 'l2' });
+      renderHook(() => useClassroomSocket(options));
+
+      fillIn('el-quiz-1', 'l1');
+
+      expect(whiteboardViewStore.getState().remoteFillElementId).toBeNull();
     });
   });
 
