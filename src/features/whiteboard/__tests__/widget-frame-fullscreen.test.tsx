@@ -124,15 +124,16 @@ describe('统一窗口框架 · WidgetFrame', () => {
     expect(getTitleBar()).toBeTruthy();
   });
 
-  it('标题栏同时提供「白板全屏」与「整个浏览器全屏」两个入口', async () => {
+  it('标题栏同时提供「白板全屏」「铺满白板」「整个浏览器全屏」三个入口', async () => {
     renderBoard({ hidePageBar: true });
     await act(async () => {});
 
     const bar = getTitleBar();
     const buttons = Array.from(bar.querySelectorAll('button'));
     const titles = buttons.map((b) => b.getAttribute('title'));
-    // 两种全屏是不同能力，标题栏必须同时提供
+    // 三种全屏是不同能力，标题栏必须同时提供
     expect(titles.some((t) => t?.includes('白板全屏'))).toBe(true);
+    expect(titles.some((t) => t?.includes('铺满白板'))).toBe(true);
     expect(titles.some((t) => t?.includes('整个浏览器全屏'))).toBe(true);
   });
 
@@ -276,6 +277,89 @@ describe('浏览器全屏 · 进入与退出', () => {
     await act(async () => {});
 
     expect(whiteboardViewStore.getState().remoteFullscreenElementId).toBeNull();
+  });
+});
+
+describe('铺满白板 · 贴合画布可见区域', () => {
+  it('覆盖层贴合画布视口矩形，不脱离白板、不进入原生全屏', async () => {
+    const requestFullscreen = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(document.documentElement, 'requestFullscreen', {
+      configurable: true,
+      value: requestFullscreen,
+    });
+    // jsdom 里 getBoundingClientRect 恒为 0；桩一个画布视口矩形
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      top: 80,
+      left: 40,
+      width: 800,
+      height: 600,
+      right: 840,
+      bottom: 680,
+      x: 40,
+      y: 80,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    try {
+      renderBoard({ hidePageBar: true });
+      await act(async () => {});
+
+      const btn = getTitleBar().querySelector('[data-testid="widget-titlebar-fill-whiteboard"]') as HTMLElement;
+      expect(btn).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.click(btn);
+      });
+
+      const overlay = screen.getByTestId('whiteboard-fill-overlay') as HTMLElement;
+      expect(overlay.className).toContain('fixed');
+      expect(overlay.style.top).toBe('80px');
+      expect(overlay.style.left).toBe('40px');
+      expect(overlay.style.width).toBe('800px');
+      expect(overlay.style.height).toBe('600px');
+
+      // 铺满白板 ≠ 整个浏览器全屏：不调用原生全屏、也不出现浏览器全屏宿主
+      expect(requestFullscreen).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('browser-fullscreen-host')).toBeNull();
+
+      // 内容仍然渲染真实组件（走宿主 renderElement，而非字段预览兜底）
+      expect(overlay.querySelector('[data-testid="widget-fullscreen-stage"]')).toBeTruthy();
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it('点击退出按钮可退出铺满白板', async () => {
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      top: 0,
+      left: 0,
+      width: 800,
+      height: 600,
+      right: 800,
+      bottom: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    try {
+      renderBoard({ hidePageBar: true });
+      await act(async () => {});
+
+      await act(async () => {
+        fireEvent.click(getTitleBar().querySelector('[data-testid="widget-titlebar-fill-whiteboard"]') as HTMLElement);
+      });
+      expect(screen.getByTestId('whiteboard-fill-overlay')).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.click(screen.getByText('退出全屏'));
+      });
+      await act(async () => {});
+
+      expect(screen.queryByTestId('whiteboard-fill-overlay')).toBeNull();
+    } finally {
+      rectSpy.mockRestore();
+    }
   });
 });
 

@@ -25,6 +25,8 @@ export interface WidgetFrameProps extends Omit<WidgetTitleBarProps, 'onMaximize'
   onMaximize?: () => void;
   /** 进入/退出「整个浏览器全屏」：脱离白板占满视口 + 原生全屏 */
   onBrowserFullscreen?: () => void;
+  /** 铺满白板可见区域（第三种全屏，不脱离白板、不进入原生全屏） */
+  onFillWhiteboard?: () => void;
   /** 当前是否处于浏览器全屏（决定隐藏标题栏 / 显示悬浮退出） */
   isBrowserFullscreen?: boolean;
   /**
@@ -44,6 +46,7 @@ export function WidgetFrame({
   children,
   onMaximize,
   onBrowserFullscreen,
+  onFillWhiteboard,
   isBrowserFullscreen = false,
   browserFullscreenDismissible = true,
   contentClassName = 'flex-1 min-h-0 overflow-auto',
@@ -90,7 +93,8 @@ export function WidgetFrame({
         extraActions={extraActions}
         {...handlers}
         onMaximize={onMaximize}
-        // 「整个浏览器全屏」独立于「白板全屏」，两个按钮同时提供
+        // 三种全屏互相独立，按钮同时提供，优先级由 view-model 统一决定
+        onFillWhiteboard={onFillWhiteboard}
         onBrowserFullscreen={onBrowserFullscreen}
       />
       {!isMinimized && <div className={contentClassName}>{children}</div>}

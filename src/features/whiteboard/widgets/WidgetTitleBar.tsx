@@ -1,5 +1,5 @@
 import React from 'react';
-import { Maximize2, Minus, Square, SlidersHorizontal, Trash2, Lock, MonitorUp } from 'lucide-react';
+import { Maximize2, Minus, Scan, Square, SlidersHorizontal, Trash2, Lock, MonitorUp } from 'lucide-react';
 
 export interface WidgetTitleBarProps {
   title: string;
@@ -23,6 +23,12 @@ export interface WidgetTitleBarProps {
   onRestore?: () => void;
   /** 白板全屏：组件在画布内最大化 */
   onMaximize?: () => void;
+  /**
+   * 铺满白板：组件铺满当前浏览器里白板可见的区域（第三种全屏）。
+   * 与 onMaximize（画布内最大化）和 onBrowserFullscreen（脱离白板 + 原生全屏）
+   * 共用标题栏按钮，同一时刻只呈现优先级最高的一个（规则在 view-model）。
+   */
+  onFillWhiteboard?: () => void;
   /**
    * 整个浏览器全屏：组件脱离白板占满视口 + 进入浏览器原生全屏。
    * 与 onMaximize（白板全屏）是两个不同能力，标题栏同时提供两个按钮。
@@ -48,6 +54,7 @@ export function WidgetTitleBar({
   onMinimize,
   onRestore,
   onMaximize,
+  onFillWhiteboard,
   onBrowserFullscreen,
   onDelete,
   extraActions,
@@ -161,6 +168,19 @@ export function WidgetTitleBar({
               title="白板全屏（组件在画布内最大化）"
             >
               <Maximize2 size={11} />
+            </button>
+          )}
+
+          {/* 铺满白板（白板可见区域，不脱离白板） */}
+          {onFillWhiteboard && (
+            <button
+              type="button"
+              data-testid="widget-titlebar-fill-whiteboard"
+              onClick={onFillWhiteboard}
+              className="p-1 rounded-lg text-muted hover:text-main hover:bg-black/5 dark:hover:bg-white/10 transition-all cursor-pointer flex items-center justify-center"
+              title="铺满白板（铺满当前白板可见区域）"
+            >
+              <Scan size={11} />
             </button>
           )}
 

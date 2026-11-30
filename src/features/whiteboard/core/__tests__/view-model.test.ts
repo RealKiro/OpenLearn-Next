@@ -25,12 +25,14 @@ describe('resolveFullscreenView：全屏优先级矩阵', () => {
     name: string;
     input: FullscreenResolutionInput;
     expected: {
-      surface: 'board' | 'browser' | null;
+      surface: 'board' | 'browser' | 'fill' | null;
       boardId: string | null;
       boardRemote: boolean;
       browserId: string | null;
       browserRemote: boolean;
       nativeBrowser: boolean;
+      /** 铺满白板可见区域（纯本地） */
+      fillId?: string | null;
     };
   }> = [
     {
@@ -178,6 +180,45 @@ describe('resolveFullscreenView：全屏优先级矩阵', () => {
       },
     },
     {
+      name: '仅本地铺满白板 → fill 表面',
+      input: { localFillElementId: 'f1' },
+      expected: {
+        surface: 'fill',
+        boardId: null,
+        boardRemote: false,
+        browserId: null,
+        browserRemote: false,
+        nativeBrowser: true,
+        fillId: 'f1',
+      },
+    },
+    {
+      name: '白板全屏压过铺满白板',
+      input: { localBoardElementId: 'b1', localFillElementId: 'f1' },
+      expected: {
+        surface: 'board',
+        boardId: 'b1',
+        boardRemote: false,
+        browserId: null,
+        browserRemote: false,
+        nativeBrowser: true,
+        fillId: 'f1',
+      },
+    },
+    {
+      name: '浏览器全屏压过铺满白板',
+      input: { localBrowserElementId: 'l1', localFillElementId: 'f1' },
+      expected: {
+        surface: 'browser',
+        boardId: null,
+        boardRemote: false,
+        browserId: 'l1',
+        browserRemote: false,
+        nativeBrowser: true,
+        fillId: 'f1',
+      },
+    },
+    {
       name: '空字符串 id 视为未指定',
       input: {
         followRemoteFullscreen: true,
@@ -208,6 +249,10 @@ describe('resolveFullscreenView：全屏优先级矩阵', () => {
     expect(view.browser.elementId).toBe(expected.browserId);
     expect(view.browser.isRemote).toBe(expected.browserRemote);
     expect(view.browser.dismissible).toBe(!expected.browserRemote);
+    expect(view.fill.elementId).toBe(expected.fillId ?? null);
+    // 铺满白板是纯本地视图，永不同步、永远可本地退出
+    expect(view.fill.isRemote).toBe(false);
+    expect(view.fill.dismissible).toBe(true);
     expect(view.nativeBrowserFullscreenEnabled).toBe(expected.nativeBrowser);
   });
 });

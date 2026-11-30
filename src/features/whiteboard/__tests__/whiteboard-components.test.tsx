@@ -235,6 +235,7 @@ describe('Whiteboard Extracted Components & Utilities', () => {
       const onMinimize = vi.fn();
       const onRestore = vi.fn();
       const onMaximize = vi.fn();
+      const onFillWhiteboard = vi.fn();
       const onDelete = vi.fn();
 
       const { getByText, getByTitle } = render(
@@ -244,6 +245,7 @@ describe('Whiteboard Extracted Components & Utilities', () => {
           onMinimize={onMinimize}
           onRestore={onRestore}
           onMaximize={onMaximize}
+          onFillWhiteboard={onFillWhiteboard}
           onDelete={onDelete}
         />,
       );
@@ -265,6 +267,10 @@ describe('Whiteboard Extracted Components & Utilities', () => {
       const maxBtn = getByTitle('白板全屏（组件在画布内最大化）');
       fireEvent.click(maxBtn);
       expect(onMaximize).toHaveBeenCalledTimes(1);
+
+      const fillBtn = getByTitle('铺满白板（铺满当前白板可见区域）');
+      fireEvent.click(fillBtn);
+      expect(onFillWhiteboard).toHaveBeenCalledTimes(1);
 
       const delBtn = getByTitle('删除组件');
       fireEvent.click(delBtn);
@@ -290,6 +296,7 @@ describe('Whiteboard Extracted Components & Utilities', () => {
       expect(queryByTitle('最小化组件')).toBeNull();
       expect(queryByTitle('还原组件')).toBeNull();
       expect(queryByTitle('白板全屏（组件在画布内最大化）')).toBeNull();
+      expect(queryByTitle('铺满白板（铺满当前白板可见区域）')).toBeNull();
       expect(queryByTitle('删除组件')).toBeNull();
     });
   });

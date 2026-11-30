@@ -1,4 +1,5 @@
 import React from 'react';
+import { useElementViewportRect } from '../hooks/useElementViewportRect';
 import { BrowserFullscreenHost, BROWSER_FULLSCREEN_PADDING } from '../widgets/BrowserFullscreenHost';
 import { WidgetFullscreenStage } from '../widgets/WidgetFullscreenStage';
 import { FullscreenOverlay } from '../fullscreen/FullscreenRendererRegistry';
@@ -15,6 +16,12 @@ export interface WhiteboardFullscreenOverlayProps {
   isRemoteFullscreen: boolean;
   isFullscreenDismissible: boolean;
   applyFullscreen: (id: string | null) => void;
+  /** 铺满白板可见区域的元素（本地状态）；null 表示未启用 */
+  fillElementId: string | null;
+  /** 退出「铺满白板」（不广播，纯本地视图） */
+  onCloseFill: () => void;
+  /** 画布视口节点：用来量出「白板可见区域」在浏览器中的矩形 */
+  viewportRef: React.RefObject<HTMLDivElement | null>;
   safeElements: Array<{ id: string; type: string; data: string; [key: string]: any }>;
   lessonId: string;
   readOnly: boolean;
@@ -34,12 +41,18 @@ export const WhiteboardFullscreenOverlay: React.FC<WhiteboardFullscreenOverlayPr
   isRemoteFullscreen,
   isFullscreenDismissible,
   applyFullscreen,
+  fillElementId,
+  onCloseFill,
+  viewportRef,
   safeElements,
   lessonId,
   readOnly,
   renderElement,
   children,
 }) => {
+  // 必须在任何提前 return 之前调用 hook（React 规则）。
+  const fillBounds = useElementViewportRect(viewportRef, !!fillElementId);
+
   if (containerSize.width <= 0 || containerSize.height <= 0) {
     return null;
   }
@@ -120,6 +133,36 @@ export const WhiteboardFullscreenOverlay: React.FC<WhiteboardFullscreenOverlayPr
     );
   }
 
-  // 3. 常规 Stage 渲染
+  // 3. 铺满白板可见区域：贴合画布视口矩形，不脱离白板、不进入原生全屏
+  if (fillElementId) {
+    const fillEl = safeElements.find((e) => e.id === fillElementId);
+    if (fillEl && fillBounds && fillBounds.width > 0 && fillBounds.height > 0) {
+      const fillData = parseElementData(fillEl);
+      return (
+        <FullscreenOverlay
+          type={fillEl.type}
+          title={fullscreenTitle(fillEl.type)}
+          data={fillData}
+          containerSize={containerSize}
+          dismissible
+          onClose={onCloseFill}
+          lessonId={lessonId}
+          elementId={fillEl.id}
+          readOnly={readOnly}
+          bounds={fillBounds}
+          renderContent={(size) => (
+            <WidgetFullscreenStage width={size.width} height={size.height}>
+              {renderElement(fillEl, {
+                fullscreen: { width: size.width, height: size.height, padding: 0 },
+              })}
+            </WidgetFullscreenStage>
+          )}
+        />
+      );
+    }
+    // 元素缺失或视口尚未量出：退回常规渲染，等 state / 矩形就绪后再接管
+  }
+
+  // 4. 常规 Stage 渲染
   return <>{children}</>;
 };

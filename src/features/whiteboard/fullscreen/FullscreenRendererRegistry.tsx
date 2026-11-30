@@ -114,6 +114,12 @@ export const FullscreenOverlay: React.FC<{
    * @param size 内容区可用尺寸（已扣除内边距）—— 供调用方设定 Stage 宽高
    */
   renderContent?: (size: { width: number; height: number }) => React.ReactNode;
+  /**
+   * 铺满白板可见区域：传入画布视口在浏览器中的矩形，覆盖层就贴合到该矩形上，
+   * 不铺满整个浏览器、也不进入原生全屏。缺省（undefined）保持原有的
+   * 「白板全屏」语义：fixed inset-0 + 半透明遮罩 + 居中面板。
+   */
+  bounds?: { top: number; left: number; width: number; height: number };
 }> = ({
   type,
   title,
@@ -125,6 +131,7 @@ export const FullscreenOverlay: React.FC<{
   dismissible = true,
   readOnly = false,
   renderContent,
+  bounds,
 }) => {
   React.useEffect(() => {
     if (!dismissible) return;
@@ -185,14 +192,33 @@ export const FullscreenOverlay: React.FC<{
     readContentSize();
   }, [readContentSize]);
 
+  // 铺满白板可见区域：贴合画布视口矩形，无遮罩、无居中面板；否则维持白板全屏外观。
+  const bounded = !!bounds;
   const overlay = (
     <div
-      className="fixed inset-0 z-[99999] bg-black/60 flex items-center justify-center"
-      style={{ pointerEvents: 'auto' }}
+      data-testid={bounded ? 'whiteboard-fill-overlay' : undefined}
+      className={bounded ? 'fixed z-[9990]' : 'fixed inset-0 z-[99999] bg-black/60 flex items-center justify-center'}
+      style={
+        bounded
+          ? {
+              top: bounds!.top,
+              left: bounds!.left,
+              width: bounds!.width,
+              height: bounds!.height,
+              pointerEvents: 'auto',
+            }
+          : { pointerEvents: 'auto' }
+      }
     >
       <div
-        className="relative bg-white rounded-xl shadow-2xl overflow-hidden flex flex-col"
-        style={{ width: Math.max(400, viewport.width - 32), height: Math.max(300, viewport.height - 32) }}
+        className={`relative bg-white shadow-2xl overflow-hidden flex flex-col ${
+          bounded ? 'w-full h-full' : 'rounded-xl'
+        }`}
+        style={
+          bounded
+            ? undefined
+            : { width: Math.max(400, viewport.width - 32), height: Math.max(300, viewport.height - 32) }
+        }
       >
         <div className="bg-indigo-50 text-indigo-700 px-4 py-2 flex justify-between items-center text-sm font-semibold border-b border-indigo-100 shrink-0">
           <span className="truncate">{title}</span>
@@ -228,7 +254,7 @@ export const FullscreenOverlay: React.FC<{
             <div
               ref={attachContent}
               data-testid="fullscreen-content"
-              className="flex-1 overflow-auto p-6 relative"
+              className={`flex-1 overflow-auto relative ${bounded ? '' : 'p-6'}`}
               style={{ pointerEvents: readOnlyPolicy.pointerEvents }}
             >
               {/* 插件注册的自定义全屏视图 > 宿主注入的真实组件 > 字段预览兜底 */}

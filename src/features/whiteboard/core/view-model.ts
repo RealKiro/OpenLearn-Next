@@ -169,6 +169,11 @@ export interface FullscreenResolutionInput {
   localBoardElementId?: string | null;
   remoteBrowserElementId?: string | null;
   localBrowserElementId?: string | null;
+  /**
+   * 铺满白板可见区域（第三种全屏）：只在本地把组件铺到画布视口上，
+   * 既不脱离白板，也不进入浏览器原生全屏。仅本地状态，不参与远程同步。
+   */
+  localFillElementId?: string | null;
 }
 
 export interface FullscreenSurface {
@@ -180,10 +185,12 @@ export interface FullscreenSurface {
 
 export interface FullscreenResolution {
   active: boolean;
-  /** 实际呈现的层：browser 优先于 board */
-  surface: 'browser' | 'board' | null;
+  /** 实际呈现的层：browser > board > fill */
+  surface: 'browser' | 'board' | 'fill' | null;
   board: FullscreenSurface;
   browser: FullscreenSurface;
+  /** 铺满白板可见区域（本地专用，无远程同步） */
+  fill: FullscreenSurface;
   /** 原生浏览器全屏只由本机控制端发起，学生端只跟随占满视口 */
   nativeBrowserFullscreenEnabled: boolean;
 }
@@ -195,7 +202,8 @@ const normalizeElementId = (elementId: string | null | undefined): string | null
  * 全屏视图优先级。
  *
  * - 同级内：远程 > 本地（教师正在展示时，学生本地最大化不能覆盖）；
- * - 跨级：browser > board（与 WhiteboardFullscreenOverlay 的分支顺序一致）。
+ * - 跨级：browser > board > fill（与 WhiteboardFullscreenOverlay 的分支顺序一致）。
+ *   fill 只铺满白板可见区域，视觉上被 board / browser 完全覆盖，因此优先级最低。
  */
 export function resolveFullscreenView({
   followRemoteFullscreen = false,
@@ -203,6 +211,7 @@ export function resolveFullscreenView({
   localBoardElementId,
   remoteBrowserElementId,
   localBrowserElementId,
+  localFillElementId,
 }: FullscreenResolutionInput): FullscreenResolution {
   const followRemote = Boolean(followRemoteFullscreen);
 
@@ -210,8 +219,10 @@ export function resolveFullscreenView({
   const boardId = remoteBoardId ?? normalizeElementId(localBoardElementId);
   const remoteBrowserId = followRemote ? normalizeElementId(remoteBrowserElementId) : null;
   const browserId = remoteBrowserId ?? normalizeElementId(localBrowserElementId);
+  // 铺满白板是纯本地视图，不参与教师广播，也不分远程 / 本地。
+  const fillId = normalizeElementId(localFillElementId);
 
-  const surface = browserId ? 'browser' : boardId ? 'board' : null;
+  const surface = browserId ? 'browser' : boardId ? 'board' : fillId ? 'fill' : null;
 
   return {
     active: surface !== null,
@@ -225,6 +236,11 @@ export function resolveFullscreenView({
       elementId: browserId,
       isRemote: remoteBrowserId !== null,
       dismissible: remoteBrowserId === null,
+    },
+    fill: {
+      elementId: fillId,
+      isRemote: false,
+      dismissible: true,
     },
     nativeBrowserFullscreenEnabled: remoteBrowserId === null,
   };

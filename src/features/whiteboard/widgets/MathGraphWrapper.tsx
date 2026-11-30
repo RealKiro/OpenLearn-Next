@@ -199,6 +199,7 @@ export function MathGraphWrapper({
   onRestore,
   onMaximize,
   onBrowserFullscreen,
+  onFillWhiteboard,
 }: {
   elementId: string;
   data: any;
@@ -219,6 +220,8 @@ export function MathGraphWrapper({
   onMaximize?: () => void;
   /** 整个浏览器全屏（脱离白板 + 原生全屏），由宿主统一注入 */
   onBrowserFullscreen?: () => void;
+  /** 铺满白板可见区域（宿主统一注入） */
+  onFillWhiteboard?: () => void;
 }) {
   const [equation, setEquation] = useState<string>(data.equation || 'sin(x)');
   const [points, setPoints] = useState<string>('');
@@ -300,6 +303,7 @@ export function MathGraphWrapper({
         onMinimize={onMinimize}
         onRestore={onRestore}
         onMaximize={onMaximize}
+        onFillWhiteboard={onFillWhiteboard}
         onBrowserFullscreen={onBrowserFullscreen}
         onDelete={onDelete}
       />
