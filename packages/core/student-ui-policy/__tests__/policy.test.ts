@@ -47,14 +47,17 @@ describe('student-ui-policy contract', () => {
 
   it('按 教师 → 班级 → 课节 逐项覆盖', () => {
     const effective = resolveEffectiveStudentUiPolicy([
-      { source: 'teacher', policy: layer({ features: { 'widget.quick-stats': false, 'widget.schedules': false } }) },
+      {
+        source: 'teacher',
+        policy: layer({ features: { 'widget.quick-stats': false, 'widget.course-progress': false } }),
+      },
       { source: 'class', policy: layer({ features: { 'widget.quick-stats': true } }) },
-      { source: 'lesson', policy: layer({ features: { 'widget.schedules': true } }) },
+      { source: 'lesson', policy: layer({ features: { 'widget.course-progress': true } }) },
     ]);
     expect(effective.features['widget.quick-stats']).toBe(true);
-    expect(effective.features['widget.schedules']).toBe(true);
+    expect(effective.features['widget.course-progress']).toBe(true);
     expect(effective.sources['widget.quick-stats']).toBe('class');
-    expect(effective.sources['widget.schedules']).toBe('lesson');
+    expect(effective.sources['widget.course-progress']).toBe('lesson');
   });
 
   it('多个班级冲突时隐藏优先', () => {
@@ -125,6 +128,35 @@ describe('student-ui-policy contract', () => {
 
     const valid = parseStoredStudentUiPolicy(JSON.stringify({ version: 1, features: { 'widget.quick-stats': false } }));
     expect(valid.features['widget.quick-stats']).toBe(false);
+  });
+
+  it('旧策略里的已移除功能 ID 读取时被忽略，其余设置保留', () => {
+    const parsed = parseStoredStudentUiPolicy(
+      JSON.stringify({
+        version: 1,
+        features: {
+          'widget.schedules': false,
+          'section.learning-focus': false,
+          'widget.quick-stats': false,
+        },
+        hiddenPlugins: ['p1'],
+      }),
+    );
+    expect(parsed.features).toEqual({ 'widget.quick-stats': false });
+    expect(parsed.hiddenPlugins).toEqual(['p1']);
+  });
+
+  it('已移除的功能 ID 不再出现在白名单，写入仍被拒绝', () => {
+    expect(STUDENT_UI_FEATURE_IDS).not.toContain('widget.schedules');
+    expect(STUDENT_UI_FEATURE_IDS).not.toContain('section.learning-focus');
+    expect(validateStudentUiPolicyDocument({ version: 1, features: { 'widget.schedules': false } })).toMatchObject({
+      ok: false,
+    });
+    expect(
+      validateStudentUiPolicyDocument({ version: 1, features: { 'section.learning-focus': false } }),
+    ).toMatchObject({
+      ok: false,
+    });
   });
 
   it('无策略层时全部功能默认可见且 source 为 default', () => {

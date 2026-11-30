@@ -14,10 +14,8 @@
 export const STUDENT_UI_FEATURE_IDS = [
   'section.hero-widget',
   'section.roll-call-alarms',
-  'section.learning-focus',
   'section.floating-quick-actions',
   'widget.upcoming-assignments',
-  'widget.schedules',
   'widget.course-progress',
   'widget.quick-stats',
   'widget.assessments',
@@ -37,7 +35,6 @@ export const STUDENT_UI_FEATURE_SET: ReadonlySet<string> = new Set(STUDENT_UI_FE
 /** 与 `src/features/student/types/dashboardLayout.ts` 的 DashboardWidgetId 一一对应。 */
 export const STUDENT_DASHBOARD_WIDGET_IDS = [
   'upcoming-assignments',
-  'schedules',
   'course-progress',
   'quick-stats',
   'assessments',
@@ -171,6 +168,18 @@ export function validateStudentUiPolicyDocument(input: unknown): PolicyValidatio
   return { ok: true, value };
 }
 
+/**
+ * 已从学生首页移除、但旧 policy_json 中可能仍存在的功能 ID。
+ *
+ * 读取时静默丢弃这些项：否则一份旧策略只要含一个死 ID 就会整体校验失败，
+ * 教师为其它组件设置的隐藏规则会一并丢失。写入路径仍走严格白名单，
+ * 新策略不允许再配置这些 ID。
+ */
+export const RETIRED_STUDENT_UI_FEATURE_IDS: ReadonlySet<string> = new Set([
+  'section.learning-focus',
+  'widget.schedules',
+]);
+
 /** 解析数据库中的 policy_json；损坏数据视为空层，不让整页策略失败。 */
 export function parseStoredStudentUiPolicy(raw: unknown): StudentUiPolicyLayer {
   if (typeof raw !== 'string' && !isPlainObject(raw)) return { ...EMPTY_STUDENT_UI_POLICY_LAYER, features: {} };
@@ -181,6 +190,12 @@ export function parseStoredStudentUiPolicy(raw: unknown): StudentUiPolicyLayer {
     } catch {
       return { ...EMPTY_STUDENT_UI_POLICY_LAYER, features: {} };
     }
+  }
+  // 旧数据兼容：先剥离已移除的功能 ID，再交给严格校验。
+  if (isPlainObject(parsed) && isPlainObject(parsed.features)) {
+    const features = { ...parsed.features };
+    for (const id of RETIRED_STUDENT_UI_FEATURE_IDS) delete features[id];
+    parsed = { ...parsed, features };
   }
   const result = validateStudentUiPolicyDocument(parsed);
   return result.ok ? result.value : { ...EMPTY_STUDENT_UI_POLICY_LAYER, features: {} };
