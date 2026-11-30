@@ -167,6 +167,18 @@ describe('ClassroomHome（教师上课首页）', () => {
     });
   });
 
+  it('课表有时间时显示「上课时间」标签，没有时间时不显示', async () => {
+    const { unmount } = render(<Harness />);
+    expect(await screen.findByText('上课时间')).toBeTruthy();
+    expect(screen.getByText('10:30-11:15')).toBeTruthy();
+    unmount();
+
+    render(<Harness schedules={[{ ...SCHEDULES[0], time_slot: null }]} />);
+    await waitFor(() => expect(screen.getByText('Python 进阶')).toBeTruthy());
+    expect(screen.queryByText('上课时间')).toBeNull();
+    expect(screen.queryByText('未定')).toBeNull();
+  });
+
   it('点击排期中的班级只选择该班级，不改变课程', async () => {
     render(<Harness active={[]} />);
     fireEvent.click(await screen.findByTestId('schedule-class-sch-1'));

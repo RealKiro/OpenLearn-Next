@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Features
 
+- **课前检查页新增「返回上课门户」按钮**：`PreClassReadyView` 顶部操作区提供直达起始门户的按钮，复用顶栏「返回门户」的同款语义（回到门户但保留未归档会话，首页可继续上课），无需再从顶栏溢出菜单里找入口。
+- **今日教学排期标注上课时间**：排期卡片在时间存在时显示带「上课时间」标签的时间徽标；课表未设置时间时不再显示占位文案。
+
 - **演示课程对齐白板分页归属模型**：两门演示白板课由「单页 + 元素级 `segmentId`」升级为按环节分页——页面写入 `segmentIds`（单绑同时保留 `segmentId` 镜像），并各增加一个跨环节共用页；白板元素统一补稳定 `pageId`。同时补齐《玩转排序》缺失的「概念精讲」内容，修复该环节空白画布。互动课件新增 `system_resources` HTML 正文（`demo-cw-1` / `demo-res-1`）并纳入演示数据清理，`/runtime/:uuid/` 与 `/api/resources/:id/` 不再 404。内置白板样例课模板同步声明页面绑定；`academy-ink-gold` 主题新增 1.3.0 版本，演示左侧纵向工具栏、底部分页条与停靠式页面大纲。已有演示库需 `pnpm db:seed --reset` 才会切换到新数据。
 - **主题包声明式白板布局（`layouts.whiteboard`，Issue IKVM1N）**：第三方主题包新增 `layouts.whiteboard` 白名单，可按枚举重排互动白板的 DOM 容器层——`toolbarPosition: top | left | floating`（左侧自动转为纵向工具轨道，悬浮为画布底部胶囊）、`pageBarPosition: top | bottom | hidden`（`hidden` 收起完整分页条但保留最小翻页控件，保证翻页始终可用）、`outlineDrawer: overlay | docked`（底部浮层或左侧无遮罩面板）、`propertyPanel: side | bottom | hidden`、`showGrid` / `showMinimap` 控制网格与大纲缩略图默认显隐。画布内图元、缩放与命中测试仍由宿主与 Konva 负责，主题不能触达；`validateThemeManifest` 对枚举/布尔做安装期校验，`resolveSafeLayouts` 在运行时再次回退。未声明该键的主题（含内置主题）渲染与改动前逐像素一致，`schemaVersion` 不变；`showGrid` 只提供默认值，用户手动切换后以本地覆盖为准。契约见 `docs/architecture/theming-system.md` §6.2.1 与 `docs/reference/plugin-ui-extension-slots.md` §1.1。
 - **白板页面大纲的环节绑定 UI（多绑 / 未分配收口）**：备课编辑器「页面大纲」新增环节绑定编辑器，勾选多个环节即创建共用页（写入 `segmentIds`，单绑仍双写 legacy `segmentId`），全部取消回到「未分配」并保留页面与内容；显式 `segmentIds: []` 的页面固定置顶在「未分配」分组（任何环节都不可见，可一键分配到当前环节），删页时不再被「属于其它环节」静默拒绝。显式多绑页在备课大纲与课中侧栏展示「共用」徽标，字段缺省的「全部环节可见」页不展示（避免所有历史页亮起、无法区分）。删除确认文案改由 `buildPageDeleteDialog` 统一生成，按 `planDeleteSegmentPage` 的动作列出受影响环节标题：多绑页「从本环节移除」列出仍保留的环节，「彻底删除」列出全部受影响环节；大纲行内删除不再弹 `window.confirm`，统一走白板的环节感知确认框，消除双重确认。宿主契约（`buildLessonEditorWhiteboardHostProps`）新增类型化 `segments: { id, title }[]`，大纲与白板只消费该投影。限制：页面顺序仍为全局 `order`，暂不支持同一页在不同环节排序不同。文档见 `docs/whiteboard/whiteboard-runtime.md`。
