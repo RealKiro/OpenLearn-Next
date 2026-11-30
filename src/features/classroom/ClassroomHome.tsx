@@ -19,6 +19,7 @@ import { onSocketInstance } from '../../services/socket-service';
 import { fetchTeachingModes, type TeachingMode } from './teaching-modes-client';
 import { ClassroomSessionDeleteModal } from './ClassroomSessionDeleteModal';
 import type { ClassroomSessionItem } from './ClassroomSessionManager';
+import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
 
 /**
  * ClassroomHome —— 教师「上课」首页。
@@ -489,6 +490,8 @@ export function ClassroomHome({
               <h1 className="text-lg font-black tracking-tight">{zh ? '上课' : 'Class'}</h1>
               <p className="text-xs text-muted mt-0.5">{dateLabel}</p>
             </div>
+            {/* 门户扩展：顶部遥测岛（网络 / 设备 / 考勤等指标） */}
+            <ExtensionPointRenderer slot="classroom.portal.telemetry" lang={lang} slotProps={{ lang, dateLabel }} />
             {onGoToTimetable && (
               <button
                 type="button"
@@ -645,6 +648,11 @@ export function ClassroomHome({
                     </option>
                   ))}
                 </select>
+                {/* 门户扩展：课程徽章与补充信息 */}
+                <ExtensionPointRenderer
+                  slot="classroom.portal.course_badge"
+                  slotProps={{ lessonId: selectedLesson, classId: liveClassSelectedClassId, lang }}
+                />
               </label>
               <label className="flex flex-col gap-1 min-w-0">
                 <span className="text-2xs font-bold text-muted">{zh ? '模式' : 'Mode'}</span>
@@ -663,6 +671,17 @@ export function ClassroomHome({
                 </select>
               </label>
               <div className="flex items-center gap-2">
+                {/* 门户扩展：课前检查项 */}
+                <ExtensionPointRenderer
+                  slot="classroom.portal.preflight"
+                  lang={lang}
+                  slotProps={{
+                    lessonId: selectedLesson,
+                    classId: liveClassSelectedClassId,
+                    teachingModeId: modeId || null,
+                    lang,
+                  }}
+                />
                 <button
                   type="button"
                   onClick={() => void handlePreClass()}
@@ -682,8 +701,36 @@ export function ClassroomHome({
                   {busy ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
                   <span>{primaryLabel}</span>
                 </button>
+                {/* 门户扩展：启动区附加操作 */}
+                <ExtensionPointRenderer
+                  slot="classroom.portal.launch_action"
+                  slotProps={{
+                    lessonId: selectedLesson,
+                    classId: liveClassSelectedClassId,
+                    teachingModeId: modeId || null,
+                    lang,
+                  }}
+                />
               </div>
             </div>
+            {/* 门户扩展：自定义教学模式（与内置模式选择并列展示） */}
+            <ExtensionPointRenderer
+              slot="classroom.portal.teaching_mode"
+              slotProps={{
+                selectedModeId: modeId,
+                modes,
+                registerHint: (message: string) => {
+                  setHint(message);
+                  setHintAction('none');
+                },
+                lang,
+              }}
+            />
+            {/* 门户扩展：课前学情洞察卡 */}
+            <ExtensionPointRenderer
+              slot="classroom.portal.insight"
+              slotProps={{ lessonId: selectedLesson, classId: liveClassSelectedClassId, lang }}
+            />
             {hint && (
               <div
                 role="status"

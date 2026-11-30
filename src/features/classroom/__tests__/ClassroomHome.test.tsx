@@ -4,6 +4,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { ClassroomHome, type ClassroomHomeProps } from '../ClassroomHome';
 import type { ClassroomSessionItem } from '../ClassroomSessionManager';
 
+vi.mock('../../../plugin-host/extension-point-renderer', () => ({
+  ExtensionPointRenderer: ({ slot, slotProps }: { slot: string; slotProps?: Record<string, unknown> }) => (
+    <div data-testid={`ext-slot-${slot}`} data-slot-props={JSON.stringify(slotProps ?? {})} />
+  ),
+}));
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -496,5 +502,31 @@ describe('ClassroomHome（教师上课首页）', () => {
     });
     expect(screen.getByText('归档第 1 节')).toBeTruthy();
     expect(screen.queryByText('加载更多')).toBeNull();
+  });
+
+  it('渲染全部 6 个门户扩展槽并传递当前课程 / 班级 / 教学模式上下文', async () => {
+    render(<Harness active={[]} initialLesson="les-1" initialClass="cls-1" />);
+    const slots = [
+      'classroom.portal.telemetry',
+      'classroom.portal.course_badge',
+      'classroom.portal.teaching_mode',
+      'classroom.portal.insight',
+      'classroom.portal.preflight',
+      'classroom.portal.launch_action',
+    ];
+    for (const slot of slots) {
+      expect(await screen.findByTestId(`ext-slot-${slot}`)).toBeTruthy();
+    }
+    expect(screen.getByTestId('ext-slot-classroom.portal.course_badge').getAttribute('data-slot-props')).toContain(
+      '"lessonId":"les-1"',
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('ext-slot-classroom.portal.teaching_mode').getAttribute('data-slot-props')).toContain(
+        '"selectedModeId":"lecture"',
+      ),
+    );
+    expect(screen.getByTestId('ext-slot-classroom.portal.launch_action').getAttribute('data-slot-props')).toContain(
+      '"classId":"cls-1"',
+    );
   });
 });
