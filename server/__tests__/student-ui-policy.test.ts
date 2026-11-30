@@ -306,21 +306,21 @@ describe('学生端界面可见性策略', () => {
     const own = await putPolicy(tokTeacherB, {
       scopeType: 'teacher',
       scopeId: teacherB,
-      policy: { version: 1, features: { 'widget.schedules': false } },
+      policy: { version: 1, features: { 'widget.progress-trends': false } },
     });
     expect(own.status).toBe(200);
 
     const other = await putPolicy(tokTeacherA, {
       scopeType: 'teacher',
       scopeId: teacherB,
-      policy: { version: 1, features: { 'widget.schedules': true } },
+      policy: { version: 1, features: { 'widget.progress-trends': true } },
     });
     expect(other.status).toBe(403);
 
     const admin = await putPolicy(tokAdmin, {
       scopeType: 'teacher',
       scopeId: teacherB,
-      policy: { version: 1, features: { 'widget.schedules': true } },
+      policy: { version: 1, features: { 'widget.progress-trends': true } },
     });
     expect(admin.status).toBe(200);
 
