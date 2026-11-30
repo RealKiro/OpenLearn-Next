@@ -144,28 +144,6 @@ describe('AppHeader', () => {
   });
 
   describe('全班专注锁定 (class focus lock)', () => {
-    it('blocks Dashboard navigation and notifies when a locked student clicks it', () => {
-      const setStudentViewStatus = vi.fn();
-      const onBlockedNavigate = vi.fn();
-      render(
-        <AppHeader
-          {...makeProps({
-            activeRole: 'student',
-            session: { name: 'Student', role: 'student', avatar: null },
-            studentViewStatus: 'lesson',
-            isStudentLocked: true,
-            setStudentViewStatus,
-            onBlockedNavigate,
-          })}
-        />,
-      );
-
-      screen.getByText('Dashboard').click();
-
-      expect(setStudentViewStatus).not.toHaveBeenCalled();
-      expect(onBlockedNavigate).toHaveBeenCalledTimes(1);
-    });
-
     it('blocks the brand/logo shortcut as well', () => {
       const setStudentViewStatus = vi.fn();
       const onBlockedNavigate = vi.fn();
@@ -204,7 +182,7 @@ describe('AppHeader', () => {
         />,
       );
 
-      screen.getByText('Dashboard').click();
+      screen.getByTitle('Back to Home').click();
 
       expect(setStudentViewStatus).toHaveBeenCalledWith('dashboard');
       expect(onBlockedNavigate).not.toHaveBeenCalled();
@@ -218,5 +196,20 @@ describe('AppHeader', () => {
 
       expect(setTeacherTab).toHaveBeenCalledWith('dashboard');
     });
+  });
+
+  it('学生端顶部不显示系统总览、Student Dashboard 与系统资源库入口', () => {
+    render(
+      <AppHeader
+        {...makeProps({
+          activeRole: 'student',
+          session: { name: 'Student', role: 'student', avatar: null },
+        })}
+      />,
+    );
+
+    expect(screen.queryByText('Dashboard')).toBeNull();
+    expect(screen.queryByText('Student Dashboard')).toBeNull();
+    expect(screen.queryByText('System Resource Library')).toBeNull();
   });
 });

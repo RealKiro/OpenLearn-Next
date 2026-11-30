@@ -67,11 +67,13 @@ describe('StudentDashboardPanel — 教师可见性策略', () => {
     cleanup();
     renderPanel(policy({}));
     expect(document.getElementById('widget-quick-stats')).not.toBeNull();
-    // 固定默认布局：quick-stats 仍位于默认顺序的位置，不依赖本地存储
-    const ids = Array.from(document.querySelectorAll('[data-widget-id]')).map((el) =>
+    // 固定默认布局：quick-stats 仍在右栏位置，不依赖本地存储
+    const ids = Array.from(document.querySelectorAll('#student-dashboard-panel-overview [data-widget-id]')).map((el) =>
       el.getAttribute('data-widget-id'),
     );
-    expect(ids[3]).toBe('quick-stats');
+    expect(ids).toContain('quick-stats');
+    expect(ids).toContain('resource-library');
+    expect(ids.indexOf('quick-stats')).toBeLessThan(ids.indexOf('resource-library'));
   });
 
   it('hideGuidance 关闭身份头与组件副标题', () => {

@@ -9,9 +9,9 @@ afterEach(() => {
 describe('StudentQuickStats', () => {
   it('renders the four quick stat labels', () => {
     render(<StudentQuickStats studentDashboardData={{ classes: [], assignments: [], schedules: [] }} />);
-    expect(screen.getByText('Enrolled Classes')).toBeTruthy();
-    expect(screen.getByText('Completed Assignments')).toBeTruthy();
-    expect(screen.getByText('Pending Assignments')).toBeTruthy();
-    expect(screen.getByText('Upcoming Lessons')).toBeTruthy();
+    expect(screen.getByText('在读班级')).toBeTruthy();
+    expect(screen.getByText('已完成作业')).toBeTruthy();
+    expect(screen.getByText('待完成作业')).toBeTruthy();
+    expect(screen.getByText('本周课节')).toBeTruthy();
   });
 });

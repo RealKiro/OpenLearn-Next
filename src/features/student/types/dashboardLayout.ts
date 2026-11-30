@@ -2,38 +2,40 @@ import type { StudentDashboardWidgetId } from '../../../../packages/core/student
 
 export type DashboardWidgetId = StudentDashboardWidgetId;
 
-export type WidgetSize = 'third' | 'half' | 'two-thirds' | 'full';
+/** 学生首页两栏骨架：main 为左 2/3 主区，side 为右 1/3 侧区。 */
+export type DashboardColumn = 'main' | 'side';
 
 export interface WidgetLayoutConfig {
   id: DashboardWidgetId;
-  size: WidgetSize;
+  column: DashboardColumn;
+  /** 仅 main 栏生效：xl 时占左栏内部列数，2 表示大图表跨满左栏。 */
+  span?: 1 | 2;
   visible: boolean;
-  collapsed?: boolean;
 }
 
-export const SIZE_TO_COL_SPAN: Record<WidgetSize, string> = {
-  third: 'lg:col-span-4 col-span-1',
-  half: 'lg:col-span-6 col-span-1',
-  'two-thirds': 'lg:col-span-8 col-span-1',
-  full: 'lg:col-span-12 col-span-1',
-};
-
 /**
- * 默认布局按「学习路径」排序（Issue IKVKVF）：
- * 待办作业 → 最近课节 → 在学课程 → 学情概览 → 测评 ↔ 成绩走势（各占 1/2，左右对称对齐）
- * → 长期学业 → 插件扩展。
+ * 默认布局按「学习路径 + 两栏骨架」排序：
+ * 左栏（main）：待办作业 → 课程进度 → 我的测评 → 周度走势 → 插件扩展；
+ * 右栏（side）：学情概览、系统资源库。
  *
- * 学生首页固定使用这一份布局，不再提供预设、拖拽、尺寸与折叠等自定义。
+ * 宽度与顺序全部固定：首页不提供预设、拖拽、尺寸与折叠自定义。
  */
 export const DEFAULT_WIDGET_LAYOUT: WidgetLayoutConfig[] = [
-  { id: 'upcoming-assignments', size: 'two-thirds', visible: true },
-  { id: 'schedules', size: 'third', visible: true },
-  { id: 'course-progress', size: 'half', visible: true },
-  { id: 'quick-stats', size: 'half', visible: true },
-  // assessments ↔ progress-trends 同为 half：宽度对称，视觉对齐（Issue IKVKVF follow-up）
-  { id: 'assessments', size: 'half', visible: true },
-  { id: 'progress-trends', size: 'half', visible: true },
-  { id: 'academic-trajectory', size: 'full', visible: true },
-  { id: 'academic-comparison', size: 'full', visible: true },
-  { id: 'extension-views', size: 'full', visible: true },
+  { id: 'upcoming-assignments', column: 'main', span: 1, visible: true },
+  { id: 'course-progress', column: 'main', span: 1, visible: true },
+  { id: 'assessments', column: 'main', span: 1, visible: true },
+  { id: 'progress-trends', column: 'main', span: 2, visible: true },
+  { id: 'extension-views', column: 'main', span: 1, visible: true },
+  { id: 'quick-stats', column: 'side', visible: true },
+  { id: 'resource-library', column: 'side', visible: true },
+  { id: 'academic-trajectory', column: 'main', span: 2, visible: true },
+  { id: 'academic-comparison', column: 'main', span: 2, visible: true },
 ];
+
+/** 数据为空时整张卡片不渲染，避免留下 p-8 占位空壳。 */
+export const WIDGET_DATA_KEY: Partial<Record<DashboardWidgetId, 'assignments' | 'progress'>> = {
+  'upcoming-assignments': 'assignments',
+  'course-progress': 'progress',
+  'progress-trends': 'assignments',
+  'academic-trajectory': 'assignments',
+};
