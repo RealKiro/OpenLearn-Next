@@ -98,7 +98,7 @@ export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
       {/* 完整分页条：hidden 时收起，改由下方最小翻页控件兜底 */}
       {!isHidden && (
         <div
-          className={`${fullBarPositionClass} flex items-center gap-1.5 bg-surface/90 backdrop-blur-md px-3 py-1.5 rounded-full shadow-lg border border-theme font-sans select-none text-main`}
+          className={`${fullBarPositionClass} flex items-center gap-1.5 whitespace-nowrap bg-surface/90 backdrop-blur-md px-3 py-1.5 rounded-full shadow-lg border border-theme font-sans select-none text-main`}
           data-wb-pagebar-position={position}
           data-wb-pagebar-dock={dock}
         >

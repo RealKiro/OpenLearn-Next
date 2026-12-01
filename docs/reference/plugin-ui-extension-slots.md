@@ -1099,7 +1099,7 @@ export interface WhiteboardContextMenuSlotProps {
 
 #### `whiteboard.pagebar.action` 与 `whiteboard.page_drawer.action`（分页条与页面大纲动作）
 
-- **挂载位置**：`src/features/whiteboard/components/WhiteboardPageBar.tsx`（底部悬浮分页条右侧扩展区，以及页面大纲抽屉右上角动作区）。
+- **挂载位置**：`src/features/whiteboard/components/WhiteboardPageBar.tsx`（分页条右侧扩展区，以及页面大纲抽屉右上角动作区）。
 
 ```tsx
 async function activate(ctx) {

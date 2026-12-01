@@ -52,6 +52,7 @@ vi.mock('../../../services/socket-service', () => ({
 }));
 
 import { InteractiveWhiteboard } from '../InteractiveWhiteboard';
+import { WhiteboardPageBarPortalProvider } from '../page-bar-portal';
 
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, value: 802 });
@@ -186,6 +187,61 @@ describe('InteractiveWhiteboard theme layout wiring (IKVM1N)', () => {
     // 悬浮工具栏锚定画布容器底部，分页条条带必须留出 ≥ 工具栏高度的下内边距
     expect(band.className).toContain('pb-20');
     expect(band.querySelector('[data-wb-pagebar-position="bottom"]')).toBeTruthy();
+  });
+
+  it('宿主提供顶栏槽位时分页条 portal 进该行，不再占用画布外条带（IKZ588 后续）', () => {
+    const host = document.createElement('div');
+    host.dataset.wbPagebarHost = 'true';
+    document.body.appendChild(host);
+    try {
+      const { container } = render(
+        <WhiteboardPageBarPortalProvider value={host}>
+          <InteractiveWhiteboard
+            lessonId="l1"
+            elements={[]}
+            userRole="teacher"
+            readOnly={false}
+            onElementAdd={vi.fn(async () => {})}
+            onRefresh={vi.fn()}
+          />
+        </WhiteboardPageBarPortalProvider>,
+      );
+
+      const bar = host.querySelector('[data-wb-pagebar-position="top"]') as HTMLElement;
+      expect(bar).toBeTruthy();
+      // 白板自身不再渲染顶部条带，避免多出一条空白行
+      expect(container.querySelector('[data-wb-pagebar-band]')).toBeNull();
+      expect(container.querySelector('[data-wb-pagebar-position="top"]')).toBeNull();
+    } finally {
+      host.remove();
+    }
+  });
+
+  it('主题声明分页条置底时仍保留下沿条带，不被顶栏槽位接管（IKZ588 后续）', () => {
+    useThemeStore.setState({
+      resolvedLayouts: resolveSafeLayouts({ whiteboard: { pageBarPosition: 'bottom' } }),
+    });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      const { container } = render(
+        <WhiteboardPageBarPortalProvider value={host}>
+          <InteractiveWhiteboard
+            lessonId="l1"
+            elements={[]}
+            userRole="teacher"
+            readOnly={false}
+            onElementAdd={vi.fn(async () => {})}
+            onRefresh={vi.fn()}
+          />
+        </WhiteboardPageBarPortalProvider>,
+      );
+
+      expect(host.querySelector('[data-wb-pagebar-position]')).toBeNull();
+      expect(container.querySelector('[data-wb-pagebar-band="bottom"]')).toBeTruthy();
+    } finally {
+      host.remove();
+    }
   });
 
   it('大纲抽屉仍锚定在画布视口内，定位不被分页条条带改变（IKZ588）', () => {

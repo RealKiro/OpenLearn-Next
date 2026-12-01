@@ -92,4 +92,23 @@ describe('StudentLessonHeader', () => {
     expect(screen.queryByText('Back to Dashboard')).toBeNull();
     expect(screen.getByText('Answer Locked · Complete and submit work')).toBeTruthy();
   });
+
+  it('IKZ588: 中部槽位渲染在标题与「环节 / 心情打卡」之间', () => {
+    render(
+      <StudentLessonHeader
+        {...makeProps({ lang: 'zh', segmentIndex: 1, segmentCount: 3, onOpenIcebreaker: vi.fn() })}
+        centerSlot={<div data-testid="wb-pagebar-slot" />}
+      />,
+    );
+
+    const slot = screen.getByTestId('wb-pagebar-slot');
+    const topic = screen.getByTestId('student-learning-topic');
+    const mood = screen.getByTestId('open-icebreaker-btn');
+
+    expect(slot.closest('header')).toBeTruthy();
+    expect(topic.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(slot.compareDocumentPosition(mood) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 分页条不再与右侧「环节 / 心情打卡」挤在同一个右对齐容器
+    expect(mood.parentElement?.contains(slot)).toBe(false);
+  });
 });

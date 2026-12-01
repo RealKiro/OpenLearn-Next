@@ -13,6 +13,7 @@ import { useStudentActiveSession } from './useStudentActiveSession';
 import type { StudentFullscreenPanel } from './studentFullscreenLayout';
 import { useOptionalPluginHost } from '../../plugin-host/plugin-host-context';
 import { buildStudentWhiteboardHostProps } from '../whiteboard/host/whiteboard-host-contract';
+import { WhiteboardPageBarPortalProvider } from '../whiteboard/page-bar-portal';
 import { extensionCoversSegmentType, normalizeSegmentType } from '../../../packages/core/plugin-host/mode-pack';
 import {
   isModePacksEnabled,
@@ -247,6 +248,8 @@ export function StudentLessonView(props: StudentLessonViewProps) {
 
   // Issue #131: 学生端破冰心情打卡状态
   const [icebreakerOpen, setIcebreakerOpen] = useState(false);
+  /** 学生课堂顶栏中的分页条槽位：白板把分页条 portal 到这里，与环节/心情打卡共用一行。 */
+  const [whiteboardPageBarHost, setWhiteboardPageBarHost] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!effectiveClassId || !selectedLesson) return;
@@ -358,26 +361,31 @@ export function StudentLessonView(props: StudentLessonViewProps) {
         segmentIndex={segmentIndex}
         segmentCount={timelineSegments?.length ?? 0}
         onOpenIcebreaker={() => setIcebreakerOpen(true)}
+        centerSlot={
+          <div ref={setWhiteboardPageBarHost} data-wb-pagebar-host className="flex min-w-0 max-w-full items-center" />
+        }
       />
       <SegmentGateBanner access={segmentAccess} lang={lang} />
-      {classroomMode === 'xuean' ? (
-        <XueanStudentClassroom
-          {...shellProps}
-          flow={studentFlowController}
-          blockSegmentContent={blockSegmentContent}
-          primarySurface={primaryStudentWorkspace ? workspace : null}
-          extraSurface={!primaryStudentWorkspace && matchingStudentMain.length > 0 ? workspace : null}
-          segment={segmentForWorkspace ?? { id: selectedLesson || 'xuean', type: 'xuean', title: topic }}
-        />
-      ) : (
-        <WhiteboardStudentClassroom
-          {...shellProps}
-          contentSegmentId={contentSegmentId}
-          studentName={studentName}
-          primarySurface={primaryStudentWorkspace ? workspace : null}
-          extraSurface={!primaryStudentWorkspace && matchingStudentMain.length > 0 ? workspace : null}
-        />
-      )}
+      <WhiteboardPageBarPortalProvider value={whiteboardPageBarHost}>
+        {classroomMode === 'xuean' ? (
+          <XueanStudentClassroom
+            {...shellProps}
+            flow={studentFlowController}
+            blockSegmentContent={blockSegmentContent}
+            primarySurface={primaryStudentWorkspace ? workspace : null}
+            extraSurface={!primaryStudentWorkspace && matchingStudentMain.length > 0 ? workspace : null}
+            segment={segmentForWorkspace ?? { id: selectedLesson || 'xuean', type: 'xuean', title: topic }}
+          />
+        ) : (
+          <WhiteboardStudentClassroom
+            {...shellProps}
+            contentSegmentId={contentSegmentId}
+            studentName={studentName}
+            primarySurface={primaryStudentWorkspace ? workspace : null}
+            extraSurface={!primaryStudentWorkspace && matchingStudentMain.length > 0 ? workspace : null}
+          />
+        )}
+      </WhiteboardPageBarPortalProvider>
 
       {/* Issue #131: 学生端课前破冰心情打卡弹窗 */}
       <StudentIcebreakerModal

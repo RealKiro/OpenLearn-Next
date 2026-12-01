@@ -127,7 +127,7 @@ fullscreenRendererRegistry.register(type, (props) => <JSX />, pluginId);
 | `whiteboard.context_menu`       | 画布与组件右键菜单扩展区（支持 `target` 与 `targetType` 过滤）              | `InteractiveWhiteboard.tsx`                  |
 | `whiteboard.dock.plugin`        | 画板左下角活跃插件悬浮坞                                                    | `InteractiveWhiteboard.tsx`                  |
 | `whiteboard.canvas.widget`      | 画布浮层可拖拽任务卡片                                                      | `InteractiveWhiteboard.tsx`                  |
-| `whiteboard.pagebar.action`     | 底部悬浮分页条右侧动作扩展                                                  | `components/WhiteboardPageBar.tsx`           |
+| `whiteboard.pagebar.action`     | 分页条右侧动作扩展（位置由宿主/主题决定）                                   | `components/WhiteboardPageBar.tsx`           |
 | `whiteboard.page_drawer.action` | 页面大纲与缩略图抽屉右上角动作扩展                                          | `components/WhiteboardPageBar.tsx`           |
 | `whiteboard.properties.addon`   | 属性编辑侧边栏附加配置区块                                                  | `components/WhiteboardPropertiesSidebar.tsx` |
 | `anchor:whiteboard-toolbar:*`   | 顶部工具栏锚点扩展（`cursor` / `pen` / `quiz` / `presentation` 等）         | `components/WhiteboardToolbar.tsx`           |

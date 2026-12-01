@@ -10,6 +10,7 @@ import React, {
   lazy,
   Suspense,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Stage, Layer, Rect, Circle, Line, Text as KonvaText, Group } from 'react-konva';
 import {
   MousePointer2,
@@ -92,6 +93,7 @@ import { isTypingTarget } from '../learning-surface/keyboard';
 import { WhiteboardToolbar } from './components/WhiteboardToolbar';
 import { DeferredMountWhenVisible } from './components/DeferredMountWhenVisible';
 import { WhiteboardPageBar, WhiteboardPageDrawer } from './components/WhiteboardPageBar';
+import { useWhiteboardPageBarPortalTarget } from './page-bar-portal';
 import { WhiteboardDialog } from './components/WhiteboardDialog';
 import { AssignmentSubmitDialog } from './components/AssignmentSubmitDialog';
 import { WhiteboardPropertiesSidebar, type ElementUpdateResult } from './components/WhiteboardPropertiesSidebar';
@@ -3910,6 +3912,8 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
 
     const canvasReadOnlyPolicy = resolveCanvasReadOnlyPolicy(readOnly);
     const isFullscreenActive = fullscreenView.active;
+    /** 宿主（学生课堂顶栏）预留的分页条槽位；有槽位时不再占用画布外条带。 */
+    const pageBarPortalTarget = useWhiteboardPageBarPortalTarget();
 
     const selectedToolbarEl =
       canvasReadOnlyPolicy.selectionEnabled && selectedShapeId && !contextMenu && !isFullscreenActive
@@ -3993,6 +3997,11 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
      * （顶部/底部由主题声明），画布视口只负责滚动与渲染内容。
      */
     const pageBarVisible = canvasReadOnlyPolicy.pageBarVisible && !hidePageBar;
+    /**
+     * `bottom` 主题保留下沿条带；`top` / `hidden` 在宿主提供槽位时并入宿主行
+     * （学生课堂顶栏「环节 / 心情打卡」那一行），避免再占一条空白带。
+     */
+    const pageBarHosted = pageBarVisible && pageBarPortalTarget != null && layoutPlan.pageBar.position !== 'bottom';
     const pageBarNode = pageBarVisible ? (
       <WhiteboardPageBar
         pages={pages}
@@ -4071,7 +4080,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
           >
             {layoutPlan.toolbar.position !== 'left' && toolbarNode}
 
-            {pageBarVisible && layoutPlan.pageBar.position !== 'bottom' && (
+            {pageBarVisible && !pageBarHosted && layoutPlan.pageBar.position !== 'bottom' && (
               <div
                 data-wb-pagebar-band="top"
                 inert={isFullscreenActive ? true : undefined}
@@ -4080,6 +4089,8 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
                 {pageBarNode}
               </div>
             )}
+
+            {pageBarHosted && pageBarPortalTarget ? createPortal(pageBarNode, pageBarPortalTarget) : null}
 
             <div
               ref={containerRef}
@@ -4431,7 +4442,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
               )}
             </div>
 
-            {pageBarVisible && layoutPlan.pageBar.position === 'bottom' && (
+            {pageBarVisible && !pageBarHosted && layoutPlan.pageBar.position === 'bottom' && (
               <div
                 data-wb-pagebar-band="bottom"
                 inert={isFullscreenActive ? true : undefined}

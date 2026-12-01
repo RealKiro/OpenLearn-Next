@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor } from '@testing-library/react';
 import { Suspense } from 'react';
+import { createPortal } from 'react-dom';
 import type { StudentType, Lesson } from '../../../types/app';
 import { StudentLessonView, type StudentLessonViewProps } from '../StudentLessonView';
 import { PluginHostProvider } from '../../../plugin-host/plugin-host-context';
 import type { FrontendPluginHost } from '../../../plugin-host/plugin-host';
+import { useWhiteboardPageBarPortalTarget } from '../../whiteboard/page-bar-portal';
 
 const allProps: StudentLessonViewProps = {
   students: [{ id: 's1', name: 'Alice', locked_lesson_id: null }] as unknown as StudentType[],
@@ -129,5 +131,59 @@ describe('StudentLessonView', () => {
     );
     expect(screen.getByTestId('student-whiteboard-classroom')).toBeTruthy();
     expect(screen.queryByText('Interactive Whiteboard')).toBeNull();
+  });
+
+  it('IKZ588: 白板分页条槽位落在顶栏「返回看板」那一行（标题之后、环节计数之前）', () => {
+    // 用 primary 学员工作区当探针：它和白板处在同一棵子树里，能拿到宿主槽位时
+    // 就把分页条 portal 进去 —— 等价于 InteractiveWhiteboard 的 `pageBarHosted` 分支。
+    // 外层刻意不直接用 hook：ExtensionPointRenderer 会无参调用一次注册函数做
+    // lazy-factory 探针，直接用 hook 会触发一次无害但吵人的 invalid-hook 告警。
+    function PageBarProbeInner() {
+      const target = useWhiteboardPageBarPortalTarget();
+      if (!target) return <span data-testid="pagebar-no-target" />;
+      return <>{createPortal(<span data-testid="pagebar-portaled" />, target)}</>;
+    }
+    function PageBarProbe() {
+      return <PageBarProbeInner />;
+    }
+    const host = {
+      getExtensions: (slot: string) =>
+        slot === 'classroom.active_segment.student_main'
+          ? [
+              {
+                id: 'wb',
+                pluginId: 'builtin',
+                targetType: 'whiteboard',
+                slotProps: { primary: true },
+                component: PageBarProbe,
+              },
+            ]
+          : [],
+    } as unknown as FrontendPluginHost;
+
+    render(
+      <PluginHostProvider host={host}>
+        <StudentLessonView
+          {...allProps}
+          activeSegmentId="seg-wb"
+          timelineSegments={[{ id: 'seg-wb', type: 'whiteboard', title: '板书' }]}
+        />
+      </PluginHostProvider>,
+    );
+
+    const slot = document.querySelector('[data-wb-pagebar-host]') as HTMLElement;
+    expect(slot).toBeTruthy();
+    // 与「Back to Dashboard」同一行：槽位必须挂在顶栏 header 内
+    expect(slot.closest('header')).toBeTruthy();
+
+    const back = screen.getByText('Back to Dashboard');
+    expect(back.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const topic = screen.getByTestId('student-learning-topic');
+    expect(topic.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // 槽位真的能收到 portal 内容，而不是一个空占位
+    expect(slot.contains(screen.getByTestId('pagebar-portaled'))).toBe(true);
+    expect(screen.queryByTestId('pagebar-no-target')).toBeNull();
   });
 });
