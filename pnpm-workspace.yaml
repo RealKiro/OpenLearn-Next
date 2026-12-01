@@ -32,8 +32,12 @@ overrides:
   protobufjs: '>=7.6.5'
   ooxml-core: '1.8.2'
   ooxml-ui: '1.8.3'
-  # GHSA-2gc4-cqfq-p2gv。socket.io 4.8.x 依赖 engine.io ~6.6.0，锁文件会停在未修复的 6.6.8。
-  engine.io: '>=6.6.10'
+  # GHSA-v775-f652-7rv6（Engine.IO DoS via unhandled upgrade error）。socket.io 4.8.x
+  # 依赖 engine.io ~6.6.0，锁文件此前停在 6.6.11，修复版为 >=6.6.12。
+  engine.io: '>=6.6.12'
+  # GHSA-ghv9-86vm-4v8m（cross-spawn 在 Windows 下执行批处理文件的命令注入）。
+  # eslint 10 依赖 cross-spawn 7.0.6；7.1.0 为已修复版本。
+  cross-spawn: '7.1.0'
   # brace-expansion 5.x DoS（CVE-2026-14257 及后续）。v1/v2 属于 minimatch 3/5，不在公告范围内，不能整包抬到 5。
   'brace-expansion@>=4': '5.0.12'
   # jsdom 29 使用 undici 7。不要抬到 8（那是 jsdom 30 的主版本）。

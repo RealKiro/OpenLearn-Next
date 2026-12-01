@@ -65,6 +65,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixes
 
+- **security-audit 因两个高危依赖公告转红**：`pnpm-workspace.yaml` 的 overrides 把 `cross-spawn` 钉到 `7.1.0`（GHSA-ghv9-86vm-4v8m，eslint 10 仍带入 7.0.6；不抬到 8.x 以免跨主版本）与 `engine.io` 抬到 `>=6.6.12`（GHSA-v775-f652-7rv6，socket.io 4.8.x 仍带入 6.6.11），仅收紧版本下限、不变更直接依赖；`pnpm audit --audit-level high --registry https://registry.npmjs.org/` 已恢复通过。
 - **课程包导入不校验版本上限，未来版本会被静默按 v4 解析**：`parseCoursePackage` 此前只校验 `format` 与 `version` 是否为正整数，`version: 5` 的包会进入 schema 解析、未知字段被 zod 丢弃，教师看到「导入成功」却少了内容。现导入端在 schema 校验前挡掉「比本平台新」的包：`version > 4` 返回 400 与「课程包版本过新（version=N，本平台最高支持 4）」，向下兼容（v1–v4 缺省字段走默认值、页面绑定字段原样透传）保持不变。规范补充版本策略说明，文档见 `docs/reference/course-package-spec.md` §2.1。
 - **白板页内元素计数与整页操作统一按页身份**：`whiteboard.pagebar.action` / `page_drawer.action` 缩略图、课中环节大纲的「N 组件」计数、空状态判定原先各自手写下标 + `segmentId` 过滤，分页条缩略图只认 `data.page`、还会把 `page_meta` 计入组件数；现统一走 `isElementVisibleOnPage`（页面 `pageId` 优先，显式多绑页的元素级 `segmentId` 降级为溯源）。删除共享页 / 从环节取消挂载不再删除当前环节笔迹，只有全局删页才按页身份清理整页元素；复制页面改为复制整页内容，不再漏掉其它环节在同一页上的笔迹。
 - **Gitee Go 流水线的 doc-version 检查此前是假绿灯**：`python-build` 托管容器内没有 `node`，`audit-tools/run.sh` 第 2.9 段的 `node scripts/check-doc-version.mjs` 被 `|| true` 吞掉，日志仍打印 `doc_version_drift=0` 并整体成功——版本标记校验实际从未在流水线执行。现两条流水线各增加一个 `build@nodejs` 步骤（Node 24.22.1）显式运行该脚本；`audit-tools/run.sh` 在检测不到 node 时输出 `::warning::` 并说明已跳过，不再静默记 0。
