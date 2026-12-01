@@ -155,6 +155,11 @@ describe('宿主适配器的语义契约', () => {
     expect(buildStudent({ readOnly: true }).readOnly).toBe(true);
   });
 
+  it('学生课堂的页面大纲恒为只读（学生只读教师设定好的页面）', () => {
+    expect(buildStudent().pagesReadOnly).toBe(true);
+    expect(buildStudent({ readOnly: false }).pagesReadOnly).toBe(true);
+  });
+
   it('备课编辑器固定隐藏页面栏并注入拖放回调', () => {
     const onPagesStateChange = vi.fn();
     const onElementDragChange = vi.fn();
@@ -209,6 +214,15 @@ describe('契约校验能抓住漏传与语义漂移', () => {
         readOnly: undefined as unknown as boolean,
       }),
     ).toContain('readOnly must be a boolean');
+  });
+
+  it('学生端放开页面大纲编辑会被报告', () => {
+    expect(
+      findWhiteboardHostContractViolations('student-classroom', { ...buildStudent(), pagesReadOnly: false }),
+    ).toContain('pagesReadOnly must be true in student classroom');
+    expect(() =>
+      assertWhiteboardHostContract('student-classroom', { ...buildStudent(), pagesReadOnly: false }),
+    ).toThrow(/pagesReadOnly/);
   });
 
   it('备课端取消隐藏页面栏会被报告', () => {

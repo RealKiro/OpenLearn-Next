@@ -34,6 +34,12 @@ export interface UseWhiteboardPagesOptions<T extends WhiteboardElementLike> {
   segments?: readonly WhiteboardSegmentOption[];
   lessonId: string;
   userRole?: 'teacher' | 'student';
+  /**
+   * 页面大纲只读（学生端）：页面清单由教师设定，学生只跟随、不改结构。
+   * 翻页/看缩略图仍然可用；新建、重命名、复制、移动、删除、环节绑定一律短路，
+   * 避免本地改完被下一次广播覆盖（也避免误以为自己的改动生效）。
+   */
+  pagesReadOnly?: boolean;
   socketRef: React.MutableRefObject<{ emit?: (event: string, ...args: unknown[]) => void } | null | undefined>;
   onElementAdd?: (type: string, data: Record<string, unknown>) => Promise<unknown> | void;
   onElementUpdate?: (elementId: string, data: Record<string, unknown>) => Promise<unknown> | void;
@@ -57,6 +63,7 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
   segments,
   lessonId,
   userRole,
+  pagesReadOnly = false,
   socketRef,
   onElementAdd,
   onElementUpdate,
@@ -172,6 +179,8 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
 
   const savePagesConfig = useCallback(
     (newPages: WhiteboardPageItem[]) => {
+      // 只读大纲：学生端不得回写页面结构（HTTP 与 socket 都会被服务端拒绝，本地也不改）
+      if (pagesReadOnly) return;
       const metaEl = safeElements.find((el) => el.type === 'page_meta');
       if (metaEl && onElementUpdate) {
         onElementUpdate(metaEl.id, { pages: newPages });
@@ -186,7 +195,7 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
         });
       }
     },
-    [safeElements, onElementUpdate, onElementAdd, socketRef, lessonId],
+    [pagesReadOnly, safeElements, onElementUpdate, onElementAdd, socketRef, lessonId],
   );
 
   const programmaticPageSwitchRef = useRef(false);
@@ -195,7 +204,8 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
       programmaticPageSwitchRef.current = true;
       setCurrentPage(idx);
       setActiveMenuPageIdx(null);
-      if (socketRef.current?.emit) {
+      // 只读大纲（学生端）：本地翻页可以，但不得把全班的页指针拽到自己这里
+      if (!pagesReadOnly && socketRef.current?.emit) {
         socketRef.current.emit('whiteboard-update', {
           roomId: lessonId,
           type: 'page-change',
@@ -205,11 +215,12 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
       // 会话保存：防抖回写当前页（教师离开后重进可恢复）
       persistPageChange(idx);
     },
-    [socketRef, lessonId, persistPageChange],
+    [pagesReadOnly, socketRef, lessonId, persistPageChange],
   );
 
   const handleAddPage = useCallback(
     (customTitle?: string) => {
+      if (pagesReadOnly) return;
       const { newPages, newIndex } = createPageItem(pages, customTitle, Date.now(), activeSegmentId);
       setPages(newPages);
       setCurrentPage(newIndex);
@@ -222,11 +233,15 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
         });
       }
     },
-    [pages, activeSegmentId, savePagesConfig, socketRef, lessonId],
+    [pagesReadOnly, pages, activeSegmentId, savePagesConfig, socketRef, lessonId],
   );
 
   const handleRenamePage = useCallback(
     (idx: number, newTitle: string) => {
+      if (pagesReadOnly) {
+        setEditingPageIdx(null);
+        return;
+      }
       if (!newTitle.trim()) {
         setEditingPageIdx(null);
         return;
@@ -237,11 +252,12 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
       setEditingPageIdx(null);
       setEditingPageTitle('');
     },
-    [pages, savePagesConfig],
+    [pagesReadOnly, pages, savePagesConfig],
   );
 
   const handleDuplicatePage = useCallback(
     (idx: number) => {
+      if (pagesReadOnly) return;
       const targetPage = pages[idx];
       if (!targetPage) return;
       const dupResult = duplicatePageItem(pages, idx);
@@ -279,7 +295,7 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
         }
       });
     },
-    [pages, savePagesConfig, safeElements, onElementAdd, onElementUpdate],
+    [pagesReadOnly, pages, savePagesConfig, safeElements, onElementAdd, onElementUpdate],
   );
 
   /**
@@ -289,6 +305,7 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
    */
   const applyPageDelete = useCallback(
     (idx: number, segmentId: string | null) => {
+      if (pagesReadOnly) return;
       const pageToDelete = pages[idx];
       if (!pageToDelete) return;
       const plan = planDeleteSegmentPage(
@@ -333,7 +350,17 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
       const dialog = buildPageDeleteDialog(plan, plan.targetPage, segments ?? [], segmentId, pageElements.length);
       setDialog({ ...dialog, type: 'confirm', onConfirm: performDelete });
     },
-    [pages, segments, safeElements, onElementDelete, onElementUpdate, currentPage, savePagesConfig, setDialog],
+    [
+      pagesReadOnly,
+      pages,
+      segments,
+      safeElements,
+      onElementDelete,
+      onElementUpdate,
+      currentPage,
+      savePagesConfig,
+      setDialog,
+    ],
   );
 
   const handleDeletePage = useCallback(
@@ -350,6 +377,7 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
    */
   const handleTogglePageSegment = useCallback(
     (idx: number, segmentId: string) => {
+      if (pagesReadOnly) return;
       const page = pages[idx];
       if (!page) return;
       const nextPage = togglePageSegmentBinding(
@@ -367,11 +395,12 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
       }
       savePagesConfig(nextPages);
     },
-    [pages, segments, currentPage, activeSegmentId, savePagesConfig],
+    [pagesReadOnly, pages, segments, currentPage, activeSegmentId, savePagesConfig],
   );
 
   const handleMovePage = useCallback(
     (idx: number, direction: 'left' | 'right') => {
+      if (pagesReadOnly) return;
       const moveResult = movePageItem(pages, idx, direction);
       if (!moveResult) return;
       const { newPages, targetIndex } = moveResult;
@@ -391,7 +420,7 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
       }
       savePagesConfig(newPages);
     },
-    [pages, currentPage, savePagesConfig, safeElements, onElementUpdate],
+    [pagesReadOnly, pages, currentPage, savePagesConfig, safeElements, onElementUpdate],
   );
 
   return {

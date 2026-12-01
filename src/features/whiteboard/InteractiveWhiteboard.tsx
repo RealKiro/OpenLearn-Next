@@ -238,6 +238,12 @@ export interface InteractiveWhiteboardProps {
   onFullscreenSync?: (elementId: string | null, mode?: 'board' | 'browser' | 'fill') => void;
   /** 是否隐藏画布内的白板分页大纲栏（例如已在外层备课边栏中独立渲染大纲） */
   hidePageBar?: boolean;
+  /**
+   * 页面大纲只读（学生端）：允许翻页与浏览大纲，但禁止新建/重命名/复制/移动/删除页面。
+   * 学生端页面清单由教师设定并随广播同步，本地编辑会被下一次 `page-meta-update` 覆盖，
+   * 因此直接关掉入口（配合 useWhiteboardPages 的写入守卫双重保险）。
+   */
+  pagesReadOnly?: boolean;
   /** 宿主注入到工具栏右侧的附加内容（如课堂倒计时）。 */
   toolbarExtras?: React.ReactNode;
   /** 页面列表与当前页状态回调，供外层边栏渲染大纲 */
@@ -323,6 +329,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       followRemoteFullscreen = false,
       onFullscreenSync,
       hidePageBar = false,
+      pagesReadOnly = false,
       toolbarExtras,
       onPagesStateChange,
       segments,
@@ -408,6 +415,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       segments,
       lessonId,
       userRole,
+      pagesReadOnly,
       socketRef,
       onElementAdd,
       onElementUpdate,
@@ -4028,6 +4036,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
         showMinimap={layoutPlan.showMinimap}
         dock="inline"
         renderDrawer={false}
+        canEditPages={!pagesReadOnly}
       />
     ) : null;
 
@@ -4438,6 +4447,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
                   handleAddPage={handleAddPage}
                   drawerMode={layoutPlan.outlineDrawer}
                   showMinimap={layoutPlan.showMinimap}
+                  canEditPages={!pagesReadOnly}
                 />
               )}
             </div>

@@ -220,6 +220,62 @@ describe('Whiteboard PageBar & Overlays Component Tests', () => {
       expect(container.querySelector('[data-wb-pagebar-position="top"]')).toBeTruthy();
       expect(container.querySelector('[data-wb-outline-drawer]')).toBeNull();
     });
+
+    describe('canEditPages=false（学生端只读大纲）', () => {
+      const readonlyProps: WhiteboardPageBarProps = { ...defaultPageBarProps, canEditPages: false };
+
+      it('1. 不再渲染新建页与页面选项菜单，只保留翻页与大纲浏览', () => {
+        const { container } = render(<WhiteboardPageBar {...readonlyProps} />);
+
+        expect(screen.queryByTitle('新建白板页面')).toBeNull();
+        expect(screen.queryByTitle('页面选项')).toBeNull();
+        expect(container.querySelector('[data-wb-pagebar-readonly="true"]')).toBeTruthy();
+
+        // 翻页仍然可用（只读 ≠ 不能翻页）
+        fireEvent.click(screen.getByTitle('下一页'));
+        expect(defaultPageBarProps.handleSwitchPage).toHaveBeenCalledWith(1);
+      });
+
+      it('2. 双击页签不再进入重命名态', () => {
+        const setEditingIdx = vi.fn();
+        render(<WhiteboardPageBar {...readonlyProps} setEditingPageIdx={setEditingIdx} />);
+
+        fireEvent.doubleClick(screen.getByText('第 2 页：物理实验探究'));
+        expect(setEditingIdx).not.toHaveBeenCalled();
+      });
+
+      it('3. 大纲抽屉不渲染新建/重命名/复制/移动/删除入口，切页仍然生效', () => {
+        const handleSwitchPage = vi.fn();
+        const { container } = render(
+          <WhiteboardPageBar {...readonlyProps} showPageDrawer handleSwitchPage={handleSwitchPage} />,
+        );
+
+        const drawer = container.querySelector('[data-wb-outline-drawer="overlay"]') as HTMLElement;
+        expect(drawer).toBeTruthy();
+        expect(drawer.querySelector('[data-wb-outline-readonly="true"]')).toBeTruthy();
+        expect(within(drawer).queryByText('新建页面')).toBeNull();
+        expect(within(drawer).queryByTitle('重命名')).toBeNull();
+        expect(within(drawer).queryByTitle('复制页面')).toBeNull();
+        expect(within(drawer).queryByTitle('删除页面')).toBeNull();
+        expect(within(drawer).queryByTitle('向左移')).toBeNull();
+        expect(within(drawer).queryByTitle('向右移')).toBeNull();
+
+        // 点缩略图切页仍由学生端保留
+        fireEvent.click(within(drawer).getByText('第 3 页：随堂巩固练习'));
+        expect(handleSwitchPage).toHaveBeenCalledWith(2);
+      });
+
+      it('4. position=hidden 时大纲入口仍可打开，且保留只读口径', () => {
+        const setShowDrawer = vi.fn();
+        const { container } = render(
+          <WhiteboardPageBar {...readonlyProps} position="hidden" setShowPageDrawer={setShowDrawer} />,
+        );
+
+        const pager = container.querySelector('[data-wb-pagebar-position="hidden"]') as HTMLElement;
+        fireEvent.click(within(pager).getByTitle('页面大纲与预览（只读，由教师设定）'));
+        expect(setShowDrawer).toHaveBeenCalledWith(true);
+      });
+    });
   });
 
   describe('WhiteboardEmptyState', () => {

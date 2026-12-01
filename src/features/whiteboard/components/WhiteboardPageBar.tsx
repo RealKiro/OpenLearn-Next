@@ -10,6 +10,7 @@ import {
   Plus,
   X,
   FileText,
+  Lock,
 } from 'lucide-react';
 import type { WhiteboardPageItem } from '../InteractiveWhiteboard';
 import { isElementVisibleOnPage, isPageVisibleInSegment } from '../utils/pagination-utils';
@@ -51,6 +52,11 @@ export interface WhiteboardPageBarProps {
   dock?: 'overlay' | 'inline';
   /** 是否在本组件内渲染大纲抽屉；宿主可拆到画布容器内单独渲染以保持遮罩锚点 */
   renderDrawer?: boolean;
+  /**
+   * 是否允许编辑页面大纲（新建/重命名/复制/移动/删除）。
+   * 学生端恒为 `false`：只读教师设定好的页面，仅保留翻页与大纲浏览。
+   */
+  canEditPages?: boolean;
 }
 
 export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
@@ -78,6 +84,7 @@ export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
   showMinimap = true,
   dock = 'overlay',
   renderDrawer = true,
+  canEditPages = true,
 }) => {
   const visiblePages = useMemo(() => {
     return pages
@@ -110,10 +117,19 @@ export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
                 ? 'bg-primary-theme-light text-primary-theme'
                 : 'text-muted hover:bg-surface-secondary hover:text-main'
             }`}
-            title="页面大纲与预览 (Pages Outline)"
+            title={canEditPages ? '页面大纲与预览 (Pages Outline)' : '页面大纲与预览（只读，由教师设定）'}
           >
             <LayoutGrid size={15} />
             <span className="hidden sm:inline text-xs font-semibold">大纲 ({visiblePages.length})</span>
+            {!canEditPages && (
+              <span
+                data-wb-pagebar-readonly="true"
+                className="hidden items-center gap-0.5 rounded-full bg-surface-secondary px-1.5 py-0.5 text-[10px] font-semibold text-muted sm:flex"
+              >
+                <Lock size={10} />
+                只读
+              </span>
+            )}
           </button>
 
           <div className="h-4 w-px bg-border-theme mx-0.5" />
@@ -158,37 +174,43 @@ export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
                   ) : (
                     <button
                       onClick={() => handleSwitchPage(globalIdx)}
-                      onDoubleClick={() => {
-                        setEditingPageIdx(globalIdx);
-                        setEditingPageTitle(pageItem.title);
-                      }}
+                      onDoubleClick={
+                        canEditPages
+                          ? () => {
+                              setEditingPageIdx(globalIdx);
+                              setEditingPageTitle(pageItem.title);
+                            }
+                          : undefined
+                      }
                       className={`px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-1 border ${
                         isActive
                           ? 'bg-primary-theme text-white border-primary-theme shadow-2xs'
                           : 'text-muted hover:bg-surface-secondary hover:text-main border-transparent'
                       }`}
-                      title="双击重命名"
+                      title={canEditPages ? '双击重命名' : '页面由教师设定'}
                     >
                       <span className="truncate max-w-[120px]">{pageItem.title}</span>
                     </button>
                   )}
 
-                  {/* Quick Menu Button */}
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setActiveMenuPageIdx(activeMenuPageIdx === globalIdx ? null : globalIdx);
-                    }}
-                    className={`p-0.5 rounded-full hover:bg-black/10 transition-colors ml-[-4px] z-10 ${
-                      isActive ? 'text-white/80 hover:text-white' : 'text-muted hover:text-main'
-                    }`}
-                    title="页面选项"
-                  >
-                    <ChevronDown size={12} />
-                  </button>
+                  {/* Quick Menu Button（只读大纲下不提供页面结构编辑入口） */}
+                  {canEditPages && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveMenuPageIdx(activeMenuPageIdx === globalIdx ? null : globalIdx);
+                      }}
+                      className={`p-0.5 rounded-full hover:bg-black/10 transition-colors ml-[-4px] z-10 ${
+                        isActive ? 'text-white/80 hover:text-white' : 'text-muted hover:text-main'
+                      }`}
+                      title="页面选项"
+                    >
+                      <ChevronDown size={12} />
+                    </button>
+                  )}
 
                   {/* Dropdown Options Menu */}
-                  {activeMenuPageIdx === globalIdx && (
+                  {canEditPages && activeMenuPageIdx === globalIdx && (
                     <div
                       className="absolute top-full mt-2 left-1/2 -translate-x-1/2 bg-surface rounded-xl shadow-xl border border-theme py-1 w-36 z-50 text-xs font-normal text-main"
                       onClick={(e) => e.stopPropagation()}
@@ -255,14 +277,16 @@ export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
             })}
           </div>
 
-          {/* Add Page Button */}
-          <button
-            onClick={() => handleAddPage()}
-            className="p-1 hover:bg-primary-theme-light hover:text-primary-theme text-muted rounded-full transition-colors cursor-pointer ml-0.5"
-            title="新建白板页面"
-          >
-            <Plus size={16} />
-          </button>
+          {/* Add Page Button（只读大纲下隐藏） */}
+          {canEditPages && (
+            <button
+              onClick={() => handleAddPage()}
+              className="p-1 hover:bg-primary-theme-light hover:text-primary-theme text-muted rounded-full transition-colors cursor-pointer ml-0.5"
+              title="新建白板页面"
+            >
+              <Plus size={16} />
+            </button>
+          )}
 
           {/* Next Page */}
           <button
@@ -306,7 +330,7 @@ export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
           <button
             onClick={() => setShowPageDrawer(!showPageDrawer)}
             className="p-1 hover:bg-surface-secondary rounded-full text-muted hover:text-main transition-colors cursor-pointer"
-            title="页面大纲与预览 (Pages Outline)"
+            title={canEditPages ? '页面大纲与预览 (Pages Outline)' : '页面大纲与预览（只读，由教师设定）'}
           >
             <LayoutGrid size={15} />
           </button>
@@ -359,6 +383,7 @@ export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
           handleAddPage={handleAddPage}
           drawerMode={drawerMode}
           showMinimap={showMinimap}
+          canEditPages={canEditPages}
         />
       )}
     </>
@@ -381,6 +406,8 @@ export interface WhiteboardPageDrawerProps {
   handleAddPage: () => void;
   drawerMode?: 'overlay' | 'docked';
   showMinimap?: boolean;
+  /** 只读大纲：仅浏览与翻页，不渲染新建/重命名/复制/移动/删除入口 */
+  canEditPages?: boolean;
 }
 
 /**
@@ -405,6 +432,7 @@ export const WhiteboardPageDrawer: React.FC<WhiteboardPageDrawerProps> = ({
   handleAddPage,
   drawerMode = 'overlay',
   showMinimap = true,
+  canEditPages = true,
 }) => {
   const visiblePages = useMemo(() => {
     return pages
@@ -439,6 +467,14 @@ export const WhiteboardPageDrawer: React.FC<WhiteboardPageDrawerProps> = ({
             <span className="px-2 py-0.5 bg-primary-theme-light text-primary-theme text-xs rounded-full font-semibold">
               共 {visiblePages.length} 页
             </span>
+            {!canEditPages && (
+              <span
+                data-wb-outline-readonly="true"
+                className="inline-flex items-center gap-1 px-2 py-0.5 bg-surface-secondary text-muted text-xs rounded-full font-semibold"
+              >
+                <Lock size={11} /> 只读
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <div className="empty:hidden flex items-center gap-1.5">
@@ -452,12 +488,14 @@ export const WhiteboardPageDrawer: React.FC<WhiteboardPageDrawerProps> = ({
                 }}
               />
             </div>
-            <button
-              onClick={() => handleAddPage()}
-              className="px-3 py-1.5 bg-primary-theme hover:bg-primary-theme-hover text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
-            >
-              <Plus size={14} /> 新建页面
-            </button>
+            {canEditPages && (
+              <button
+                onClick={() => handleAddPage()}
+                className="px-3 py-1.5 bg-primary-theme hover:bg-primary-theme-hover text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+              >
+                <Plus size={14} /> 新建页面
+              </button>
+            )}
             <button
               onClick={() => setShowPageDrawer(false)}
               className="p-1.5 hover:bg-surface-secondary rounded-full text-muted hover:text-main transition-colors cursor-pointer"
@@ -514,54 +552,56 @@ export const WhiteboardPageDrawer: React.FC<WhiteboardPageDrawerProps> = ({
                   {p.title}
                 </div>
 
-                <div
-                  className="flex items-center justify-between pt-2 border-t border-theme text-muted text-xs"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    onClick={() => {
-                      setEditingPageIdx(globalIdx);
-                      setEditingPageTitle(p.title);
-                    }}
-                    className="hover:text-primary-theme p-1 rounded hover:bg-surface-secondary transition-colors"
-                    title="重命名"
+                {canEditPages && (
+                  <div
+                    className="flex items-center justify-between pt-2 border-t border-theme text-muted text-xs"
+                    onClick={(e) => e.stopPropagation()}
                   >
-                    <Edit3 size={13} />
-                  </button>
-                  <button
-                    onClick={() => handleDuplicatePage(globalIdx)}
-                    className="hover:text-primary-theme p-1 rounded hover:bg-surface-secondary transition-colors"
-                    title="复制页面"
-                  >
-                    <Copy size={13} />
-                  </button>
-                  {localIdx > 0 && (
                     <button
-                      onClick={() => handleMovePage(globalIdx, 'left')}
+                      onClick={() => {
+                        setEditingPageIdx(globalIdx);
+                        setEditingPageTitle(p.title);
+                      }}
                       className="hover:text-primary-theme p-1 rounded hover:bg-surface-secondary transition-colors"
-                      title="向左移"
+                      title="重命名"
                     >
-                      <ChevronLeft size={13} />
+                      <Edit3 size={13} />
                     </button>
-                  )}
-                  {localIdx < visiblePages.length - 1 && (
                     <button
-                      onClick={() => handleMovePage(globalIdx, 'right')}
+                      onClick={() => handleDuplicatePage(globalIdx)}
                       className="hover:text-primary-theme p-1 rounded hover:bg-surface-secondary transition-colors"
-                      title="向右移"
+                      title="复制页面"
                     >
-                      <ChevronRight size={13} />
+                      <Copy size={13} />
                     </button>
-                  )}
-                  <button
-                    onClick={() => handleDeletePage(globalIdx)}
-                    className="hover:text-rose-500 p-1 rounded hover:bg-rose-500/10 transition-colors disabled:opacity-30"
-                    disabled={pages.length <= 1}
-                    title="删除页面"
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </div>
+                    {localIdx > 0 && (
+                      <button
+                        onClick={() => handleMovePage(globalIdx, 'left')}
+                        className="hover:text-primary-theme p-1 rounded hover:bg-surface-secondary transition-colors"
+                        title="向左移"
+                      >
+                        <ChevronLeft size={13} />
+                      </button>
+                    )}
+                    {localIdx < visiblePages.length - 1 && (
+                      <button
+                        onClick={() => handleMovePage(globalIdx, 'right')}
+                        className="hover:text-primary-theme p-1 rounded hover:bg-surface-secondary transition-colors"
+                        title="向右移"
+                      >
+                        <ChevronRight size={13} />
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleDeletePage(globalIdx)}
+                      className="hover:text-rose-500 p-1 rounded hover:bg-rose-500/10 transition-colors disabled:opacity-30"
+                      disabled={pages.length <= 1}
+                      title="删除页面"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })}
