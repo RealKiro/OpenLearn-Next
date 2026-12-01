@@ -69,6 +69,24 @@ import {
   resolveElementTitle,
   resolveElementText,
 } from './core/element-capabilities';
+import {
+  createDeleteHistoryEntry,
+  createElementHistory,
+  createMoveHistoryEntry,
+  popElementHistory,
+  pushElementHistory,
+  pushMoveHistory,
+  type ElementHistoryEntry,
+} from './core/element-history';
+import {
+  createTextDraft,
+  isBlankText,
+  measureTextWidth,
+  TEXT_DEFAULT_FONT_SIZE,
+  toTextElementData,
+  type TextDraft,
+} from './core/text-object';
+import { WhiteboardTextEditor } from './components/WhiteboardTextEditor';
 import { computeContentBounds, resolveCanvasLayout, toCanvasPoint } from './utils/canvas-bounds';
 import { clampOverlayPosition, runScopedTransition } from './utils/modern-web-utils';
 import { measurePaddingBox, measureScrollbarThickness } from './utils/scrollbar-thickness';
@@ -178,10 +196,62 @@ interface WhiteboardElement {
   data: string;
 }
 
+/**
+ * 可以用方向键微调的元素类型。
+ *
+ * 只包含「纯图元」：演示文稿、测验、点名等插件组件自己接管方向键
+ * （如 RevealPresentationWrapper 用左右键翻页），白板不应再去改它们的位置。
+ */
+const NUDGEABLE_ELEMENT_TYPES = new Set(['text', 'pen', 'highlighter', 'rectangle', 'circle', 'shape']);
+
+/**
+ * Konva 节点位置的最小结构。
+ *
+ * Konva 的 `x()` / `y()` 是 getter/setter 合一（读回坐标 / 写入坐标），
+ * 拖拽事件里我们只需要这两件事。
+ */
+interface KonvaNodeLike {
+  x(): number;
+  x(value: number): void;
+  y(): number;
+  y(value: number): void;
+}
+
+/** Konva 拖拽事件的最小结构（只要节点坐标就够）。 */
+interface KonvaNodeEvent {
+  target: KonvaNodeLike;
+}
+
+/**
+ * 给元素一个人类可读的短标签（用于删除提示与撤销播报）。
+ *
+ * 优先用标题，其次用文字内容，最后回落到类型兜底名 —— 提示条里写
+ * 「已删除「函数图像」」远比「已删除元素」有用。
+ */
+function describeElementLabel(type: string, data: Record<string, unknown> | null): string {
+  const title = data && typeof data.title === 'string' ? data.title.trim() : '';
+  if (title) return title.slice(0, 24);
+  const text = data && typeof data.text === 'string' ? data.text.trim() : '';
+  if (text) return text.slice(0, 24);
+  if (type === 'text') return '文字对象';
+  if (type === 'pen' || type === 'highlighter') return '笔迹';
+  if (type === 'rectangle' || type === 'shape') return '矩形';
+  if (type === 'circle') return '圆形';
+  return '白板元素';
+}
+
 export interface InteractiveWhiteboardProps {
   lessonId: string;
   elements: WhiteboardElement[];
-  onElementAdd: (type: string, data: any) => Promise<void>;
+  /**
+   * 新增白板元素。
+   *
+   * `options.elementId` 让调用方自带元素 id（IKZ57Y）：文字对象新建后需要**立刻**
+   * 选中并进入编辑态，而服务端回包要等一个往返；客户端生成 id 后可以立即反馈，
+   * 撤销删除时也能用同一个 id 原样恢复。
+   * 返回值允许是新建元素的 id（宿主可选实现），未实现时以 `options.elementId` 为准。
+   */
+  onElementAdd: (type: string, data: any, options?: { elementId?: string }) => Promise<string | void>;
   onElementUpdate?: (elementId: string, data: any) => Promise<void>;
   onElementDelete?: (elementId: string) => Promise<void>;
   onClearBoard?: () => Promise<void>;
@@ -922,6 +992,49 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
         _setContextMenu(val);
       }
     };
+
+    /** 文字对象的内联编辑态（IKZ57Y）。 */
+    const [textEditor, setTextEditor] = useState<{
+      /** 已落库元素 id；null 表示新建草稿。 */
+      elementId: string | null;
+      /** 新建草稿预生成的元素 id（提交时使用）。 */
+      pendingElementId: string;
+      /** 是否为新建草稿。 */
+      isNew: boolean;
+      /** 编辑器内容。 */
+      value: string;
+      /** 编辑器左上角的画布坐标。 */
+      x: number;
+      y: number;
+      /** 基准字号（未乘全局字体缩放）。 */
+      fontSize: number;
+      /** 文字颜色。 */
+      color: string;
+    } | null>(null);
+
+    /**
+     * 编辑态的同步镜像。
+     *
+     * 提交后编辑器会卸载，部分浏览器在卸载瞬间还会补一次 blur —— 若此时
+     * 读到的是旧闭包里的 state，同一段文字会被提交两次（新建出两个对象）。
+     * 提交 / 取消时先把镜像清空，重复提交自然短路。
+     */
+    const textEditorRef = useRef(textEditor);
+    textEditorRef.current = textEditor;
+
+    /** 元素级撤销栈（删除 / 移动）。 */
+    const [elementHistory, setElementHistory] = useState<ElementHistoryEntry[]>(createElementHistory());
+    /** 删除后的「撤销」提示条。 */
+    const [undoNotice, setUndoNotice] = useState<{ label: string; entry: ElementHistoryEntry } | null>(null);
+    /** 无障碍播报：把刚发生的动作念给屏幕阅读器用户。 */
+    const [liveMessage, setLiveMessage] = useState('');
+
+    // 撤销提示条自动消失（8s）：它是「刚刚发生过什么」的提醒，不是常驻控件。
+    useEffect(() => {
+      if (!undoNotice) return;
+      const timer = setTimeout(() => setUndoNotice(null), 8000);
+      return () => clearTimeout(timer);
+    }, [undoNotice]);
     const [activeResizeElement, setActiveResizeElement] = useState<{
       id: string;
       corner: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
@@ -1612,54 +1725,124 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       };
     }, [activeResizeElement, resizingState, elements, onElementUpdate, lessonId, setLocalGeometry]);
 
-    const handleElementDelete = (elementId: string) => {
+    /**
+     * 删除一个白板元素（IKZ57Y）。
+     *
+     * 此处**不再弹确认框**：删除入口本身已经够明确（工具栏「删除选中图形」、
+     * 属性侧栏「删除当前组件」、组件标题栏的删除按钮、键盘 Delete），
+     * 弹窗只会把「一次按键 = 一次结果」变成三步，并且把高频操作拖慢。
+     * 误删的兜底交给撤销栈：删除后画布底部立刻出现「已删除 · 撤销」提示条，
+     * Ctrl/Cmd+Z 也能一次撤销，完整恢复对象及其内容。
+     */
+    const performElementDelete = async (elementId: string) => {
       // 只读跟随模式下禁止任何删除写入
       if (readOnly) return;
-      setDialog({
-        type: 'confirm',
-        title: '删除组件',
-        message: '您确定要从白板中删除这个组件或图形吗？该操作不可撤销。',
-        onConfirm: async () => {
-          setIsSyncing(true);
-          try {
-            localGeometryRef.current.delete(elementId);
-            setLocalGeometryVersion((v) => v + 1);
+      const target = safeElements.find((el) => el.id === elementId);
+      const label = target
+        ? describeElementLabel(target.type, parseElementData<Record<string, unknown>>(target, {}))
+        : '白板元素';
 
-            // 若在平铺状态下删除，当前页面剩余组件立即自动重新排布并填满空间
-            if (autoTileEnabled) {
-              const currentRemaining = getCurrentPageElements().filter(
-                (el) => el.id !== elementId && isTileableType(el.type),
-              );
-              if (currentRemaining.length > 0) {
-                await applyAutoTilingForElementsRef.current?.(currentRemaining);
-              }
-            }
+      setIsSyncing(true);
+      try {
+        localGeometryRef.current.delete(elementId);
+        setLocalGeometryVersion((v) => v + 1);
 
-            if (onElementDelete) {
-              await onElementDelete(elementId);
-            } else {
-              await fetch(`/api/lessons/${lessonId}/whiteboard/${elementId}`, {
-                method: 'DELETE',
-              });
-            }
-            frontendEventBus.publish({
-              id: uuidv7(),
-              type: 'whiteboard.element_updated',
-              source: 'whiteboard',
-              payload: { lessonId },
-              timestamp: Date.now(),
-              correlationId: lessonId,
-            });
-            if (onRefresh) onRefresh();
-            setSelectedShapeId(null);
-          } catch (err) {
-            console.error('Delete element failed:', err);
-          } finally {
-            setIsSyncing(false);
-            setDialog(null);
+        // 若在平铺状态下删除，当前页面剩余组件立即自动重新排布并填满空间
+        if (autoTileEnabled) {
+          const currentRemaining = getCurrentPageElements().filter(
+            (el) => el.id !== elementId && isTileableType(el.type),
+          );
+          if (currentRemaining.length > 0) {
+            await applyAutoTilingForElementsRef.current?.(currentRemaining);
           }
-        },
-      });
+        }
+
+        if (onElementDelete) {
+          await onElementDelete(elementId);
+        } else {
+          await fetch(`/api/lessons/${lessonId}/whiteboard/${elementId}`, {
+            method: 'DELETE',
+          });
+        }
+        frontendEventBus.publish({
+          id: uuidv7(),
+          type: 'whiteboard.element_updated',
+          source: 'whiteboard',
+          payload: { lessonId },
+          timestamp: Date.now(),
+          correlationId: lessonId,
+        });
+        if (onRefresh) onRefresh();
+        setSelectedShapeId(null);
+
+        // 进撤销栈 + 提示条：误删可一次恢复。
+        // 元素刚创建、服务端列表还没回来时，本地拿不到原始数据 —— 此时删除照常生效，
+        // 只是没有可回滚的数据（不进撤销栈）。
+        if (target) {
+          const historyEntry = createDeleteHistoryEntry({
+            elementId,
+            elementType: target.type,
+            elementData: target.data,
+            label,
+          });
+          setElementHistory((prev) => pushElementHistory(prev, historyEntry));
+          setUndoNotice({ label, entry: historyEntry });
+        }
+        setLiveMessage(`已删除${label ? `「${label}」` : '元素'}，可按 Ctrl+Z 撤销`);
+      } catch (err) {
+        console.error('Delete element failed:', err);
+        setLiveMessage('删除失败');
+      } finally {
+        setIsSyncing(false);
+      }
+    };
+
+    /** 撤销最近一次可撤销操作（删除 / 移动）。 */
+    const undoLastAction = async () => {
+      const { entries, entry } = popElementHistory(elementHistory);
+      setElementHistory(entries);
+      setUndoNotice(null);
+      if (!entry) {
+        setLiveMessage('没有可撤销的操作');
+        return;
+      }
+      try {
+        setIsSyncing(true);
+        if (entry.kind === 'delete') {
+          // 用**原 id** 原样回填，位置与内容完整恢复。
+          await onElementAdd(entry.elementType, entry.elementData, { elementId: entry.elementId });
+          setSelectedShapeId(entry.elementId);
+          setLiveMessage(`已恢复${entry.label ? `「${entry.label}」` : '元素'}`);
+        } else {
+          const target = safeElements.find((el) => el.id === entry.elementId);
+          if (!target) {
+            setLiveMessage('该元素已不存在，无法撤销移动');
+            return;
+          }
+          const parsed = parseElementData<Record<string, unknown>>(target, {});
+          await onElementUpdate?.(entry.elementId, { ...parsed, x: entry.from.x, y: entry.from.y });
+          setLocalGeometry(entry.elementId, { x: entry.from.x, y: entry.from.y });
+          setLiveMessage(`已撤销移动${entry.label ? `「${entry.label}」` : ''}`);
+        }
+        frontendEventBus.publish({
+          id: uuidv7(),
+          type: 'whiteboard.element_updated',
+          source: 'whiteboard',
+          payload: { lessonId },
+          timestamp: Date.now(),
+          correlationId: lessonId,
+        });
+        if (onRefresh) onRefresh();
+      } catch (err) {
+        console.error('Undo failed:', err);
+        setLiveMessage('撤销失败');
+      } finally {
+        setIsSyncing(false);
+      }
+    };
+
+    const handleElementDelete = (elementId: string) => {
+      void performElementDelete(elementId);
     };
 
     const handleClearBoard = () => {
@@ -1732,15 +1915,105 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       });
     };
 
+    /**
+     * 方向键微调选中元素（IKZ57Y）。
+     *
+     * 拖拽是粗调，方向键是精调 —— 两者都作用于同一份乐观几何覆盖层，
+     * 因此微调后的坐标与拖拽后的坐标语义一致，不会互相打架。
+     */
+    const nudgeSelectedElement = async (elementId: string, dx: number, dy: number) => {
+      const target = safeElements.find((el) => el.id === elementId);
+      if (!target) return;
+      const parsed = parseElementData<Record<string, unknown>>(target, {});
+      if (!parsed) return;
+      const currentX = Number(parsed.x);
+      const currentY = Number(parsed.y);
+      if (!Number.isFinite(currentX) || !Number.isFinite(currentY)) return;
+      const overlay = localGeometryRef.current.get(elementId);
+      const baseX = overlay?.x ?? currentX;
+      const baseY = overlay?.y ?? currentY;
+      const nextX = baseX + dx;
+      const nextY = baseY + dy;
+
+      const moveEntry = createMoveHistoryEntry({
+        elementId,
+        from: { x: baseX, y: baseY },
+        to: { x: nextX, y: nextY },
+        source: 'nudge',
+        label: describeElementLabel(target.type, parsed),
+      });
+
+      setLocalGeometry(elementId, { ...(overlay ?? {}), x: nextX, y: nextY });
+      try {
+        await onElementUpdate?.(elementId, { ...parsed, x: nextX, y: nextY });
+        if (moveEntry) setElementHistory((prev) => pushMoveHistory(prev, moveEntry));
+        frontendEventBus.publish({
+          id: uuidv7(),
+          type: 'whiteboard.element_updated',
+          source: 'whiteboard',
+          payload: { lessonId },
+          timestamp: Date.now(),
+          correlationId: lessonId,
+        });
+        if (onRefresh) onRefresh();
+      } catch (err) {
+        console.error('Nudge element failed:', err);
+      }
+    };
+
+    // 撤销 / 微调都放在 ref 里：全局 keydown 监听器不应因为状态变化而反复重注册。
+    const undoActionRef = useRef<() => void>(() => {});
+    undoActionRef.current = () => {
+      void undoLastAction();
+    };
+    const nudgeActionRef = useRef<(id: string, dx: number, dy: number) => void>(() => {});
+    nudgeActionRef.current = (id, dx, dy) => {
+      void nudgeSelectedElement(id, dx, dy);
+    };
+
     useEffect(() => {
       const handleKeyDown = (e: KeyboardEvent) => {
         const target = e.target as HTMLElement;
         const isEditingText = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
 
+        // Ctrl/Cmd + Z：撤销最近一次删除 / 移动（IKZ57Y「可恢复」）。
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z') && !isEditingText) {
+          e.preventDefault();
+          undoActionRef.current();
+          return;
+        }
+
         if ((e.key === 'Delete' || e.key === 'Backspace') && selectedShapeId) {
           if (!isEditingText) {
             handleElementDelete(selectedShapeId);
             setSelectedShapeId(null);
+          }
+        }
+
+        // Esc：取消选中（退出文字编辑由内联编辑器自己处理）。
+        // 全屏展示态下 Esc 归全屏层处理（关闭全屏），这里不抢。
+        if (e.key === 'Escape' && !isEditingText && selectedShapeId && !fullscreenView.surface) {
+          e.preventDefault();
+          setSelectedShapeId(null);
+          return;
+        }
+
+        // 方向键微调选中元素（Shift 加速到 10px）。
+        if (!isEditingText && selectedShapeId && !e.ctrlKey && !e.metaKey && !e.altKey && !isTypingTarget(e.target)) {
+          const nudged = safeElements.find((el) => el.id === selectedShapeId);
+          if (nudged && NUDGEABLE_ELEMENT_TYPES.has(nudged.type)) {
+            const step = e.shiftKey ? 10 : 1;
+            let dx = 0;
+            let dy = 0;
+            if (e.key === 'ArrowLeft') dx = -step;
+            else if (e.key === 'ArrowRight') dx = step;
+            else if (e.key === 'ArrowUp') dy = -step;
+            else if (e.key === 'ArrowDown') dy = step;
+            if (dx !== 0 || dy !== 0) {
+              e.preventDefault();
+              nudgeActionRef.current(selectedShapeId, dx, dy);
+              return;
+            }
           }
         }
 
@@ -1797,7 +2070,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       };
       window.addEventListener('keydown', handleKeyDown);
       return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [selectedShapeId, autoTileEnabled, getCurrentPageElements]);
+    }, [selectedShapeId, autoTileEnabled, getCurrentPageElements, safeElements, fullscreenView.surface]);
 
     const resetIdleTimer = () => {
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
@@ -1950,6 +2223,156 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       };
     }, []);
 
+    /**
+     * 打开一个**新建**的文字对象编辑器（IKZ57Y）。
+     *
+     * 一次手势只产生一个对象：点完画布即进入内联编辑，工具同时切回选择态，
+     * 连点两下不会多出两个空对象；草稿在提交前不落库，空着按 Esc 直接丢弃。
+     */
+    const openNewTextEditor = (x: number, y: number) => {
+      const defaultTextColor = isDarkCanvas ? '#f8fafc' : 'black';
+      const draft: TextDraft = createTextDraft(x, y, defaultTextColor, TEXT_DEFAULT_FONT_SIZE);
+      setTextEditor({
+        elementId: null,
+        pendingElementId: uuidv7(),
+        isNew: true,
+        value: '',
+        x: draft.x,
+        y: draft.y,
+        fontSize: draft.fontSize,
+        color: draft.color,
+      });
+      // 文本工具是一次性动作：用完即回到选择态，避免「连点建一串空对象」。
+      setTool('cursor');
+      setLiveMessage('已新建文字对象，正在编辑，请直接输入内容');
+    };
+
+    /** 打开一个**已存在**文字对象的编辑器（双击进入）。 */
+    const openExistingTextEditor = (elementId: string, data: Record<string, unknown>) => {
+      const num = (value: unknown, fallback: number) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
+      setTextEditor({
+        elementId,
+        pendingElementId: elementId,
+        isNew: false,
+        value: typeof data?.text === 'string' ? data.text : '',
+        x: num(data?.x, 0),
+        y: num(data?.y, 0),
+        fontSize: num(data?.fontSize, TEXT_DEFAULT_FONT_SIZE),
+        color: typeof data?.color === 'string' && data.color ? data.color : isDarkCanvas ? '#f8fafc' : 'black',
+      });
+      setSelectedShapeId(elementId);
+      setLiveMessage('正在编辑文字内容');
+    };
+
+    /** 内联编辑器输入 → 同步草稿值。 */
+    const handleTextEditorChange = (value: string) => {
+      setTextEditor((prev) => (prev ? { ...prev, value } : prev));
+    };
+
+    /** 放弃编辑：新建草稿直接丢弃（不落库）；已有对象恢复原内容。 */
+    const cancelTextEditor = () => {
+      const editor = textEditorRef.current;
+      textEditorRef.current = null;
+      setTextEditor(null);
+      if (!editor) return;
+      if (editor.isNew) {
+        setLiveMessage('已取消新增文字对象');
+      } else {
+        setLiveMessage('已退出文字编辑');
+      }
+    };
+
+    /**
+     * 提交内联编辑器。
+     *
+     * - 新建：内容为空 → 直接丢弃（不残留空白对象）；否则带预生成的 id 落库，
+     *   落库后立刻选中，用户能马上接着拖动或再编辑。
+     * - 已有对象：内容为空 → 视为删除该对象（同样进撤销栈），避免留下空壳；
+     *   否则合并写回原数据。
+     */
+    const commitTextEditor = async (rawValue?: string) => {
+      const editor = textEditorRef.current;
+      if (!editor) return;
+      const value = typeof rawValue === 'string' ? rawValue : editor.value;
+      // 先清镜像再改 state：避免卸载瞬间的重复 blur 造成二次提交。
+      textEditorRef.current = null;
+      setTextEditor(null);
+
+      if (editor.isNew) {
+        if (isBlankText(value)) {
+          setLiveMessage('已取消新增文字对象');
+          return;
+        }
+        const elementId = editor.pendingElementId;
+        const draft: TextDraft = {
+          x: editor.x,
+          y: editor.y,
+          text: value,
+          fontSize: editor.fontSize,
+          color: editor.color,
+        };
+        const payload = {
+          ...toTextElementData(draft),
+          page: currentPage,
+          pageId: pages[currentPage]?.id,
+          segmentId: activeSegmentId,
+        };
+        try {
+          setIsSyncing(true);
+          await onElementAdd('text', payload, { elementId });
+          // 立刻选中：新建后的落点、焦点与选中状态明确可预期。
+          setSelectedShapeId(elementId);
+          frontendEventBus.publish({
+            id: uuidv7(),
+            type: 'whiteboard.element_updated',
+            source: 'whiteboard',
+            payload: { lessonId },
+            timestamp: Date.now(),
+            correlationId: lessonId,
+          });
+          if (onRefresh) onRefresh();
+          setLiveMessage('文字对象已创建');
+        } catch (err) {
+          console.error('Create text element failed:', err);
+          setLiveMessage('文字对象创建失败');
+        } finally {
+          setIsSyncing(false);
+        }
+        return;
+      }
+
+      const elementId = editor.elementId;
+      if (!elementId) return;
+      const target = safeElements.find((el) => el.id === elementId);
+      const parsed = parseElementData<Record<string, unknown>>(target ?? null, {});
+
+      if (isBlankText(value)) {
+        // 清空已有文字 → 删除该对象（进撤销栈，可一次撤销恢复）。
+        await performElementDelete(elementId);
+        return;
+      }
+
+      try {
+        setIsSyncing(true);
+        await onElementUpdate?.(elementId, { ...parsed, text: value });
+        frontendEventBus.publish({
+          id: uuidv7(),
+          type: 'whiteboard.element_updated',
+          source: 'whiteboard',
+          payload: { lessonId },
+          timestamp: Date.now(),
+          correlationId: lessonId,
+        });
+        if (onRefresh) onRefresh();
+        setLiveMessage('文字内容已保存');
+      } catch (err) {
+        console.error('Update text element failed:', err);
+        setLiveMessage('文字内容保存失败');
+      } finally {
+        setIsSyncing(false);
+      }
+    };
+
     const handleMouseDown = (e: any) => {
       // 只读跟随模式：画布不接受任何绘制/选中操作
       if (readOnly) return;
@@ -1962,9 +2385,22 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
         }
         return;
       }
+      const pos = e.target.getStage().getPointerPosition();
+      if (tool === 'text') {
+        // 文本工具：一次点击 = 一个文字对象，并立即进入内联编辑。
+        // 不受 isSyncing 限制 —— 编辑器是纯本地交互，不该被后台保存阻塞。
+        //
+        // `preventDefault()` 不是可选项：浏览器的 mousedown **默认行为**会在
+        // 事件派发**之后**把焦点移到被点击的元素（这里是 canvas），而 React 在
+        // 事件派发**期间**就把编辑器挂载并聚焦了 —— 默认行为随后把焦点抢走，
+        // 编辑器瞬间失焦提交、刚打开就消失。阻止默认行为才能把焦点留在输入框。
+        e.evt?.preventDefault?.();
+        if (!pos) return;
+        openNewTextEditor(pos.x, pos.y);
+        return;
+      }
       if (isSyncing) return;
       setIsDrawing(true);
-      const pos = e.target.getStage().getPointerPosition();
       if (tool === 'pen') {
         const defaultPenColor = isDarkCanvas ? '#f8fafc' : 'black';
         setCurrentDrawing({ type: 'pen', points: [pos.x, pos.y], color: defaultPenColor });
@@ -1976,16 +2412,6 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       } else if (tool === 'circle') {
         const defaultStroke = isDarkCanvas ? '#4ade80' : 'green';
         setCurrentDrawing({ type: 'circle', x: pos.x, y: pos.y, radius: 0, stroke: defaultStroke });
-      } else if (tool === 'text') {
-        const defaultTextColor = isDarkCanvas ? '#f8fafc' : 'black';
-        setCurrentDrawing({
-          type: 'text',
-          x: pos.x,
-          y: pos.y,
-          text: 'Click to edit...',
-          fontSize: 16,
-          color: defaultTextColor,
-        });
       }
     };
 
@@ -2190,6 +2616,117 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       },
       [onElementUpdate, lessonId],
     );
+
+    /**
+     * Konva 图元拖拽的共享实现（IKZ57Y）。
+     *
+     * ## 为什么要自己记起点
+     *
+     * Konva 拖拽期间会把节点坐标直接改成「起点 + 位移」，也就是**绝对坐标**。
+     * 旧实现把 `node.x()` 当成「位移量」用，于是
+     * `nextX = 原坐标 + node.x() = 原坐标 + (原坐标 + 位移)` ——
+     * 位置被算了两遍，图形松手后直接飞到别处（issue 里的「位置容易跳变」）。
+     * 这里在 `dragstart` 记下节点起点，位移量 = 终点 − 起点，口径才正确。
+     *
+     * ## 为什么不把节点拨回 0
+     *
+     * 旧实现松手时先 `node.x(0); node.y(0)`，等下一次 React 渲染再由 props 摆回新位置。
+     * 中间那一帧图形停在画布原点 —— 这就是「松手后回弹」。
+     * 现在改为：节点停在松手位置不动，同时把乐观几何覆盖层写成同一个坐标，
+     * 下一帧 props 与节点坐标一致，视觉上完全无跳动。
+     */
+    const shapeDragStartRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+
+    const beginShapeDrag = (e: KonvaNodeEvent, elementId: string) => {
+      const node = e.target;
+      shapeDragStartRef.current.set(elementId, { x: node.x(), y: node.y() });
+    };
+
+    /** 取有限数值（Konva / 服务端数据可能带 NaN）。 */
+    const toFiniteNumber = (value: unknown, fallback = 0): number => {
+      const n = Number(value);
+      return Number.isFinite(n) ? n : fallback;
+    };
+
+    /**
+     * 结束拖拽：算出新坐标 → 写入乐观覆盖层 → 落库 → 记一条可撤销的移动历史。
+     *
+     * `absolutePosition` 为 true 时（矩形 / 圆形 / 文字）节点的 x/y 就是画布坐标；
+     * 线条（笔迹）的 x/y 是叠加在绝对 points 上的偏移，需要另行处理。
+     */
+    const endShapeDrag = async (
+      e: KonvaNodeEvent,
+      el: WhiteboardElement,
+      data: Record<string, unknown>,
+      options?: { keepNodeOffset?: boolean },
+    ) => {
+      const node = e.target;
+      const start = shapeDragStartRef.current.get(el.id) ?? { x: 0, y: 0 };
+      shapeDragStartRef.current.delete(el.id);
+
+      const overlay = localGeometryRef.current.get(el.id);
+      const baseX = toFiniteNumber(overlay?.x ?? data.x, 0);
+      const baseY = toFiniteNumber(overlay?.y ?? data.y, 0);
+      const deltaX = node.x() - start.x;
+      const deltaY = node.y() - start.y;
+
+      // 笔迹线条：points 是绝对坐标，节点 x/y 只是叠加偏移 —— 偏移归零，位移并入 points。
+      if (options?.keepNodeOffset) {
+        node.x(0);
+        node.y(0);
+      }
+
+      const nextX = baseX + deltaX;
+      const nextY = baseY + deltaY;
+
+      // 文字对象没有宽高，extractGeometry 会把缺失的 width/height 补成 0 ——
+      // 那样乐观覆盖层会把文字的尺寸压成 0，平铺与包围盒计算随之失真。
+      const geometryPatch: Record<string, number> =
+        el.type === 'text'
+          ? { ...(overlay ?? {}), x: nextX, y: nextY }
+          : {
+              ...extractGeometry(data, data?.radius !== undefined ? 'circle' : 'rect'),
+              ...(overlay ?? {}),
+              x: nextX,
+              y: nextY,
+            };
+
+      if (Math.abs(deltaX) < 0.5 && Math.abs(deltaY) < 0.5) return;
+
+      setLocalGeometry(el.id, geometryPatch);
+
+      const moveEntry = createMoveHistoryEntry({
+        elementId: el.id,
+        from: { x: baseX, y: baseY },
+        to: { x: nextX, y: nextY },
+        source: 'drag',
+        label: describeElementLabel(el.type, data),
+      });
+
+      if (onElementUpdate) {
+        try {
+          await onElementUpdate(el.id, { ...data, x: nextX, y: nextY });
+          if (moveEntry) setElementHistory((prev) => pushMoveHistory(prev, moveEntry));
+          frontendEventBus.publish({
+            id: uuidv7(),
+            type: 'whiteboard.element_updated',
+            source: 'whiteboard',
+            payload: { lessonId },
+            timestamp: Date.now(),
+            correlationId: lessonId,
+          });
+          if (onRefresh) onRefresh();
+        } catch (err) {
+          console.error('Drag end update error:', err);
+          // 失败时安全回滚
+          if (overlay) {
+            setLocalGeometry(el.id, overlay);
+          } else {
+            clearLocalGeometry(el.id);
+          }
+        }
+      }
+    };
 
     const renderElement = (
       el: WhiteboardElement,
@@ -3062,32 +3599,8 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
                   setSelectedShapeId(isSelected ? null : el.id);
                 }
               }}
-              onDragEnd={async (e) => {
-                const node = e.target;
-                const deltaX = node.x();
-                const deltaY = node.y();
-                node.x(0);
-                node.y(0);
-                const nextX = (overlay?.x ?? data.x) + deltaX;
-                const nextY = (overlay?.y ?? data.y) + deltaY;
-                if (onElementUpdate) {
-                  setLocalGeometry(el.id, {
-                    ...extractGeometry(data, 'rect'),
-                    ...(overlay ?? {}),
-                    x: nextX,
-                    y: nextY,
-                  });
-                  await onElementUpdate(el.id, { ...data, x: nextX, y: nextY });
-                  frontendEventBus.publish({
-                    id: uuidv7(),
-                    type: 'whiteboard.element_updated',
-                    source: 'whiteboard',
-                    payload: { lessonId },
-                    timestamp: Date.now(),
-                    correlationId: lessonId,
-                  });
-                }
-              }}
+              onDragStart={(e) => beginShapeDrag(e, el.id)}
+              onDragEnd={(e) => endShapeDrag(e, el, data)}
             />
           );
         }
@@ -3116,37 +3629,20 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
                   setSelectedShapeId(isSelected ? null : el.id);
                 }
               }}
-              onDragEnd={async (e) => {
-                const node = e.target;
-                const deltaX = node.x();
-                const deltaY = node.y();
-                node.x(0);
-                node.y(0);
-                const nextX = (overlay?.x ?? data.x) + deltaX;
-                const nextY = (overlay?.y ?? data.y) + deltaY;
-                if (onElementUpdate) {
-                  setLocalGeometry(el.id, {
-                    ...extractGeometry(data, 'circle'),
-                    ...(overlay ?? {}),
-                    x: nextX,
-                    y: nextY,
-                  });
-                  await onElementUpdate(el.id, { ...data, x: nextX, y: nextY });
-                  frontendEventBus.publish({
-                    id: uuidv7(),
-                    type: 'whiteboard.element_updated',
-                    source: 'whiteboard',
-                    payload: { lessonId },
-                    timestamp: Date.now(),
-                    correlationId: lessonId,
-                  });
-                }
-              }}
+              onDragStart={(e) => beginShapeDrag(e, el.id)}
+              onDragEnd={(e) => endShapeDrag(e, el, data)}
             />
           );
         }
         if (el.type === 'text') {
           const isSelected = selectedShapeId === el.id;
+          // 正在内联编辑时隐藏画布上的那份，避免与编辑器文字重叠（IKZ57Y）。
+          const isBeingEdited = textEditor?.elementId === el.id;
+          const renderedFontSize = Math.round((data.fontSize || 16) * fontScale);
+          // 命中区扩展：Konva Text 不设 width 时命中框就是字形本身的紧包围盒，
+          // 点「字的边缘」经常点不中。给一个比文字略宽的 width + wrap="none"，
+          // 视觉排版完全不变（不换行、不偏移），但命中框左右各留出余量。
+          const textHitWidth = Math.max(24, measureTextWidth(String(data.text ?? ''), renderedFontSize) + 16);
           return (
             <KonvaText
               key={el.id}
@@ -3154,7 +3650,10 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
               x={overlay?.x ?? data.x}
               y={overlay?.y ?? data.y}
               text={data.text}
-              fontSize={Math.round((data.fontSize || 16) * fontScale)}
+              fontSize={renderedFontSize}
+              width={textHitWidth}
+              wrap="none"
+              visible={!isBeingEdited}
               fill={
                 isSelected
                   ? themeTokens.selectionBorder || '#3b82f6'
@@ -3178,32 +3677,18 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
                   setSelectedShapeId(isSelected ? null : el.id);
                 }
               }}
-              onDragEnd={async (e) => {
-                const node = e.target;
-                const deltaX = node.x();
-                const deltaY = node.y();
-                node.x(0);
-                node.y(0);
-                const nextX = (overlay?.x ?? data.x) + deltaX;
-                const nextY = (overlay?.y ?? data.y) + deltaY;
-                if (onElementUpdate) {
-                  setLocalGeometry(el.id, {
-                    ...extractGeometry(data, 'rect'),
-                    ...(overlay ?? {}),
-                    x: nextX,
-                    y: nextY,
-                  });
-                  await onElementUpdate(el.id, { ...data, x: nextX, y: nextY });
-                  frontendEventBus.publish({
-                    id: uuidv7(),
-                    type: 'whiteboard.element_updated',
-                    source: 'whiteboard',
-                    payload: { lessonId },
-                    timestamp: Date.now(),
-                    correlationId: lessonId,
-                  });
-                }
+              onDblClick={(e) => {
+                if (tool !== 'cursor' || readOnly) return;
+                e.cancelBubble = true;
+                openExistingTextEditor(el.id, data);
               }}
+              onDblTap={(e) => {
+                if (tool !== 'cursor' || readOnly) return;
+                e.cancelBubble = true;
+                openExistingTextEditor(el.id, data);
+              }}
+              onDragStart={(e) => beginShapeDrag(e, el.id)}
+              onDragEnd={(e) => endShapeDrag(e, el, data)}
             />
           );
         }
@@ -3994,6 +4479,8 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
         onRefresh={onRefresh}
         classroomTools={classroomTools}
         onExecuteTool={onExecuteTool}
+        onUndo={() => void undoLastAction()}
+        canUndo={elementHistory.length > 0}
         toolbarExtras={toolbarExtras}
         position={layoutPlan.toolbar.position}
         orientation={layoutPlan.toolbar.orientation}
@@ -4224,6 +4711,46 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
                     </Layer>
                   </Stage>
                 </WhiteboardFullscreenOverlay>
+
+                {/* 文字对象的内联编辑器（IKZ57Y）。
+                    画布坐标系与 DOM 坐标系在未滚动时一致，因此直接用画布坐标定位；
+                    容器滚动时该层随画布一起滚动，编辑器始终贴在文字所在位置。 */}
+                {textEditor && (
+                  <WhiteboardTextEditor
+                    x={textEditor.x}
+                    y={textEditor.y}
+                    value={textEditor.value}
+                    fontSize={Math.round(textEditor.fontSize * fontScale)}
+                    color={textEditor.color}
+                    isNew={textEditor.isNew}
+                    onChange={handleTextEditorChange}
+                    onCommit={(value) => void commitTextEditor(value)}
+                    onCancel={cancelTextEditor}
+                  />
+                )}
+
+                {/* 删除后的「撤销」提示条：误删可以一次撤销（IKZ57Y）。 */}
+                {undoNotice && (
+                  <div
+                    data-testid="whiteboard-undo-notice"
+                    className="absolute bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 rounded-full border border-theme bg-surface/95 px-4 py-2 text-xs text-main shadow-lg backdrop-blur"
+                    role="status"
+                  >
+                    <span>已删除「{undoNotice.label}」</span>
+                    <button
+                      type="button"
+                      className="rounded-full bg-primary-theme px-3 py-1 font-semibold text-white transition-transform hover:scale-105 active:scale-95"
+                      onClick={() => void undoLastAction()}
+                    >
+                      撤销
+                    </button>
+                  </div>
+                )}
+
+                {/* 无障碍播报区：把画布上的动作结果念给屏幕阅读器用户。 */}
+                <div className="sr-only" role="status" aria-live="polite" data-testid="whiteboard-live-region">
+                  {liveMessage}
+                </div>
 
                 {/* 自动平铺分割条交互层与预览框 */}
                 <WhiteboardTilingOverlay

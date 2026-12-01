@@ -77,6 +77,45 @@ InteractiveWhiteboard.tsx (主组件)
 （宿主侧由 `<ExtensionPointRenderer slot="whiteboard.renderer" />` 消费）；
 把 9 个 LMS 图元从 `renderElement` 迁到该贡献点是 Phase 1 的计划项。
 
+### 文字对象生命周期与元素级撤销（Issue IKZ57Y）
+
+白板的**文字对象**（`el.type === 'text'`）有一套独立于其它图元的交互约定，
+实现集中在三处：
+
+| 位置                                  | 职责                                                   |
+| ------------------------------------- | ------------------------------------------------------ |
+| `core/text-object.ts`                 | 文字草稿的纯逻辑（默认值、归一化、落库数据、文本度量） |
+| `core/element-history.ts`             | 元素级撤销栈（删除 / 移动）的纯逻辑                    |
+| `components/WhiteboardTextEditor.tsx` | 内联编辑器（原生 `<textarea>`）                        |
+
+**新增**：文本工具点击画布 → 打开内联编辑器（**不落库**）→ 输入内容回车 →
+带客户端自生成的 `elementId` 落库并立即选中。空内容提交直接丢弃，
+因此不会残留「空文字对象」；工具在进入编辑态时切回选择态，
+一次手势只产生一个对象。
+
+**编辑**：双击已有文字对象进入同一套编辑器；画布上那份同时 `visible=false`，
+避免与编辑器文字重叠。提交内容为空时视为删除该对象。
+
+**移动**：Konva 拖拽期间节点坐标被就地改写成**绝对坐标**。位移量必须按
+「终点 − 起点」计算（在 `dragstart` 记录起点），直接把 `node.x()` 当位移量
+会让落点翻倍。松手时**不要**把节点拨回 `0` —— 让它停在松手位置，
+由乐观几何覆盖层（`localGeometryRef`）接管同一坐标，避免中间帧回弹。
+矩形 / 圆形 / 文字共用 `beginShapeDrag` / `endShapeDrag` 这套实现。
+
+**删除与撤销**：删除是**直接生效**的（不再弹「不可撤销」的确认框），
+删除动作进 `elementHistory` 撤销栈，画布底部出现「已删除 · 撤销」提示条，
+工具栏有常驻撤销按钮，`Ctrl/Cmd+Z` 亦可撤销。撤销删除时用**原 id** 原样回填
+（服务端 `POST /api/lessons/:id/whiteboard` 接受可选 `elementId`），
+内容与位置完整恢复。
+
+**快捷键**：`Delete`/`Backspace` 删除选中元素，`Esc` 取消选中，
+方向键微调 1px（`Shift` 为 10px，连续微调合并成一步撤销）。方向键微调只对
+纯图元生效 —— 演示文稿等插件组件自己接管方向键（翻页），白板不去抢。
+
+> ⚠️ 命中区：Konva Text 不设 `width` 时命中框就是字形紧包围盒，点边缘常点不中。
+> 渲染时补 `width`（按 `measureTextWidth` 量）+ `wrap="none"`，视觉排版不变，
+> 命中框左右各留余量。
+
 ### 全屏渲染器 (`fullscreenRendererRegistry`)
 
 **文件**：`src/features/whiteboard/fullscreen/FullscreenRendererRegistry.tsx`

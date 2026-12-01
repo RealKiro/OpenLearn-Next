@@ -570,7 +570,7 @@ export function LessonEditorView() {
                       onSegmentSync: (segId: string) => setActiveSegmentId(segId),
                       onElementDragChange: setWhiteboardDragState,
                       onElementDropCheck: handleElementDropCheck,
-                      onElementAdd: async (type: string, data: any) => {
+                      onElementAdd: async (type: string, data: any, options?: { elementId?: string }) => {
                         if (isReadOnly) return;
                         await flushAutoSave();
                         setEditorSaveStatus('saving');
@@ -578,12 +578,16 @@ export function LessonEditorView() {
                           const response = await fetch(`/api/lessons/${selectedLesson}/whiteboard`, {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ type, data }),
+                            // elementId：调用方自带 id 时原样落库（IKZ57Y：新建文字对象
+                            // 需要立即选中，撤销删除也要用同一个 id 原样恢复）。
+                            body: JSON.stringify({ type, data, elementId: options?.elementId }),
                           });
                           if (response.ok) {
                             setEditorSaveStatus('saved');
                             setEditorLastSavedTime(new Date());
                             fetchElements(selectedLesson);
+                            const payload = await response.json().catch(() => null);
+                            return payload?.elementId ?? options?.elementId;
                           } else {
                             setEditorSaveStatus('error');
                           }

@@ -873,18 +873,21 @@ export function LiveClassroomView({
   );
 
   const handleElementAdd = useCallback(
-    async (type: string, data: any) => {
+    async (type: string, data: any, options?: { elementId?: string }) => {
       if (!selectedLesson) return;
       const res = await fetch(`/api/lessons/${selectedLesson}/whiteboard`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type, data }),
+        // elementId：调用方自带 id 时原样落库（IKZ57Y）。
+        body: JSON.stringify({ type, data, elementId: options?.elementId }),
       });
       if (!res.ok) {
         notifyWhiteboardSaveFailure(res.status);
         return;
       }
       fetchElements(selectedLesson);
+      const payload = await res.json().catch(() => null);
+      return payload?.elementId ?? options?.elementId;
     },
     [selectedLesson, notifyWhiteboardSaveFailure, fetchElements],
   );
