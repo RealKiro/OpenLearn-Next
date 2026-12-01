@@ -1,19 +1,6 @@
 import type { Dispatch, SetStateAction } from 'react';
 import { useOptionalAppData } from '../context/AppDataContext';
-import {
-  Bell,
-  Globe,
-  Home,
-  LayoutTemplate,
-  Database,
-  ClipboardList,
-  CheckCircle2,
-  Eye,
-  LogOut,
-  Lock,
-  X,
-  Loader2,
-} from 'lucide-react';
+import { Bell, Globe, Home, Database, ClipboardList, CheckCircle2, Eye, LogOut, Lock, X, Loader2 } from 'lucide-react';
 import { useAsyncTaskStore } from '../store/asyncTaskStore';
 import { uiStore } from '../store/uiStore';
 import { UserMenu } from './UserMenu';
@@ -231,28 +218,19 @@ export function AppHeader(props: AppHeaderProps) {
           slotProps={{ lang, activeRole, teacherTab, setTeacherTab }}
         />
 
-        {/* Dashboard nav entry */}
-        <button
-          onClick={goToDashboard}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
-            (activeRole === 'teacher' && teacherTab === 'dashboard') ||
-            (activeRole === 'student' && studentViewStatus === 'dashboard')
-              ? 'bg-indigo-50 text-indigo-700'
-              : 'text-slate-600 hover:text-indigo-600 hover:bg-slate-100'
-          } ${isStudentNavigationBlocked ? 'opacity-50' : ''}`}
-        >
-          {isStudentNavigationBlocked ? <Lock size={16} /> : <Home size={16} />}
-          {lang === 'zh' ? '系统总览' : 'Dashboard'}
-        </button>
-
-        {activeRole === 'student' && (
-          <>
-            <span className="text-slate-300 font-light text-lg select-none">/</span>
-            <h2 className="font-semibold text-gray-800 tracking-tight flex items-center gap-2">
-              <LayoutTemplate size={20} className="text-gray-400" />
-              Student Dashboard
-            </h2>
-          </>
+        {/* Dashboard nav entry：仅教师端显示；学生端回首页走品牌 Logo */}
+        {activeRole === 'teacher' && (
+          <button
+            onClick={goToDashboard}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
+              teacherTab === 'dashboard'
+                ? 'bg-indigo-50 text-indigo-700'
+                : 'text-slate-600 hover:text-indigo-600 hover:bg-slate-100'
+            }`}
+          >
+            <Home size={16} />
+            {lang === 'zh' ? '系统总览' : 'Dashboard'}
+          </button>
         )}
 
         {activeRole === 'student' && session?.role === 'teacher' && (
@@ -438,13 +416,16 @@ export function AppHeader(props: AppHeaderProps) {
             slotProps={{ session, currentRole: activeRole, lang }}
           />
         </div>
-        <button
-          onClick={() => setIsSystemResourceLibraryOpen(true)}
-          className="flex items-center gap-1.5 hover:text-primary-theme transition-colors bg-surface text-main px-3 py-1.5 rounded-md border border-theme shadow-sm font-medium cursor-pointer"
-        >
-          <Globe size={14} className="text-emerald-500 animate-pulse" />
-          {lang === 'zh' ? '系统资源库' : 'System Resource Library'}
-        </button>
+        {/* 学生端顶部不再显示系统资源库入口：改由首页「系统资源库」卡片进入 */}
+        {activeRole !== 'student' && (
+          <button
+            onClick={() => setIsSystemResourceLibraryOpen(true)}
+            className="flex items-center gap-1.5 hover:text-primary-theme transition-colors bg-surface text-main px-3 py-1.5 rounded-md border border-theme shadow-sm font-medium cursor-pointer"
+          >
+            <Globe size={14} className="text-emerald-500 animate-pulse" />
+            {lang === 'zh' ? '系统资源库' : 'System Resource Library'}
+          </button>
+        )}
         <button
           onClick={toggleLanguage}
           title={lang === 'zh' ? 'Switch to English' : '切换为中文'}

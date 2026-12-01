@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { ArrowRight, BookOpen, CalendarClock, CheckCircle2, ClipboardList } from 'lucide-react';
+import { ArrowRight, BookOpen, CalendarClock, ClipboardList } from 'lucide-react';
 import { formatLocalYMD } from '../../utils/date';
 
 export interface StudentLearningFocusProps {
@@ -84,7 +84,7 @@ export function pickContinueProgress(progress: any[]): any | null {
   return [...unfinished].sort((a, b) => Number(b.progress_percent) - Number(a.progress_percent))[0];
 }
 
-function formatScheduleDate(pick: NextLessonPick, lang: 'zh' | 'en'): string {
+export function formatScheduleDate(pick: NextLessonPick, lang: 'zh' | 'en'): string {
   const zh = lang === 'zh';
   const todayStr = formatLocalYMD();
   const tomorrowStr = addDays(todayStr, 1);
@@ -99,15 +99,14 @@ function formatScheduleDate(pick: NextLessonPick, lang: 'zh' | 'en'): string {
   return `${prefix}${name}`;
 }
 
-const TILE_CLASS = 'flex flex-col gap-2.5 rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-2xs';
-const TILE_ACTION_CLASS =
-  'mt-auto inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2';
+const FOCUS_ACTION_CLASS =
+  'inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:pointer-events-none disabled:opacity-50';
 
 /**
- * Issue IKVKVF：学生首屏「现在该做什么」学习路径焦点区。
+ * Issue IKVKVF / 两栏改造：学生首屏「现在该做什么」紧凑提醒条。
  *
- * 固定渲染在可拖拽栅格之上，不随学生自定义布局漂移：
- * 待办作业 → 最近课节 → 需要续学的课程，三者按学习路径排序。
+ * 原先并排的三块大 tile 与栅格中的待办、课表、课程进度卡片重复展示同一批数据。
+ * 这里只保留「数量 + 最近一项 + 一键入口」，详情交给下方栅格卡片，减少纵向空白。
  */
 export function StudentLearningFocus(props: StudentLearningFocusProps) {
   const {
@@ -118,7 +117,6 @@ export function StudentLearningFocus(props: StudentLearningFocusProps) {
     setSelectedAssignment,
     setQuizStudentAnswers,
     setSubAssignmentTab,
-    hideGuidance = false,
   } = props;
   const zh = lang === 'zh';
 
@@ -144,129 +142,64 @@ export function StudentLearningFocus(props: StudentLearningFocusProps) {
     <section
       data-testid="student-learning-focus"
       aria-labelledby="student-learning-focus-heading"
-      className="rounded-2xl border border-indigo-100/80 bg-gradient-to-br from-indigo-50/70 via-white to-teal-50/60 p-3.5 sm:p-5"
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-indigo-100/80 bg-gradient-to-r from-indigo-50/70 via-white to-teal-50/60 px-3.5 py-2 sm:px-4"
     >
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2
-          id="student-learning-focus-heading"
-          className="flex items-center gap-2 text-sm font-black tracking-tight text-slate-800"
-        >
-          <span className="h-2 w-2 rounded-full bg-indigo-500" aria-hidden="true" />
+      <div className="flex shrink-0 items-center gap-2">
+        <span className="h-2 w-2 rounded-full bg-indigo-500" aria-hidden="true" />
+        <h2 id="student-learning-focus-heading" className="text-xs font-black tracking-tight text-slate-800">
           {zh ? '现在该做什么' : 'What to do now'}
         </h2>
-        {!hideGuidance && (
-          <p className="text-2xs font-medium text-slate-500">
-            {zh
-              ? '按学习路径排序：先完成待办，再准备最近课节'
-              : 'Ordered by learning path: to-dos first, then upcoming class'}
-          </p>
-        )}
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {pending.length > 0 && (
-          <article data-testid="focus-pending-assignments" className={TILE_CLASS}>
-            <div className="flex items-center gap-2">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-700">
-                <ClipboardList size={16} aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <h3 className="text-xs font-black text-slate-800">{zh ? '待办作业' : 'Assignments to do'}</h3>
-                <p className="text-2xs font-semibold text-amber-700">
-                  {zh ? `${pending.length} 项待提交` : `${pending.length} pending`}
-                </p>
-              </div>
-            </div>
-            <p className="truncate text-xs font-semibold text-slate-700" title={pending[0].title}>
-              {pending[0].title}
-            </p>
-            <p className="truncate text-2xs text-slate-500">{pending[0].class_name}</p>
-            <button
-              type="button"
-              onClick={() => openAssignment(pending[0])}
-              className={`${TILE_ACTION_CLASS} bg-amber-500 text-white hover:bg-amber-600 focus-visible:outline-amber-600`}
-            >
-              {zh ? '开始完成作业' : 'Start assignment'}
-              <ArrowRight size={13} aria-hidden="true" />
-            </button>
-          </article>
-        )}
+      {pending.length > 0 && (
+        <button
+          type="button"
+          data-testid="focus-pending-assignments"
+          onClick={() => openAssignment(pending[0])}
+          className={`${FOCUS_ACTION_CLASS} border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 focus-visible:outline-amber-600`}
+        >
+          <ClipboardList size={13} aria-hidden="true" />
+          <span className="shrink-0">{zh ? `${pending.length} 项待提交` : `${pending.length} pending`}</span>
+          <span aria-hidden="true" className="shrink-0 text-slate-300">
+            ·
+          </span>
+          <span className="min-w-0 max-w-[14rem] truncate text-slate-600">{pending[0].title}</span>
+          <span className="shrink-0">
+            {zh ? '开始完成作业' : 'Start'}
+            <ArrowRight size={12} className="inline" aria-hidden="true" />
+          </span>
+        </button>
+      )}
 
-        {nextLesson && (
-          <article data-testid="focus-next-lesson" className={TILE_CLASS}>
-            <div className="flex items-center gap-2">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700">
-                <CalendarClock size={16} aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <h3 className="text-xs font-black text-slate-800">{zh ? '最近课节' : 'Next class'}</h3>
-                <p className="text-2xs font-semibold text-indigo-700">
-                  {formatScheduleDate(nextLesson, lang)}
-                  {nextLesson.schedule.time_slot ? ` · ${nextLesson.schedule.time_slot}` : ''}
-                </p>
-              </div>
-            </div>
-            <p className="truncate text-xs font-semibold text-slate-700" title={nextLesson.schedule.lesson_title}>
-              {nextLesson.schedule.lesson_title}
-            </p>
-            <p className="truncate text-2xs text-slate-500">{nextLesson.schedule.class_name}</p>
-            <button
-              type="button"
-              disabled={!nextLesson.schedule.lesson_id}
-              onClick={() => nextLesson.schedule.lesson_id && openLesson(nextLesson.schedule.lesson_id)}
-              title={
-                nextLesson.schedule.lesson_id
-                  ? zh
-                    ? '进入该课节学习'
-                    : 'Open this lesson'
-                  : zh
-                    ? '该排课尚未关联课程'
-                    : 'No lesson linked to this schedule'
-              }
-              className={`${TILE_ACTION_CLASS} bg-indigo-600 text-white hover:bg-indigo-700 focus-visible:outline-indigo-600 disabled:pointer-events-none disabled:bg-slate-200 disabled:text-slate-500`}
-            >
-              {zh ? '进入课节' : 'Open lesson'}
-              <ArrowRight size={13} aria-hidden="true" />
-            </button>
-          </article>
-        )}
+      {nextLesson && (
+        <button
+          type="button"
+          disabled={!nextLesson.schedule.lesson_id}
+          onClick={() => nextLesson.schedule.lesson_id && openLesson(nextLesson.schedule.lesson_id)}
+          title={
+            nextLesson.schedule.lesson_id ? undefined : zh ? '该排课尚未关联课程' : 'No lesson linked to this schedule'
+          }
+          className={`${FOCUS_ACTION_CLASS} border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 focus-visible:outline-indigo-600`}
+        >
+          <CalendarClock size={13} aria-hidden="true" />
+          <span className="shrink-0">{zh ? '进入课节' : 'Open lesson'}</span>
+          <span className="min-w-0 max-w-[14rem] truncate">
+            · {formatScheduleDate(nextLesson, lang)} {nextLesson.schedule.lesson_title}
+          </span>
+        </button>
+      )}
 
-        {continueItem && (
-          <article data-testid="focus-continue-learning" className={TILE_CLASS}>
-            <div className="flex items-center gap-2">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-100 text-teal-700">
-                <BookOpen size={16} aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <h3 className="text-xs font-black text-slate-800">{zh ? '继续学习' : 'Continue learning'}</h3>
-                <p className="text-2xs font-semibold text-teal-700">
-                  {zh ? `已完成 ${continueItem.progress_percent}%` : `${continueItem.progress_percent}% complete`}
-                </p>
-              </div>
-            </div>
-            <p className="truncate text-xs font-semibold text-slate-700" title={continueItem.lesson_title}>
-              {continueItem.lesson_title}
-            </p>
-            <div className="flex items-center gap-2" aria-hidden="true">
-              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200">
-                <div
-                  className="h-full rounded-full bg-teal-500"
-                  style={{ width: `${Math.min(100, Math.max(0, Number(continueItem.progress_percent) || 0))}%` }}
-                />
-              </div>
-              <CheckCircle2 size={13} className="shrink-0 text-teal-600" />
-            </div>
-            <button
-              type="button"
-              onClick={() => openLesson(continueItem.lesson_id)}
-              className={`${TILE_ACTION_CLASS} bg-teal-600 text-white hover:bg-teal-700 focus-visible:outline-teal-600`}
-            >
-              {zh ? '继续学习' : 'Resume course'}
-              <ArrowRight size={13} aria-hidden="true" />
-            </button>
-          </article>
-        )}
-      </div>
+      {continueItem && pending.length === 0 && !nextLesson && (
+        <button
+          type="button"
+          onClick={() => openLesson(continueItem.lesson_id)}
+          className={`${FOCUS_ACTION_CLASS} border-teal-200 bg-teal-50 text-teal-700 hover:bg-teal-100 focus-visible:outline-teal-600`}
+        >
+          <BookOpen size={13} aria-hidden="true" />
+          <span className="shrink-0">{zh ? '继续学习' : 'Resume course'}</span>
+          <span className="min-w-0 max-w-[14rem] truncate">· {continueItem.lesson_title}</span>
+        </button>
+      )}
     </section>
   );
 }

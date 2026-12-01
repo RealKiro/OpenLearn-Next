@@ -96,4 +96,41 @@ describe('StudentDashboardPanel', () => {
     );
     expect(screen.queryByTestId('student-active-class-banner')).toBeNull();
   });
+
+  it('身份头右侧显示最近课节入口，「现在该做什么」提醒条已移除', () => {
+    const setSelectedLesson = vi.fn();
+    const setStudentViewStatus = vi.fn();
+    const today = new Date();
+    const ymd = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
+      today.getDate(),
+    ).padStart(2, '0')}`;
+
+    render(
+      <PluginHostProvider host={new FrontendPluginHost()}>
+        <StudentDashboardPanel
+          {...allProps}
+          studentDashboardData={{
+            ...allProps.studentDashboardData,
+            schedules: [
+              {
+                id: 'sch-1',
+                lesson_id: 'les-next',
+                lesson_title: '下一节物理课',
+                class_name: '高一1班',
+                scheduled_date: ymd,
+                time_slot: '23:59 - 23:59',
+              },
+            ],
+          }}
+          setSelectedLesson={setSelectedLesson}
+          setStudentViewStatus={setStudentViewStatus}
+        />
+      </PluginHostProvider>,
+    );
+
+    expect(screen.queryByTestId('student-learning-focus')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /进入课节/ }));
+    expect(setSelectedLesson).toHaveBeenCalledWith('les-next');
+    expect(setStudentViewStatus).toHaveBeenCalledWith('lesson');
+  });
 });

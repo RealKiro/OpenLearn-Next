@@ -65,6 +65,7 @@ export function StudentView() {
     quizStudentAnswers,
     submitQuizAssignment,
     subAssignmentTab,
+    setIsSystemResourceLibraryOpen,
   } = useAppData();
 
   // Issue #109: 学生端全局轮询「自己班级正在进行的课堂会话」，
@@ -183,6 +184,7 @@ export function StudentView() {
               setQuizStudentAnswers={setQuizStudentAnswers}
               setSubAssignmentTab={(tab: any) => setSubAssignmentTab(tab)}
               onOpenAssessments={() => setAssessmentsOpen(true)}
+              onOpenResourceLibrary={() => setIsSystemResourceLibraryOpen?.(true)}
               studentUiPolicy={studentUiPolicy}
             />
           )}

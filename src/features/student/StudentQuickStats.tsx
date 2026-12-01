@@ -18,9 +18,7 @@ export function StudentQuickStats(props: StudentQuickStatsProps) {
         <span className="text-2xl sm:text-3xl font-bold text-indigo-600">
           <AnimatedCounter value={studentDashboardData.classes?.length || 0} />
         </span>
-        <span className="text-2xs sm:text-xs font-medium text-gray-500 mt-1 uppercase tracking-wider text-center select-none">
-          Enrolled Classes
-        </span>
+        <span className="text-2xs sm:text-xs font-medium text-gray-500 mt-1 text-center select-none">在读班级</span>
       </motion.div>
 
       <motion.div
@@ -34,9 +32,7 @@ export function StudentQuickStats(props: StudentQuickStatsProps) {
             value={studentDashboardData.assignments?.filter((a: any) => a.submission_status === 'graded').length || 0}
           />
         </span>
-        <span className="text-2xs sm:text-xs font-medium text-gray-500 mt-1 uppercase tracking-wider text-center select-none">
-          Completed Assignments
-        </span>
+        <span className="text-2xs sm:text-xs font-medium text-gray-500 mt-1 text-center select-none">已完成作业</span>
       </motion.div>
 
       <motion.div
@@ -50,9 +46,7 @@ export function StudentQuickStats(props: StudentQuickStatsProps) {
             value={studentDashboardData.assignments?.filter((a: any) => !a.submission_status).length || 0}
           />
         </span>
-        <span className="text-2xs sm:text-xs font-medium text-gray-500 mt-1 uppercase tracking-wider text-center select-none">
-          Pending Assignments
-        </span>
+        <span className="text-2xs sm:text-xs font-medium text-gray-500 mt-1 text-center select-none">待完成作业</span>
       </motion.div>
 
       <motion.div
@@ -64,9 +58,7 @@ export function StudentQuickStats(props: StudentQuickStatsProps) {
         <span className="text-2xl sm:text-3xl font-bold text-pink-600">
           <AnimatedCounter value={studentDashboardData.schedules?.length || 0} />
         </span>
-        <span className="text-2xs sm:text-xs font-medium text-gray-500 mt-1 uppercase tracking-wider text-center select-none">
-          Upcoming Lessons
-        </span>
+        <span className="text-2xs sm:text-xs font-medium text-gray-500 mt-1 text-center select-none">本周课节</span>
       </motion.div>
     </div>
   );
