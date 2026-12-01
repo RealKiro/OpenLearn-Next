@@ -1,0 +1,22 @@
+{
+  "_note": "管理后台模块与旧主题 section id 的契约账本。模块 id 以当前 AdminPanel 的真实入口为准；新增模块或别名时必须同步 packages/core/themes/admin-module-ids.ts，并由 admin-module-ids.test.ts 对账。本文件只描述结构，不授予任何权限。",
+  "_source": "src/components/AdminPanel.tsx (activeAdminTab / 主题管理入口); packages/core/themes/theme-spec.ts (AdminSectionId / REQUIRED_ADMIN_SECTIONS)",
+  "schemaVersion": 1,
+  "modules": [
+    { "id": "directory", "label": { "zh": "用户管理", "en": "User Management" }, "kind": "tab" },
+    { "id": "ai_providers", "label": { "zh": "AI 配置", "en": "AI Providers" }, "kind": "tab" },
+    { "id": "sqlite", "label": { "zh": "系统监控", "en": "System Monitor" }, "kind": "tab" },
+    { "id": "site_settings", "label": { "zh": "站点设置", "en": "Site Settings" }, "kind": "tab" },
+    { "id": "themes", "label": { "zh": "主题管理", "en": "Theme Management" }, "kind": "action" }
+  ],
+  "legacySectionAliases": {
+    "overview": "sqlite",
+    "users": "directory",
+    "site-settings": "site_settings",
+    "themes": "themes",
+    "diagnostics": "sqlite"
+  },
+  "protectedAdminModuleIds": ["directory", "site_settings", "themes"],
+  "protectedNavItemIds": ["help", "admin_directory"],
+  "pluginTabNamespace": "plugin:"
+}
