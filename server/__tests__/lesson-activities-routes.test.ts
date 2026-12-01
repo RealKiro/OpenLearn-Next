@@ -609,4 +609,117 @@ describe('学案式课时包路由 (IKVO15 · P0)', () => {
       expect([403, 404]).toContain(res.status);
     });
   });
+
+  // ── P1：进度事件（教师端免轮询刷新 / 学生端催办角标的服务端一侧）─────────
+  describe('进度事件发布（P1）', () => {
+    /** 事件信封字段见 docs/architecture/progress-plugin-extension-contract.md §4.2 */
+    type ActivityProgressEvent = {
+      lessonId: string;
+      classId?: string | null;
+      studentId: string;
+      kind: string;
+      subjectId: string;
+      dedupeKey: string;
+      status: string;
+      progressPercent: number;
+      verified: boolean;
+      actorRole: string;
+      revision: number;
+      occurredAt: number;
+    };
+    type ActivityNudgedEvent = {
+      lessonId: string;
+      activityId: string;
+      studentId: string;
+      nudgeCount: number;
+    };
+
+    /** 事件是 detached 发布的，HTTP 响应可能先返回：轮询等到或超时。 */
+    const waitForEvents = async (events: unknown[], timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (events.length === 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      return events;
+    };
+
+    const createActivity = async (title: string): Promise<string> => {
+      const res = await fetchJson(`${baseUrl}/api/lessons/${lessonId}/activities`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...teacherCookie },
+        body: JSON.stringify({ type: 'reading', title }),
+      });
+      expect(res.status).toBe(201);
+      return String(res.body.id);
+    };
+
+    it('学生自报进度后发布 activity.progress_updated，字段符合统一信封', async () => {
+      const activityId = await createActivity('事件测试活动');
+      const events: ActivityProgressEvent[] = [];
+      const off = kernelContainer.eventBus.subscribe(
+        'activity.progress_updated',
+        (event) => {
+          events.push(event.payload as unknown as ActivityProgressEvent);
+        },
+        'test.progress-events',
+      );
+      try {
+        const res = await fetchJson(`${baseUrl}/api/lesson-activities/${activityId}/progress`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...studentCookie },
+          body: JSON.stringify({ status: 'submitted', progressPercent: 120 }),
+        });
+        expect(res.status).toBe(200);
+
+        await waitForEvents(events);
+        expect(events).toHaveLength(1);
+        const payload = events[0];
+        expect(payload.lessonId).toBe(lessonId);
+        expect(payload.classId).toBe(classId);
+        expect(payload.studentId).toBe(studentId);
+        expect(payload.kind).toBe('activity');
+        expect(payload.subjectId).toBe(`xuean:${activityId}`);
+        expect(payload.dedupeKey).toBe(`${lessonId}:${studentId}:activity:xuean:${activityId}`);
+        expect(payload.status).toBe('submitted');
+        // 越界进度被服务端钳制后再进事件
+        expect(payload.progressPercent).toBe(100);
+        expect(payload.verified).toBe(false);
+        expect(payload.actorRole).toBe('student');
+        expect(typeof payload.revision).toBe('number');
+        expect(typeof payload.occurredAt).toBe('number');
+      } finally {
+        off();
+      }
+    });
+
+    it('教师催办后发布 activity.nudged，携带累计催办次数', async () => {
+      const activityId = await createActivity('催办事件活动');
+      const events: ActivityNudgedEvent[] = [];
+      const off = kernelContainer.eventBus.subscribe(
+        'activity.nudged',
+        (event) => {
+          events.push(event.payload as unknown as ActivityNudgedEvent);
+        },
+        'test.nudge-events',
+      );
+      try {
+        const res = await fetchJson(`${baseUrl}/api/lesson-activities/${activityId}/nudge`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...teacherCookie },
+          body: JSON.stringify({ studentId }),
+        });
+        expect(res.status).toBe(200);
+
+        await waitForEvents(events);
+        expect(events).toHaveLength(1);
+        const payload = events[0];
+        expect(payload.lessonId).toBe(lessonId);
+        expect(payload.activityId).toBe(`xuean:${activityId}`);
+        expect(payload.studentId).toBe(studentId);
+        expect(payload.nudgeCount).toBe(1);
+      } finally {
+        off();
+      }
+    });
+  });
 });

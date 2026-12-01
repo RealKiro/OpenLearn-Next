@@ -17,6 +17,7 @@ import {
   classRoom,
   classroomEventRooms,
   isRealLessonRoom,
+  lessonStaffRoom,
   PRESENCE_STAFF_ROOM,
   userRoom,
   WHITEBOARD_BROADCAST_ROOM,
@@ -476,6 +477,35 @@ export const SOCKET_ROUTES: readonly SocketRoute[] = [
     socketEvent: 'student-progress-updated',
     rooms: lessonAndClassRooms,
     description: '学生课节进度变化 → 课节 + 班级房间（学生本人 + 教师监控）',
+  },
+  {
+    eventType: 'activity.progress_updated',
+    socketEvent: 'activity-progress-updated',
+    // 学案活动进度含「某个学生的状态/百分比」，投课节或班级房间等于把同学进度
+    // 推给全班。因此只投「课节教师房间 + 班主任个人房间」——教师端进度面板据此
+    // 免轮询刷新，学生端收不到任何一条。
+    rooms: (event, deps) => {
+      const payload = event.payload as any;
+      const lessonId = payload?.lessonId;
+      if (typeof lessonId !== 'string' || !lessonId) return [];
+      const rooms = new Set<string>([lessonStaffRoom(lessonId)]);
+      const classId =
+        typeof payload?.classId === 'string' && payload.classId ? payload.classId : lessonClassId(event, deps);
+      const ownerRoom = classId ? classOwnerRoom(deps.db, classId) : null;
+      if (ownerRoom) rooms.add(ownerRoom);
+      return [...rooms];
+    },
+    description: '学案活动进度上报 → 课节教师房间 + 班主任房间（不下发学生）',
+  },
+  {
+    eventType: 'activity.nudged',
+    socketEvent: 'activity-nudged',
+    // 催办是指向个人的课堂动作：只投被催办学生本人的用户房间。
+    rooms: (event) => {
+      const studentId = (event.payload as any)?.studentId;
+      return typeof studentId === 'string' && studentId ? [userRoom(studentId)] : [];
+    },
+    description: '教师催办学案活动 → 学生本人房间（学生端刷新并显示催办角标）',
   },
   {
     eventType: 'courseware.attempt_updated',

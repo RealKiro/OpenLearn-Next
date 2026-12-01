@@ -6,6 +6,34 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
  */
 const getActivityProgressPanel = vi.hoisted(() => vi.fn());
 
+const socketMock = vi.hoisted(() => {
+  type MockHandler = (payload: unknown) => void;
+  const handlers = new Map<string, MockHandler>();
+  const emitted: Array<{ event: string; payload: unknown }> = [];
+  return {
+    handlers,
+    emitted,
+    socket: {
+      emit: (event: string, payload: unknown) => {
+        emitted.push({ event, payload });
+      },
+      on: (event: string, handler: MockHandler) => {
+        handlers.set(event, handler);
+      },
+      off: (event: string) => {
+        handlers.delete(event);
+      },
+    },
+  };
+});
+
+vi.mock('../../../../services/socket-service', () => ({
+  onSocketInstance: (listener: (socket: unknown) => void) => {
+    listener(socketMock.socket);
+    return () => {};
+  },
+}));
+
 vi.mock('../../../../services/lessonActivitiesService.js', () => ({
   getActivityProgressPanel,
   verifyActivityProgress: vi.fn(),
@@ -51,6 +79,8 @@ describe('ProgressPanel — 插件活动实时视图', () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+    socketMock.handlers.clear();
+    socketMock.emitted.length = 0;
   });
 
   it('展开活动后渲染 xuean.activity.teacher 槽位', async () => {
@@ -66,5 +96,36 @@ describe('ProgressPanel — 插件活动实时视图', () => {
       expect(slot).toBeTruthy();
       expect(slot?.getAttribute('data-activity-type')).toBe('@acme/lab:experiment');
     });
+  });
+
+  it('挂载即订阅课节教师房间并监听进度事件', async () => {
+    render(<ProgressPanel />);
+    await screen.findByText('虚拟实验');
+
+    expect(socketMock.emitted).toContainEqual({ event: 'join-room', payload: 'lesson-staff-lesson-1' });
+    expect(socketMock.handlers.has('activity-progress-updated')).toBe(true);
+  });
+
+  it('收到本课节的进度事件后静默重拉（不切 loading 态）', async () => {
+    render(<ProgressPanel />);
+    await screen.findByText('虚拟实验');
+    expect(getActivityProgressPanel).toHaveBeenCalledTimes(1);
+
+    socketMock.handlers.get('activity-progress-updated')!({ lessonId: 'lesson-1', studentId: 'stu-1' });
+
+    await waitFor(() => expect(getActivityProgressPanel).toHaveBeenCalledTimes(2));
+    // 静默刷新不该把面板切回「加载进度…」
+    expect(screen.queryByText('加载进度…')).toBeNull();
+  });
+
+  it('别的课节的进度事件不触发重拉', async () => {
+    render(<ProgressPanel />);
+    await screen.findByText('虚拟实验');
+    expect(getActivityProgressPanel).toHaveBeenCalledTimes(1);
+
+    socketMock.handlers.get('activity-progress-updated')!({ lessonId: 'lesson-2' });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    expect(getActivityProgressPanel).toHaveBeenCalledTimes(1);
   });
 });

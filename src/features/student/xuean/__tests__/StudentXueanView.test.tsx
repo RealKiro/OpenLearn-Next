@@ -2,12 +2,36 @@
  * StudentXueanView：插件活动分发、试题活动内嵌作答。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, within, waitFor } from '@testing-library/react';
 import { StudentXueanView } from '../StudentXueanView';
 import { PluginHostProvider } from '../../../../plugin-host/plugin-host-context';
 import type { FrontendPluginHost } from '../../../../plugin-host/plugin-host';
 
 const getXuean = vi.hoisted(() => vi.fn());
+
+const socketMock = vi.hoisted(() => {
+  type MockHandler = (payload: unknown) => void;
+  const handlers = new Map<string, MockHandler>();
+  return {
+    handlers,
+    socket: {
+      emit: () => {},
+      on: (event: string, handler: MockHandler) => {
+        handlers.set(event, handler);
+      },
+      off: (event: string) => {
+        handlers.delete(event);
+      },
+    },
+  };
+});
+
+vi.mock('../../../../services/socket-service', () => ({
+  onSocketInstance: (listener: (socket: unknown) => void) => {
+    listener(socketMock.socket);
+    return () => {};
+  },
+}));
 
 vi.mock('../../../../services/lessonActivitiesService.js', () => ({
   getXuean,
@@ -60,6 +84,7 @@ describe('StudentXueanView', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    socketMock.handlers.clear();
   });
 
   it('学案首页块渲染简介与背景图', async () => {
@@ -314,5 +339,45 @@ describe('StudentXueanView', () => {
 
     expect(await screen.findByText('本环节还没有阅读材料')).toBeTruthy();
     expect(screen.getByRole('button', { name: '标记为已读' })).toBeTruthy();
+  });
+
+  it('收到本课节催办事件后重新拉取学案（催办角标的数据来源）', async () => {
+    getXuean.mockResolvedValue({
+      ok: true,
+      data: {
+        lessonId: 'lesson-1',
+        blocks: [],
+        activities: [{ ...baseActivity, id: 'a1', type: 'reading', title: '预习导读' }],
+        progressByActivity: {},
+      },
+    });
+
+    render(<StudentXueanView lessonId="lesson-1" />);
+    expect(await screen.findByLabelText('活动 1：预习导读')).toBeTruthy();
+    expect(getXuean).toHaveBeenCalledTimes(1);
+
+    socketMock.handlers.get('activity-nudged')!({ lessonId: 'lesson-1', studentId: 'stu-1' });
+
+    await waitFor(() => expect(getXuean).toHaveBeenCalledTimes(2));
+  });
+
+  it('别的课节的催办事件不触发重拉', async () => {
+    getXuean.mockResolvedValue({
+      ok: true,
+      data: {
+        lessonId: 'lesson-1',
+        blocks: [],
+        activities: [{ ...baseActivity, id: 'a1', type: 'reading', title: '预习导读' }],
+        progressByActivity: {},
+      },
+    });
+
+    render(<StudentXueanView lessonId="lesson-1" />);
+    expect(await screen.findByLabelText('活动 1：预习导读')).toBeTruthy();
+
+    socketMock.handlers.get('activity-nudged')!({ lessonId: 'lesson-2' });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    expect(getXuean).toHaveBeenCalledTimes(1);
   });
 });

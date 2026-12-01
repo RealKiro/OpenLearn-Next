@@ -3,6 +3,7 @@
  * 聚合：活动 × 学生 的完成状态概览 + 点击展开看明细 + 批阅入口。
  */
 import { useCallback, useEffect, useState } from 'react';
+import type { Socket } from 'socket.io-client';
 import {
   getActivityProgressPanel,
   verifyActivityProgress,
@@ -12,7 +13,14 @@ import {
 } from '../../../services/lessonActivitiesService.js';
 import { useOptionalAppData } from '../../../context/AppDataContext.js';
 import { ExtensionPointRenderer } from '../../../plugin-host/extension-point-renderer';
+import { onSocketInstance } from '../../../services/socket-service';
 import { Loader2, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
+
+/** 学生上报活动进度后，服务端只投「课节教师房间 + 班主任房间」的刷新信号 */
+export const ACTIVITY_PROGRESS_EVENT = 'activity-progress-updated';
+
+/** 与服务端 `presence.lessonStaffRoom` 同口径的房间名（学生永不加入） */
+export const lessonStaffRoomName = (lessonId: string) => `lesson-staff-${lessonId}`;
 
 type PanelActivity = {
   id: string;
@@ -95,26 +103,66 @@ export function ProgressPanel() {
     appData?.liveClassSelectedClassId ??
     (appData?.selectedClassIds?.size === 1 ? Array.from(appData.selectedClassIds)[0] : null);
 
-  const refresh = useCallback(async () => {
-    if (!lessonId) {
-      setData(null);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    const res = await getActivityProgressPanel(lessonId);
-    if (res.ok && res.data) {
-      setData(res.data as PanelData);
-    } else {
-      setError(res.error?.error ?? '加载进度失败');
-    }
-    setLoading(false);
-  }, [lessonId]);
+  const refresh = useCallback(
+    async (silent = false) => {
+      if (!lessonId) {
+        setData(null);
+        setLoading(false);
+        return;
+      }
+      // silent：socket 推送触发的静默刷新，不切 loading 态，避免整块面板闪一下
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
+      const res = await getActivityProgressPanel(lessonId);
+      if (res.ok && res.data) {
+        setData(res.data as PanelData);
+      } else if (!silent) {
+        setError(res.error?.error ?? '加载进度失败');
+      }
+      if (!silent) setLoading(false);
+    },
+    [lessonId],
+  );
 
   useEffect(() => {
-    refresh();
+    void refresh();
   }, [refresh]);
+
+  // 学生上报活动进度 → 服务端事件只投课节教师房间，这里 300ms 防抖后静默刷新。
+  // 15s 轮询对账（useLessonProgressReconciliation）负责兜底丢事件的情况。
+  useEffect(() => {
+    if (!lessonId) return;
+    const room = lessonStaffRoomName(lessonId);
+    let bound: Socket | null = null;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const handler = (payload: { lessonId?: string } | undefined) => {
+      if (payload?.lessonId !== lessonId) return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        void refresh(true);
+      }, 300);
+    };
+
+    const bind = (socket: Socket) => {
+      if (bound === socket) return;
+      bound?.off(ACTIVITY_PROGRESS_EVENT, handler);
+      bound = socket;
+      // 面板可能在课节未开课时打开（房间由服务端在开课时补挂），这里显式订阅
+      socket.emit('join-room', room);
+      socket.on(ACTIVITY_PROGRESS_EVENT, handler);
+    };
+
+    const offReady = onSocketInstance(bind);
+    return () => {
+      offReady();
+      bound?.off(ACTIVITY_PROGRESS_EVENT, handler);
+      if (debounceTimer) clearTimeout(debounceTimer);
+    };
+  }, [lessonId, refresh]);
 
   const toggleExpand = (activityId: string) => {
     setExpanded((prev) => ({ ...prev, [activityId]: !prev[activityId] }));
@@ -192,7 +240,7 @@ export function ProgressPanel() {
         <p className="text-rose-600 text-sm">{error}</p>
         <button
           type="button"
-          onClick={refresh}
+          onClick={() => void refresh()}
           className="px-3 py-1.5 text-xs rounded-lg border border-theme hover:bg-surface-secondary"
         >
           重试
@@ -338,7 +386,7 @@ export function ProgressPanel() {
           onClose={() => setVerifying(null)}
           onSaved={() => {
             setVerifying(null);
-            refresh();
+            void refresh();
           }}
         />
       )}

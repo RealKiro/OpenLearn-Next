@@ -9,7 +9,7 @@ import type { ClassroomFeedService } from '../services/classroom-feed-service.js
 import type { ServerContext } from '../context.js';
 import { sendSafeError } from '../utils/error-handler.js';
 import { randomId } from '../utils/id.js';
-import { emitClassroomEvent, getOnlineStudentIds, markStudentCheckedIn } from '../presence.js';
+import { emitClassroomEvent, getOnlineStudentIds, joinStaffSocketRooms, markStudentCheckedIn } from '../presence.js';
 import { publishActivityCompleted } from '../../packages/core/events/activity-events.js';
 import { loadLessonClassId } from '../services/classroom-class-lock.js';
 import { diagnosticService } from '../services/diagnostic-service.js';
@@ -912,6 +912,17 @@ export function registerClassroomRoutes(
           const error = reason.replace(/^CLASS_LOCKED:\s*/, '') || 'Stage transition blocked';
           return res.status(status).json({ error });
         }
+
+        // 开课 / 切课后补齐教师 socket 的房间归属：连接时的房间解析只反映「当时」
+        // 的任课关系，新开的课节不在其中。少了这一步，教师停在作业中心或进度面板
+        // 时收不到只投课节房间的课堂事件（assignment.submitted、
+        // activity.progress_updated 等）。
+        joinStaffSocketRooms(
+          io,
+          actorUserId(httpSession),
+          lessonId,
+          (typeof classId === 'string' && classId.trim()) || loadLessonClassId(db, lessonId),
+        );
 
         // Phase B4: 课时进入 ARCHIVED_REPORT（结课）后清理活跃 segment 缓存，
         // 防止长期运行时 Map 无限增长；P2 修复：同步清理倒计时内存态，避免下次同 lessonId 复用读到旧 endsAt

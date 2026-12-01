@@ -380,6 +380,8 @@ describe('setupPresence', () => {
         'class-cls-1',
         'class-cls-2',
         'les-live-1',
+        // 课节教师房间：只给教师看的逐生进度事件投这里
+        'lesson-staff-les-live-1',
         'user-usr-t1',
       ]);
     });

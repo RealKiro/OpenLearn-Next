@@ -24,6 +24,15 @@ export const CLASSROOM_EVENTS = {
   CLASSROOM_LOCK_CHANGED: 'classroom.lock_changed',
   /** 学生课节进度变化（含 promote 后的强制 100%） */
   STUDENT_PROGRESS_UPDATED: 'student.progress_updated',
+  /**
+   * 学案活动进度上报（学生自报 / 教师批阅）。
+   *
+   * 只投「课节教师房间 + 班主任房间」：payload 含学生本人的进度明细，
+   * 投课节/班级房间等于把同学进度推给全班。教师端进度面板据此免轮询刷新。
+   */
+  ACTIVITY_PROGRESS_UPDATED: 'activity.progress_updated',
+  /** 教师催办某学生的某个活动；投学生本人房间，学生端据此刷新并显示催办角标 */
+  ACTIVITY_NUDGED: 'activity.nudged',
   /** 学生已读通知回执 */
   STUDENT_NOTIFICATION_ACKNOWLEDGED: 'student.notification_acknowledged',
   /** 随堂练习作答（规范化事件，插件应订阅这个） */

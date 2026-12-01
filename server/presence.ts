@@ -97,6 +97,47 @@ export interface PresenceDeps {
 export const classRoom = (classId: string): string => `class-${classId}`;
 
 /**
+ * 课节内的教师房间名。
+ *
+ * 课节房间（直接用 `lessonId`）里同时有学生，凡是「只给教师看、不能下发学生」
+ * 的载荷（学案活动逐生进度等）都不能投课节房间，否则同班学生可在 WebSocket
+ * 帧里读到同学的进度。房间只由服务端把教师/管理员 socket 加进去：
+ * 连接时按任教课节解析（见 `setupPresence`）、开课/切课时补挂
+ * （`joinStaffSocketRooms`）、教师面板挂载时显式 `join-room`。
+ */
+export const lessonStaffRoom = (lessonId: string): string => `lesson-staff-${lessonId}`;
+
+/** 可把 socket 批量加入房间的最小 io 能力（真实 `Server` 与测试 mock 都满足）。 */
+export interface SocketRoomJoiner {
+  in: (room: string) => { socketsJoin: (rooms: string | string[]) => void };
+}
+
+/**
+ * 让某位教师/管理员当前所有 socket 加入课节房间、课节教师房间与班级房间。
+ *
+ * 为什么需要显式补挂：`setupPresence` 只在**连接时**按会话解析一次房间归属，
+ * 而课节往往是连接之后才开课（或从另一个课节切过来）的。少了这一步，教师
+ * 停留在作业中心/进度面板时收不到只投房间的课堂事件（assignment.submitted、
+ * activity.progress_updated 等）。
+ */
+export function joinStaffSocketRooms(
+  io: SocketRoomJoiner | null | undefined,
+  userId: string | null | undefined,
+  lessonId: string | null | undefined,
+  classId?: string | null,
+): void {
+  if (!io || !userId || typeof lessonId !== 'string' || !lessonId) return;
+  const rooms: string[] = [lessonStaffRoom(lessonId)];
+  if (isRealLessonRoom(lessonId)) rooms.push(lessonId);
+  if (classId) rooms.push(classRoom(classId));
+  try {
+    io.in(userRoom(String(userId))).socketsJoin(rooms);
+  } catch (err) {
+    plog.warn({ err }, `[Presence] Failed to join staff sockets to rooms for user ${userId}`);
+  }
+}
+
+/**
  * 教师/管理员专用的在线状态房间名。
  *
  * `presence-update` 携带全校在线学生 ID 及「学生 → 当前课节」映射，属于教师端的
@@ -384,7 +425,10 @@ export function setupPresence({
         }
         for (const lessonId of lookupTeacherLessonIds?.(String(session.userId)) ?? []) {
           // 排除作业工作区伪课节房间（assignment- 前缀由学生专属逻辑管理）
-          if (lessonId && isRealLessonRoom(lessonId)) socket.join(lessonId);
+          if (!lessonId || !isRealLessonRoom(lessonId)) continue;
+          socket.join(lessonId);
+          // 课节教师房间：只给教师看的逐生进度类事件投这里（学生永不加入）
+          socket.join(lessonStaffRoom(lessonId));
         }
       } catch (err) {
         plog.warn({ err }, `[Presence] Failed to resolve rooms for teacher ${session.userId}`);

@@ -4,7 +4,9 @@
  * - 活动序列卡片（状态指示 + 自报进度）
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Socket } from 'socket.io-client';
 import { getXuean, type ActivitySubmission } from '../../../services/lessonActivitiesService.js';
+import { onSocketInstance } from '../../../services/socket-service';
 import { sanitizeRichTextHtml } from '../../../../packages/core/security/html-sanitize';
 import { LearningSurfaceHost } from '../../learning-surface/LearningSurfaceHost';
 import { AssessmentActivityCard } from './AssessmentActivityCard';
@@ -87,6 +89,9 @@ const STATUS_LABELS: Record<Progress['status'], { text: string; cls: string }> =
   graded: { text: '已批阅', cls: 'bg-emerald-500/10 text-emerald-600 border-emerald-500/30' },
 };
 
+/** 教师催办某学生的活动后，服务端只投学生本人房间的 Socket 事件名 */
+export const ACTIVITY_NUDGED_EVENT = 'activity-nudged';
+
 interface Props {
   lessonId: string;
   lessonTitle?: string;
@@ -126,8 +131,39 @@ export function StudentXueanView({
   }, [lessonId]);
 
   useEffect(() => {
-    refresh();
+    void refresh();
   }, [refresh]);
+
+  // 教师催办：服务端只投学生本人房间。收到后重新拉学案，让「教师催办」角标
+  // 立刻出现（角标本身由 progress.nudged_at / nudge_count 派生，不重复存状态）。
+  useEffect(() => {
+    if (!lessonId) return;
+    let bound: Socket | null = null;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const handler = (payload?: { lessonId?: string }) => {
+      if (payload?.lessonId && payload.lessonId !== lessonId) return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        void refresh();
+      }, 300);
+    };
+
+    const bind = (socket: Socket) => {
+      if (bound === socket) return;
+      bound?.off(ACTIVITY_NUDGED_EVENT, handler);
+      bound = socket;
+      socket.on(ACTIVITY_NUDGED_EVENT, handler);
+    };
+
+    const offReady = onSocketInstance(bind);
+    return () => {
+      offReady();
+      bound?.off(ACTIVITY_NUDGED_EVENT, handler);
+      if (debounceTimer) clearTimeout(debounceTimer);
+    };
+  }, [lessonId, refresh]);
 
   // 当前展示项：'home' 或某个活动 id。默认展示第一个活动，没有活动时展示学案首页。
   const [activeItem, setActiveItem] = useState<string | null>(null);

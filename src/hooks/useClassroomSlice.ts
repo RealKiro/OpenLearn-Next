@@ -6,6 +6,7 @@ import { useStudentNotifications } from './useStudentNotifications';
 import { useAgentChat } from './useAgentChat';
 import { useAppPolling } from './useAppPolling';
 import { useClassroomSocket } from './useClassroomSocket';
+import { useLessonProgressReconciliation } from './useLessonProgressReconciliation';
 import { useLmsBridge } from '../services/lms-bridge';
 import { ClassroomSyncChannel } from '../services/classroom-sync-channel';
 import { whiteboardViewStore } from '../store/whiteboardViewStore';
@@ -357,6 +358,13 @@ export function useClassroomSlice(params: ClassroomSliceParams) {
       setLiveClassStudentProgress([]);
     }
   }, [liveClassSelectedClassId, selectedLesson]);
+
+  // 课节级进度低频对账：socket 增量之外每 15 秒整表重拉一次（页面隐藏时暂停）。
+  useLessonProgressReconciliation({
+    classId: liveClassSelectedClassId,
+    lessonId: selectedLesson,
+    reconcile: fetchLiveClassStudentProgress,
+  });
 
   useEffect(() => {
     if (liveClassSelectedClassId) {

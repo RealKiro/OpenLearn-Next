@@ -42,6 +42,9 @@ import {
   type SubmissionAggregator,
 } from '../../packages/core/submission-adapter/index.js';
 import { publishActivityCompleted } from '../../packages/core/events/activity-events.js';
+import { CLASSROOM_EVENTS, publishClassroomEventDetached } from '../classroom-events.js';
+import { loadLessonClassId } from '../services/classroom-class-lock.js';
+import { nextProgressRevision } from '../services/progress-revision.js';
 import { requireScopedAuth } from '../middleware/data-scope.js';
 import { sendSafeError } from '../utils/error-handler.js';
 import { randomId } from '../utils/id.js';
@@ -106,6 +109,8 @@ interface ActivityProgressRow extends Record<string, unknown> {
   student_id: string;
   status: string;
   verified: number;
+  progress_percent?: number;
+  nudge_count?: number | null;
 }
 
 interface ActivityValue {
@@ -1105,6 +1110,45 @@ export function registerLessonActivitiesRoutes(ctx: ServerContext) {
     }
   });
 
+  /**
+   * 发布学案活动进度事件。
+   *
+   * 投递面见 `server/event-routing.ts`：只进「课节教师房间 + 班主任房间」，
+   * 学生端收不到（进度明细属于同学的隐私数据）。字段遵循
+   * `docs/architecture/progress-plugin-extension-contract.md` §4.2 的统一信封。
+   */
+  const publishActivityProgressEvent = (input: {
+    lessonId: string;
+    activityId: string;
+    studentId: string;
+    status: string;
+    progressPercent: number;
+    verified: boolean;
+    actorRole: 'student' | 'teacher' | 'administrator';
+    occurredAt: number;
+  }): void => {
+    const subjectId = `xuean:${input.activityId}`;
+    publishClassroomEventDetached(
+      CLASSROOM_EVENTS.ACTIVITY_PROGRESS_UPDATED,
+      {
+        lessonId: input.lessonId,
+        classId: loadLessonClassId(readDb, input.lessonId),
+        studentId: input.studentId,
+        source: 'lesson-activity',
+        revision: nextProgressRevision(input.occurredAt),
+        dedupeKey: `${input.lessonId}:${input.studentId}:activity:${subjectId}`,
+        occurredAt: input.occurredAt,
+        kind: 'activity',
+        subjectId,
+        status: input.status,
+        progressPercent: input.progressPercent,
+        verified: input.verified,
+        actorRole: input.actorRole,
+      },
+      { source: 'server.lesson-activity', correlationId: input.lessonId },
+    );
+  };
+
   // 活动进度上报（学生自报，verified 保持 0）
   const submitProgressHandler = (req: Request, res: Response) => {
     try {
@@ -1226,6 +1270,16 @@ export function registerLessonActivitiesRoutes(ctx: ServerContext) {
       const row = readDb
         .prepare('SELECT * FROM activity_progress WHERE activity_id = ? AND student_id = ?')
         .get(activityId, finalStudentId);
+      publishActivityProgressEvent({
+        lessonId: activity.lesson_id,
+        activityId,
+        studentId: finalStudentId,
+        status: finalStatus,
+        progressPercent: percent ?? 0,
+        verified: false,
+        actorRole: privileged ? (isAdministrator(session) ? 'administrator' : 'teacher') : 'student',
+        occurredAt: ts,
+      });
       res.json(row);
     } catch (err: unknown) {
       sendSafeError(res, err);
@@ -1303,7 +1357,17 @@ export function registerLessonActivitiesRoutes(ctx: ServerContext) {
 
       const row = readDb
         .prepare('SELECT * FROM activity_progress WHERE activity_id = ? AND student_id = ?')
-        .get(activityId, studentId);
+        .get(activityId, studentId) as ActivityProgressRow | undefined;
+      publishActivityProgressEvent({
+        lessonId: activity.lesson_id,
+        activityId,
+        studentId,
+        status: newStatus ?? row?.status ?? 'graded',
+        progressPercent: row?.progress_percent ?? 100,
+        verified: true,
+        actorRole: isAdministrator(session) ? 'administrator' : 'teacher',
+        occurredAt: ts,
+      });
       publishActivityCompleted(kernelContainer.eventBus, {
         source: 'lesson-activity',
         activityId: `xuean:${activityId}`,
@@ -1581,7 +1645,21 @@ export function registerLessonActivitiesRoutes(ctx: ServerContext) {
 
       const row = readDb
         .prepare('SELECT * FROM activity_progress WHERE activity_id = ? AND student_id = ?')
-        .get(activityId, studentId);
+        .get(activityId, studentId) as ActivityProgressRow | undefined;
+      // 催办要让学生端立刻看到：投学生本人房间（路由见 event-routing.ts），
+      // 学生端收到后重新拉学案并显示「教师催办」角标。
+      publishClassroomEventDetached(
+        CLASSROOM_EVENTS.ACTIVITY_NUDGED,
+        {
+          lessonId: activity.lesson_id,
+          classId: loadLessonClassId(readDb, activity.lesson_id),
+          activityId: `xuean:${activityId}`,
+          studentId,
+          nudgeCount: row?.nudge_count ?? 1,
+          occurredAt: ts,
+        },
+        { source: 'server.lesson-activity', correlationId: activity.lesson_id },
+      );
       res.json(row);
     } catch (err: unknown) {
       sendSafeError(res, err);
