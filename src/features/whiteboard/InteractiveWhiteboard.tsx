@@ -91,7 +91,7 @@ import { CoursewareScoresOverlay } from '../courseware/CoursewareScoresOverlay';
 import { isTypingTarget } from '../learning-surface/keyboard';
 import { WhiteboardToolbar } from './components/WhiteboardToolbar';
 import { DeferredMountWhenVisible } from './components/DeferredMountWhenVisible';
-import { WhiteboardPageBar } from './components/WhiteboardPageBar';
+import { WhiteboardPageBar, WhiteboardPageDrawer } from './components/WhiteboardPageBar';
 import { WhiteboardDialog } from './components/WhiteboardDialog';
 import { AssignmentSubmitDialog } from './components/AssignmentSubmitDialog';
 import { WhiteboardPropertiesSidebar, type ElementUpdateResult } from './components/WhiteboardPropertiesSidebar';
@@ -3988,6 +3988,40 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       />
     ) : null;
 
+    /**
+     * Issue IKZ588：分页条不再绝对定位压在画布上，而是放进画布外的独立条带
+     * （顶部/底部由主题声明），画布视口只负责滚动与渲染内容。
+     */
+    const pageBarVisible = canvasReadOnlyPolicy.pageBarVisible && !hidePageBar;
+    const pageBarNode = pageBarVisible ? (
+      <WhiteboardPageBar
+        pages={pages}
+        currentPage={currentPage}
+        activeSegmentId={activeSegmentId}
+        showPageDrawer={showPageDrawer}
+        setShowPageDrawer={setShowPageDrawer}
+        editingPageIdx={editingPageIdx}
+        setEditingPageIdx={setEditingPageIdx}
+        editingPageTitle={editingPageTitle}
+        setEditingPageTitle={setEditingPageTitle}
+        activeMenuPageIdx={activeMenuPageIdx}
+        setActiveMenuPageIdx={setActiveMenuPageIdx}
+        safeElements={safeElements}
+        handleSwitchPage={handleSwitchPageWithTransition}
+        handleRenamePage={handleRenamePage}
+        handleDuplicatePage={handleDuplicatePage}
+        handleMovePage={handleMovePage}
+        handleDeletePage={handleDeletePage}
+        handleAddPage={handleAddPage}
+        position={layoutPlan.pageBar.position}
+        avoidFloatingToolbar={layoutPlan.pageBar.avoidFloatingToolbar}
+        drawerMode={layoutPlan.outlineDrawer}
+        showMinimap={layoutPlan.showMinimap}
+        dock="inline"
+        renderDrawer={false}
+      />
+    ) : null;
+
     const propertiesSidebarNode =
       layoutPlan.propertyPanel === 'hidden' ? null : (
         <WhiteboardPropertiesSidebar
@@ -4036,6 +4070,16 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
             onDrop={handleWhiteboardDrop}
           >
             {layoutPlan.toolbar.position !== 'left' && toolbarNode}
+
+            {pageBarVisible && layoutPlan.pageBar.position !== 'bottom' && (
+              <div
+                data-wb-pagebar-band="top"
+                inert={isFullscreenActive ? true : undefined}
+                className="shrink-0 flex items-center justify-end gap-2 px-1 pb-1 min-w-0"
+              >
+                {pageBarNode}
+              </div>
+            )}
 
             <div
               ref={containerRef}
@@ -4366,35 +4410,38 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
                   />
                 </div>
               </div>
-              {canvasReadOnlyPolicy.pageBarVisible && !hidePageBar && (
-                <div inert={isFullscreenActive ? true : undefined}>
-                  <WhiteboardPageBar
-                    pages={pages}
-                    currentPage={currentPage}
-                    activeSegmentId={activeSegmentId}
-                    showPageDrawer={showPageDrawer}
-                    setShowPageDrawer={setShowPageDrawer}
-                    editingPageIdx={editingPageIdx}
-                    setEditingPageIdx={setEditingPageIdx}
-                    editingPageTitle={editingPageTitle}
-                    setEditingPageTitle={setEditingPageTitle}
-                    activeMenuPageIdx={activeMenuPageIdx}
-                    setActiveMenuPageIdx={setActiveMenuPageIdx}
-                    safeElements={safeElements}
-                    handleSwitchPage={handleSwitchPageWithTransition}
-                    handleRenamePage={handleRenamePage}
-                    handleDuplicatePage={handleDuplicatePage}
-                    handleMovePage={handleMovePage}
-                    handleDeletePage={handleDeletePage}
-                    handleAddPage={handleAddPage}
-                    position={layoutPlan.pageBar.position}
-                    avoidFloatingToolbar={layoutPlan.pageBar.avoidFloatingToolbar}
-                    drawerMode={layoutPlan.outlineDrawer}
-                    showMinimap={layoutPlan.showMinimap}
-                  />
-                </div>
+              {pageBarVisible && (
+                <WhiteboardPageDrawer
+                  pages={pages}
+                  currentPage={currentPage}
+                  activeSegmentId={activeSegmentId}
+                  showPageDrawer={showPageDrawer}
+                  setShowPageDrawer={setShowPageDrawer}
+                  safeElements={safeElements}
+                  setEditingPageIdx={setEditingPageIdx}
+                  setEditingPageTitle={setEditingPageTitle}
+                  handleSwitchPage={handleSwitchPageWithTransition}
+                  handleDuplicatePage={handleDuplicatePage}
+                  handleMovePage={handleMovePage}
+                  handleDeletePage={handleDeletePage}
+                  handleAddPage={handleAddPage}
+                  drawerMode={layoutPlan.outlineDrawer}
+                  showMinimap={layoutPlan.showMinimap}
+                />
               )}
             </div>
+
+            {pageBarVisible && layoutPlan.pageBar.position === 'bottom' && (
+              <div
+                data-wb-pagebar-band="bottom"
+                inert={isFullscreenActive ? true : undefined}
+                className={`shrink-0 flex items-center justify-end gap-2 px-1 pt-1 min-w-0 ${
+                  layoutPlan.pageBar.avoidFloatingToolbar ? 'pb-20' : ''
+                }`}
+              >
+                {pageBarNode}
+              </div>
+            )}
 
             <WhiteboardDialog
               dialog={dialog}

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeAll, beforeEach } from 'vitest';
 import React from 'react';
-import { render, cleanup } from '@testing-library/react';
+import { render, cleanup, fireEvent, screen } from '@testing-library/react';
 import { DEFAULT_LAYOUTS, resolveSafeLayouts } from '../../../../packages/core/themes/theme-spec';
 import { useThemeStore } from '../../../store/themeStore';
 
@@ -137,8 +137,66 @@ describe('InteractiveWhiteboard theme layout wiring (IKVM1N)', () => {
     expect(viewport.style.backgroundImage).toBe('none');
 
     // 完整分页条收起，但最小翻页控件仍在
-    expect(container.querySelector('[data-wb-pagebar-position="hidden"]')).toBeTruthy();
+    const pager = container.querySelector('[data-wb-pagebar-position="hidden"]') as HTMLElement;
+    expect(pager).toBeTruthy();
+    expect(pager.className).not.toContain('absolute');
+    expect(viewport.contains(pager)).toBe(false);
     expect(container.querySelector('[data-wb-pagebar-position="top"]')).toBeNull();
+  });
+
+  it('分页条渲染在画布视口之外，不遮挡白板内容（IKZ588）', () => {
+    const { container } = renderBoard();
+    const viewport = container.querySelector('[data-testid="whiteboard-canvas-viewport"]') as HTMLElement;
+    const band = container.querySelector('[data-wb-pagebar-band="top"]') as HTMLElement;
+    const bar = container.querySelector('[data-wb-pagebar-position="top"]') as HTMLElement;
+
+    expect(band).toBeTruthy();
+    expect(bar).toBeTruthy();
+    expect(band.contains(bar)).toBe(true);
+    expect(viewport.contains(bar)).toBe(false);
+    // 顶部条带必须排在画布视口之前，把垂直空间让出来
+    expect(band.compareDocumentPosition(viewport) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('主题声明分页条置底时同样落在画布视口之外（IKZ588）', () => {
+    useThemeStore.setState({
+      resolvedLayouts: resolveSafeLayouts({ whiteboard: { pageBarPosition: 'bottom' } }),
+    });
+    const { container } = renderBoard();
+    const viewport = container.querySelector('[data-testid="whiteboard-canvas-viewport"]') as HTMLElement;
+    const band = container.querySelector('[data-wb-pagebar-band="bottom"]') as HTMLElement;
+    const bar = container.querySelector('[data-wb-pagebar-position="bottom"]') as HTMLElement;
+
+    expect(band).toBeTruthy();
+    expect(bar).toBeTruthy();
+    expect(viewport.contains(bar)).toBe(false);
+    expect(viewport.compareDocumentPosition(band) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('悬浮工具栏 + 底部分页条时条带预留避让间距（IKZ588）', () => {
+    useThemeStore.setState({
+      resolvedLayouts: resolveSafeLayouts({
+        whiteboard: { toolbarPosition: 'floating', pageBarPosition: 'bottom' },
+      }),
+    });
+    const { container } = renderBoard();
+    const band = container.querySelector('[data-wb-pagebar-band="bottom"]') as HTMLElement;
+
+    expect(band).toBeTruthy();
+    // 悬浮工具栏锚定画布容器底部，分页条条带必须留出 ≥ 工具栏高度的下内边距
+    expect(band.className).toContain('pb-20');
+    expect(band.querySelector('[data-wb-pagebar-position="bottom"]')).toBeTruthy();
+  });
+
+  it('大纲抽屉仍锚定在画布视口内，定位不被分页条条带改变（IKZ588）', () => {
+    const { container } = renderBoard();
+    const viewport = container.querySelector('[data-testid="whiteboard-canvas-viewport"]') as HTMLElement;
+
+    fireEvent.click(screen.getByTitle('页面大纲与预览 (Pages Outline)'));
+
+    const drawer = container.querySelector('[data-wb-outline-drawer]') as HTMLElement;
+    expect(drawer).toBeTruthy();
+    expect(viewport.contains(drawer)).toBe(true);
   });
 
   it('属性栏声明为底部时由外层容器标记（不占右侧列）', () => {

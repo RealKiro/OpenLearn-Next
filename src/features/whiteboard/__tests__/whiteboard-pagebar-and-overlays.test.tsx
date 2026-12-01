@@ -173,6 +173,37 @@ describe('Whiteboard PageBar & Overlays Component Tests', () => {
 
       expect(screen.queryAllByText(/个组件\/笔画/)).toHaveLength(0);
     });
+
+    it('10. dock=inline 时分页条进入普通文档流，不再绝对定位覆盖画布（IKZ588）', () => {
+      const { container } = render(<WhiteboardPageBar {...defaultPageBarProps} dock="inline" />);
+
+      const bar = container.querySelector('[data-wb-pagebar-position="top"]') as HTMLElement;
+      expect(bar).toBeTruthy();
+      expect(bar.dataset.wbPagebarDock).toBe('inline');
+      expect(bar.className).not.toContain('absolute');
+      expect(bar.className).not.toContain('top-3');
+
+      // 控件仍然可用
+      fireEvent.click(within(bar).getByTitle('新建白板页面'));
+      expect(defaultPageBarProps.handleAddPage).toHaveBeenCalledTimes(1);
+    });
+
+    it('11. dock=inline 时最小翻页控件同样进入文档流', () => {
+      const { container } = render(<WhiteboardPageBar {...defaultPageBarProps} position="hidden" dock="inline" />);
+
+      const pager = container.querySelector('[data-wb-pagebar-position="hidden"]') as HTMLElement;
+      expect(pager).toBeTruthy();
+      expect(pager.dataset.wbPagebarDock).toBe('inline');
+      expect(pager.className).not.toContain('absolute');
+      expect(screen.getByText('1 / 3')).toBeDefined();
+    });
+
+    it('12. renderDrawer=false 时只渲染分页条，大纲由宿主单独挂载', () => {
+      const { container } = render(<WhiteboardPageBar {...defaultPageBarProps} showPageDrawer renderDrawer={false} />);
+
+      expect(container.querySelector('[data-wb-pagebar-position="top"]')).toBeTruthy();
+      expect(container.querySelector('[data-wb-outline-drawer]')).toBeNull();
+    });
   });
 
   describe('WhiteboardEmptyState', () => {

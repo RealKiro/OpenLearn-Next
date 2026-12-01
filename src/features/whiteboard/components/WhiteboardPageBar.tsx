@@ -43,6 +43,14 @@ export interface WhiteboardPageBarProps {
   drawerMode?: 'overlay' | 'docked';
   /** 是否在大纲里展示缩略图预览块 */
   showMinimap?: boolean;
+  /**
+   * 分页条排布方式：
+   * - `overlay`（默认）：绝对定位悬浮在画布上（兼容旧用法，会遮挡画布内容）；
+   * - `inline`：由宿主放进画布外的独立条带，不再与画布内容重叠（Issue IKZ588）。
+   */
+  dock?: 'overlay' | 'inline';
+  /** 是否在本组件内渲染大纲抽屉；宿主可拆到画布容器内单独渲染以保持遮罩锚点 */
+  renderDrawer?: boolean;
 }
 
 export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
@@ -68,6 +76,8 @@ export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
   avoidFloatingToolbar = false,
   drawerMode = 'overlay',
   showMinimap = true,
+  dock = 'overlay',
+  renderDrawer = true,
 }) => {
   const visiblePages = useMemo(() => {
     return pages
@@ -77,8 +87,9 @@ export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
 
   const currentVisibleIdx = visiblePages.findIndex(({ globalIdx }) => globalIdx === currentPage);
   const isHidden = position === 'hidden';
-  const barPositionClass = isHidden
-    ? ''
+  const isInline = dock === 'inline';
+  const fullBarPositionClass = isInline
+    ? 'relative z-20 min-w-0 max-w-full'
     : position === 'bottom'
       ? `absolute ${avoidFloatingToolbar ? 'bottom-20' : 'bottom-3'} left-1/2 -translate-x-1/2 z-20`
       : 'absolute top-3 left-1/2 -translate-x-1/2 z-20';
@@ -87,8 +98,9 @@ export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
       {/* 完整分页条：hidden 时收起，改由下方最小翻页控件兜底 */}
       {!isHidden && (
         <div
-          className={`${barPositionClass} flex items-center gap-1.5 bg-surface/90 backdrop-blur-md px-3 py-1.5 rounded-full shadow-lg border border-theme font-sans select-none text-main`}
+          className={`${fullBarPositionClass} flex items-center gap-1.5 bg-surface/90 backdrop-blur-md px-3 py-1.5 rounded-full shadow-lg border border-theme font-sans select-none text-main`}
           data-wb-pagebar-position={position}
+          data-wb-pagebar-dock={dock}
         >
           {/* Page Outline / Drawer Button */}
           <button
@@ -121,7 +133,7 @@ export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
           </button>
 
           {/* Page Tabs */}
-          <div className="flex items-center gap-1 max-w-[500px] overflow-x-auto no-scrollbar py-0.5">
+          <div className="flex items-center gap-1 min-w-0 max-w-[500px] overflow-x-auto no-scrollbar py-0.5">
             {visiblePages.map(({ page: pageItem, globalIdx }, localIdx) => {
               const isActive = globalIdx === currentPage;
               const isEditing = editingPageIdx === globalIdx;
@@ -284,8 +296,11 @@ export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
       {/* 主题隐藏完整分页条时，仍保留最小翻页控件（必选控件：翻页） */}
       {isHidden && (
         <div
-          className="absolute top-3 right-3 z-20 flex items-center gap-1 bg-surface/90 backdrop-blur-md px-2 py-1 rounded-full shadow-lg border border-theme font-sans select-none text-main"
+          className={`${
+            isInline ? 'relative z-20 min-w-0 max-w-full' : 'absolute top-3 right-3 z-20'
+          } flex items-center gap-1 bg-surface/90 backdrop-blur-md px-2 py-1 rounded-full shadow-lg border border-theme font-sans select-none text-main`}
           data-wb-pagebar-position="hidden"
+          data-wb-pagebar-dock={dock}
         >
           {/* 大纲入口不能随完整分页条一起消失：docked/overlay 大纲仍需可开合 */}
           <button
@@ -327,161 +342,231 @@ export const WhiteboardPageBar: React.FC<WhiteboardPageBarProps> = ({
       )}
 
       {/* Page Outline & Thumbnail Drawer Overlay */}
-      {showPageDrawer && (
-        <div
-          className={
-            drawerMode === 'docked'
-              ? 'absolute left-3 top-3 bottom-3 z-30 flex flex-col justify-start pointer-events-auto font-sans w-80 max-w-[85%]'
-              : 'absolute inset-0 bg-slate-950/40 backdrop-blur-xs z-30 flex flex-col justify-end pointer-events-auto font-sans'
-          }
-          data-wb-outline-drawer={drawerMode}
-          onClick={drawerMode === 'docked' ? undefined : () => setShowPageDrawer(false)}
-        >
-          <div
-            className={
-              drawerMode === 'docked'
-                ? 'bg-surface/95 backdrop-blur-xl border border-theme rounded-xl shadow-2xl p-4 max-h-full flex flex-col w-full animate-in slide-in-from-left duration-200 text-main'
-                : 'bg-surface/95 backdrop-blur-xl border-t border-theme rounded-t-2xl shadow-2xl p-4 max-h-[70vh] flex flex-col w-full max-w-5xl mx-auto animate-in slide-in-from-bottom duration-200 text-main'
-            }
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-theme shrink-0">
-              <div className="flex items-center gap-2">
-                <LayoutGrid className="w-5 h-5 text-primary-theme" />
-                <h3 className="font-bold text-main text-sm">白板页面大纲与预览</h3>
-                <span className="px-2 py-0.5 bg-primary-theme-light text-primary-theme text-xs rounded-full font-semibold">
-                  共 {visiblePages.length} 页
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="empty:hidden flex items-center gap-1.5">
-                  <ExtensionPointRenderer
-                    slot="whiteboard.page_drawer.action"
-                    slotProps={{
-                      pages,
-                      currentPage,
-                      activeSegmentId,
-                      onCloseDrawer: () => setShowPageDrawer(false),
-                    }}
-                  />
-                </div>
-                <button
-                  onClick={() => handleAddPage()}
-                  className="px-3 py-1.5 bg-primary-theme hover:bg-primary-theme-hover text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
-                >
-                  <Plus size={14} /> 新建页面
-                </button>
-                <button
-                  onClick={() => setShowPageDrawer(false)}
-                  className="p-1.5 hover:bg-surface-secondary rounded-full text-muted hover:text-main transition-colors cursor-pointer"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-            </div>
-
-            {/* Pages Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 py-4 overflow-y-auto max-h-[50vh]">
-              {visiblePages.map(({ page: p, globalIdx }, localIdx) => {
-                const isActive = globalIdx === currentPage;
-                const pageElementCount = safeElements.filter((el) =>
-                  isElementVisibleOnPage(el, p, globalIdx, activeSegmentId),
-                ).length;
-
-                return (
-                  <div
-                    key={p.id || globalIdx}
-                    onClick={() => {
-                      handleSwitchPage(globalIdx);
-                      setShowPageDrawer(false);
-                    }}
-                    className={`relative flex flex-col p-3 rounded-xl border-2 transition-all cursor-pointer group bg-surface ${
-                      isActive
-                        ? 'border-primary-theme bg-primary-theme-light/30 shadow-md ring-2 ring-[var(--color-primary)]/20'
-                        : 'border-theme hover:border-primary-theme hover:shadow-sm'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-2">
-                      <span
-                        className={`text-xs font-extrabold px-2 py-0.5 rounded-md ${
-                          isActive ? 'bg-primary-theme text-white' : 'bg-surface-secondary text-muted'
-                        }`}
-                      >
-                        P{localIdx + 1}
-                      </span>
-                      {isActive && (
-                        <span className="text-xs font-bold text-primary-theme bg-primary-theme-light px-1.5 py-0.5 rounded">
-                          当前激活
-                        </span>
-                      )}
-                    </div>
-
-                    {showMinimap && (
-                      <div className="h-20 bg-surface-secondary border border-theme rounded-lg flex flex-col items-center justify-center mb-2 overflow-hidden relative">
-                        <FileText size={24} className={isActive ? 'text-primary-theme' : 'text-subtle'} />
-                        <span className="text-xs text-muted font-medium mt-1">{pageElementCount} 个组件/笔画</span>
-                      </div>
-                    )}
-
-                    <div className="font-bold text-xs text-main truncate mb-1" title={p.title}>
-                      {p.title}
-                    </div>
-
-                    <div
-                      className="flex items-center justify-between pt-2 border-t border-theme text-muted text-xs"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        onClick={() => {
-                          setEditingPageIdx(globalIdx);
-                          setEditingPageTitle(p.title);
-                        }}
-                        className="hover:text-primary-theme p-1 rounded hover:bg-surface-secondary transition-colors"
-                        title="重命名"
-                      >
-                        <Edit3 size={13} />
-                      </button>
-                      <button
-                        onClick={() => handleDuplicatePage(globalIdx)}
-                        className="hover:text-primary-theme p-1 rounded hover:bg-surface-secondary transition-colors"
-                        title="复制页面"
-                      >
-                        <Copy size={13} />
-                      </button>
-                      {localIdx > 0 && (
-                        <button
-                          onClick={() => handleMovePage(globalIdx, 'left')}
-                          className="hover:text-primary-theme p-1 rounded hover:bg-surface-secondary transition-colors"
-                          title="向左移"
-                        >
-                          <ChevronLeft size={13} />
-                        </button>
-                      )}
-                      {localIdx < visiblePages.length - 1 && (
-                        <button
-                          onClick={() => handleMovePage(globalIdx, 'right')}
-                          className="hover:text-primary-theme p-1 rounded hover:bg-surface-secondary transition-colors"
-                          title="向右移"
-                        >
-                          <ChevronRight size={13} />
-                        </button>
-                      )}
-                      <button
-                        onClick={() => handleDeletePage(globalIdx)}
-                        className="hover:text-rose-500 p-1 rounded hover:bg-rose-500/10 transition-colors disabled:opacity-30"
-                        disabled={pages.length <= 1}
-                        title="删除页面"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+      {renderDrawer && (
+        <WhiteboardPageDrawer
+          pages={pages}
+          currentPage={currentPage}
+          activeSegmentId={activeSegmentId}
+          showPageDrawer={showPageDrawer}
+          setShowPageDrawer={setShowPageDrawer}
+          safeElements={safeElements}
+          setEditingPageIdx={setEditingPageIdx}
+          setEditingPageTitle={setEditingPageTitle}
+          handleSwitchPage={handleSwitchPage}
+          handleDuplicatePage={handleDuplicatePage}
+          handleMovePage={handleMovePage}
+          handleDeletePage={handleDeletePage}
+          handleAddPage={handleAddPage}
+          drawerMode={drawerMode}
+          showMinimap={showMinimap}
+        />
       )}
     </>
+  );
+};
+
+export interface WhiteboardPageDrawerProps {
+  pages: WhiteboardPageItem[];
+  currentPage: number;
+  activeSegmentId?: string | null;
+  showPageDrawer: boolean;
+  setShowPageDrawer: (show: boolean) => void;
+  safeElements: any[];
+  setEditingPageIdx: (idx: number | null) => void;
+  setEditingPageTitle: (title: string) => void;
+  handleSwitchPage: (idx: number) => void;
+  handleDuplicatePage: (idx: number) => void;
+  handleMovePage: (idx: number, direction: 'left' | 'right') => void;
+  handleDeletePage: (idx: number) => void;
+  handleAddPage: () => void;
+  drawerMode?: 'overlay' | 'docked';
+  showMinimap?: boolean;
+}
+
+/**
+ * 页面大纲与缩略图抽屉（独立组件）。
+ *
+ * 宿主可把它挂到画布容器内，保证遮罩/停靠面板的定位锚点仍是画布本身；
+ * 分页条则可以单独放到画布外的条带里（Issue IKZ588）。
+ */
+export const WhiteboardPageDrawer: React.FC<WhiteboardPageDrawerProps> = ({
+  pages,
+  currentPage,
+  activeSegmentId,
+  showPageDrawer,
+  setShowPageDrawer,
+  safeElements,
+  setEditingPageIdx,
+  setEditingPageTitle,
+  handleSwitchPage,
+  handleDuplicatePage,
+  handleMovePage,
+  handleDeletePage,
+  handleAddPage,
+  drawerMode = 'overlay',
+  showMinimap = true,
+}) => {
+  const visiblePages = useMemo(() => {
+    return pages
+      .map((p, globalIdx) => ({ page: p, globalIdx }))
+      .filter(({ page }) => isPageVisibleInSegment(page, activeSegmentId));
+  }, [pages, activeSegmentId]);
+
+  if (!showPageDrawer) return null;
+
+  return (
+    <div
+      className={
+        drawerMode === 'docked'
+          ? 'absolute left-3 top-3 bottom-3 z-30 flex flex-col justify-start pointer-events-auto font-sans w-80 max-w-[85%]'
+          : 'absolute inset-0 bg-slate-950/40 backdrop-blur-xs z-30 flex flex-col justify-end pointer-events-auto font-sans'
+      }
+      data-wb-outline-drawer={drawerMode}
+      onClick={drawerMode === 'docked' ? undefined : () => setShowPageDrawer(false)}
+    >
+      <div
+        className={
+          drawerMode === 'docked'
+            ? 'bg-surface/95 backdrop-blur-xl border border-theme rounded-xl shadow-2xl p-4 max-h-full flex flex-col w-full animate-in slide-in-from-left duration-200 text-main'
+            : 'bg-surface/95 backdrop-blur-xl border-t border-theme rounded-t-2xl shadow-2xl p-4 max-h-[70vh] flex flex-col w-full max-w-5xl mx-auto animate-in slide-in-from-bottom duration-200 text-main'
+        }
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between pb-3 border-b border-theme shrink-0">
+          <div className="flex items-center gap-2">
+            <LayoutGrid className="w-5 h-5 text-primary-theme" />
+            <h3 className="font-bold text-main text-sm">白板页面大纲与预览</h3>
+            <span className="px-2 py-0.5 bg-primary-theme-light text-primary-theme text-xs rounded-full font-semibold">
+              共 {visiblePages.length} 页
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="empty:hidden flex items-center gap-1.5">
+              <ExtensionPointRenderer
+                slot="whiteboard.page_drawer.action"
+                slotProps={{
+                  pages,
+                  currentPage,
+                  activeSegmentId,
+                  onCloseDrawer: () => setShowPageDrawer(false),
+                }}
+              />
+            </div>
+            <button
+              onClick={() => handleAddPage()}
+              className="px-3 py-1.5 bg-primary-theme hover:bg-primary-theme-hover text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+            >
+              <Plus size={14} /> 新建页面
+            </button>
+            <button
+              onClick={() => setShowPageDrawer(false)}
+              className="p-1.5 hover:bg-surface-secondary rounded-full text-muted hover:text-main transition-colors cursor-pointer"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+
+        {/* Pages Grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 py-4 overflow-y-auto max-h-[50vh]">
+          {visiblePages.map(({ page: p, globalIdx }, localIdx) => {
+            const isActive = globalIdx === currentPage;
+            const pageElementCount = safeElements.filter((el) =>
+              isElementVisibleOnPage(el, p, globalIdx, activeSegmentId),
+            ).length;
+
+            return (
+              <div
+                key={p.id || globalIdx}
+                onClick={() => {
+                  handleSwitchPage(globalIdx);
+                  setShowPageDrawer(false);
+                }}
+                className={`relative flex flex-col p-3 rounded-xl border-2 transition-all cursor-pointer group bg-surface ${
+                  isActive
+                    ? 'border-primary-theme bg-primary-theme-light/30 shadow-md ring-2 ring-[var(--color-primary)]/20'
+                    : 'border-theme hover:border-primary-theme hover:shadow-sm'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <span
+                    className={`text-xs font-extrabold px-2 py-0.5 rounded-md ${
+                      isActive ? 'bg-primary-theme text-white' : 'bg-surface-secondary text-muted'
+                    }`}
+                  >
+                    P{localIdx + 1}
+                  </span>
+                  {isActive && (
+                    <span className="text-xs font-bold text-primary-theme bg-primary-theme-light px-1.5 py-0.5 rounded">
+                      当前激活
+                    </span>
+                  )}
+                </div>
+
+                {showMinimap && (
+                  <div className="h-20 bg-surface-secondary border border-theme rounded-lg flex flex-col items-center justify-center mb-2 overflow-hidden relative">
+                    <FileText size={24} className={isActive ? 'text-primary-theme' : 'text-subtle'} />
+                    <span className="text-xs text-muted font-medium mt-1">{pageElementCount} 个组件/笔画</span>
+                  </div>
+                )}
+
+                <div className="font-bold text-xs text-main truncate mb-1" title={p.title}>
+                  {p.title}
+                </div>
+
+                <div
+                  className="flex items-center justify-between pt-2 border-t border-theme text-muted text-xs"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    onClick={() => {
+                      setEditingPageIdx(globalIdx);
+                      setEditingPageTitle(p.title);
+                    }}
+                    className="hover:text-primary-theme p-1 rounded hover:bg-surface-secondary transition-colors"
+                    title="重命名"
+                  >
+                    <Edit3 size={13} />
+                  </button>
+                  <button
+                    onClick={() => handleDuplicatePage(globalIdx)}
+                    className="hover:text-primary-theme p-1 rounded hover:bg-surface-secondary transition-colors"
+                    title="复制页面"
+                  >
+                    <Copy size={13} />
+                  </button>
+                  {localIdx > 0 && (
+                    <button
+                      onClick={() => handleMovePage(globalIdx, 'left')}
+                      className="hover:text-primary-theme p-1 rounded hover:bg-surface-secondary transition-colors"
+                      title="向左移"
+                    >
+                      <ChevronLeft size={13} />
+                    </button>
+                  )}
+                  {localIdx < visiblePages.length - 1 && (
+                    <button
+                      onClick={() => handleMovePage(globalIdx, 'right')}
+                      className="hover:text-primary-theme p-1 rounded hover:bg-surface-secondary transition-colors"
+                      title="向右移"
+                    >
+                      <ChevronRight size={13} />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => handleDeletePage(globalIdx)}
+                    className="hover:text-rose-500 p-1 rounded hover:bg-rose-500/10 transition-colors disabled:opacity-30"
+                    disabled={pages.length <= 1}
+                    title="删除页面"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
   );
 };
