@@ -3,6 +3,8 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AdminPanel } from '../AdminPanel';
 import { usePluginHostStore } from '../../plugin-host/plugin-host-store';
+import { useThemeStore } from '../../store/themeStore';
+import { DEFAULT_LAYOUTS } from '../../../packages/core/themes/theme-spec';
 
 const runtimePolicyResponse = {
   success: true,
@@ -371,6 +373,32 @@ describe('AdminPanel (管理后台页面样式规范化与标签切换)', () => 
     expect(screen.getByText('平台站点信息（名称 / 口号 / Logo）')).toBeTruthy();
     const active = screen.getByRole('button', { name: '站点设置' });
     expect(active.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('主题声明 moduleOrder / hiddenModules 调整管理模块目录', () => {
+    const admin = {
+      ...DEFAULT_LAYOUTS.byView.administrator.admin,
+      moduleOrder: ['site_settings', 'directory', 'ai_providers', 'sqlite', 'themes'],
+      hiddenModules: ['ai_providers'],
+    };
+    useThemeStore.setState({
+      resolvedLayouts: {
+        ...DEFAULT_LAYOUTS,
+        admin,
+        byView: { teacher: { admin }, administrator: { admin } },
+      },
+    });
+    try {
+      const { container } = render(<AdminPanel {...defaultProps} />);
+      const labels = Array.from(container.querySelectorAll('#admin_panel_root button')).map((b) =>
+        b.textContent?.trim(),
+      );
+      const tabLabels = labels.filter((label) => ['用户管理', 'AI 配置', '系统监控', '站点设置'].includes(label ?? ''));
+      expect(tabLabels).toEqual(['站点设置', '用户管理', '系统监控']);
+      expect(screen.queryByText('AI 配置')).toBeNull();
+    } finally {
+      useThemeStore.setState({ resolvedLayouts: DEFAULT_LAYOUTS });
+    }
   });
 
   it('插件 nav.item（group: admin）贡献的管理模块出现在页内目录', () => {

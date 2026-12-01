@@ -19,6 +19,7 @@ function narrowLang(lang: string | undefined): Language {
 }
 import type { SessionType, ScheduleType } from '../../store/appStore';
 import { useAppStore } from '../../store/appStore';
+import { useThemeStore } from '../../store/themeStore';
 import { useOptionalAppData } from '../../context/AppDataContext';
 
 export interface NavigationSidebarProps {
@@ -117,8 +118,16 @@ export function NavigationSidebar(props: NavigationSidebarProps = {}) {
     () => resolveNavigationItems(navRole, lang === 'en' ? 'en' : 'zh', navContributions),
     [navRole, lang, navContributions],
   );
+  // 主题声明式隐藏只作用于导航项，受保护出口已在 theme-spec 解析阶段被剔除
+  const themeAdminLayout = useThemeStore(
+    (s) => s.resolvedLayouts.byView[navRole === 'administrator' ? 'administrator' : 'teacher'].admin,
+  );
+  const visibleNavItems = useMemo(
+    () => navItems.filter((item) => !themeAdminLayout.hiddenNavItems.includes(item.id)),
+    [navItems, themeAdminLayout.hiddenNavItems],
+  );
 
-  const itemsByGroup = (groupKey: NavigationGroupKey) => navItems.filter((item) => item.group === groupKey);
+  const itemsByGroup = (groupKey: NavigationGroupKey) => visibleNavItems.filter((item) => item.group === groupKey);
 
   const navPos = props.navPosition || 'left';
   const borderClass =
@@ -194,7 +203,7 @@ export function NavigationSidebar(props: NavigationSidebarProps = {}) {
             return (
               <React.Fragment key={groupKey}>
                 <NavGroupHeader
-                  label={resolveGroupLabel('extensions', lang === 'en' ? 'en' : 'zh')}
+                  label={resolveGroupLabel('extensions', lang === 'en' ? 'en' : 'zh', themeAdminLayout.groupLabels)}
                   groupKey="extensions"
                   mainNavCollapsed={mainNavCollapsed}
                   isCollapsed={!!collapsedGroups['extensions']}
@@ -230,7 +239,7 @@ export function NavigationSidebar(props: NavigationSidebarProps = {}) {
           return (
             <React.Fragment key={groupKey}>
               <NavGroupHeader
-                label={resolveGroupLabel(groupKey, lang === 'en' ? 'en' : 'zh')}
+                label={resolveGroupLabel(groupKey, lang === 'en' ? 'en' : 'zh', themeAdminLayout.groupLabels)}
                 groupKey={groupKey}
                 mainNavCollapsed={mainNavCollapsed}
                 isCollapsed={!!collapsedGroups[groupKey]}

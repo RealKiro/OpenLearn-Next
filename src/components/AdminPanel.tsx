@@ -117,7 +117,9 @@ export function AdminPanel({
   const [siteSettingsSaving, setSiteSettingsSaving] = useState(false);
   const [siteSettingsLoaded, setSiteSettingsLoaded] = useState(false);
 
-  const adminLayout = useThemeStore((s) => s.resolvedLayouts.admin);
+  const adminLayout = useThemeStore(
+    (s) => s.resolvedLayouts.byView[currentUserRole === 'administrator' ? 'administrator' : 'teacher'].admin,
+  );
   const themeCatalog = useThemeStore((s) => s.catalog);
 
   // Search/Filter State
@@ -163,7 +165,18 @@ export function AdminPanel({
       }),
     [adminExtensions],
   );
-  const adminModules = useMemo(() => resolveAdminModules(adminContributions), [adminContributions]);
+  const themeHiddenModules = adminLayout.hiddenModules;
+  const themeModuleOrder = adminLayout.moduleOrder;
+  const adminModules = useMemo(() => {
+    const resolved = resolveAdminModules(adminContributions).filter(
+      (module) => !themeHiddenModules.includes(module.id),
+    );
+    return resolved.sort((a, b) => {
+      const ia = themeModuleOrder.indexOf(a.id);
+      const ib = themeModuleOrder.indexOf(b.id);
+      return (ia < 0 ? Number.MAX_SAFE_INTEGER : ia) - (ib < 0 ? Number.MAX_SAFE_INTEGER : ib);
+    });
+  }, [adminContributions, themeHiddenModules, themeModuleOrder]);
 
   // Top-level Admin Panel Tab State
   const [activeAdminTab, setActiveAdminTab] = useState<string>(() => {

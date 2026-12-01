@@ -1,5 +1,11 @@
 import semver from 'semver';
 import { isBlockedExternalFontUrl } from '../security/font-sanitizer.js';
+import {
+  ADMIN_MODULE_IDS,
+  PROTECTED_ADMIN_MODULE_IDS,
+  PROTECTED_NAV_ITEM_IDS,
+  resolveAdminModuleId,
+} from './admin-module-ids.js';
 
 export const DEFAULT_PLATFORM_VERSION = '0.8.0';
 
@@ -22,6 +28,36 @@ export type StudentRegionId = 'status-banner' | 'main-content' | 'quick-tools';
 
 export type AdminNavStyle = 'tabs' | 'sidebar-left' | 'sidebar-right';
 export type AdminSectionId = 'overview' | 'users' | 'site-settings' | 'themes' | 'diagnostics';
+
+/** 管理后台分组标题键；与导航注册表的 NavigationGroupKey 对齐但不依赖前端模块。 */
+export type AdminNavGroupKey = 'teaching' | 'system' | 'extensions' | 'support';
+
+export interface ThemeAdminGroupLabel {
+  zh?: string;
+  en?: string;
+}
+
+/** 管理后台声明式布局：兼容旧 sectionOrder，同时支持按注册模块 id 表达顺序与隐藏。 */
+export interface AdminLayoutSpec {
+  navStyle?: AdminNavStyle;
+  sectionOrder?: AdminSectionId[];
+  /** 已注册模块 id（接受旧 section id 别名），未列出的模块追加在末尾 */
+  moduleOrder?: string[];
+  /** 允许隐藏的模块 id（受保护模块会被安全忽略） */
+  hiddenModules?: string[];
+  /** 允许隐藏的导航项 id（受保护出口不可隐藏） */
+  hiddenNavItems?: string[];
+  groupLabels?: Partial<Record<AdminNavGroupKey, ThemeAdminGroupLabel>>;
+}
+
+export interface ResolvedAdminLayout {
+  navStyle: AdminNavStyle;
+  sectionOrder: AdminSectionId[];
+  moduleOrder: string[];
+  hiddenModules: string[];
+  hiddenNavItems: string[];
+  groupLabels: Partial<Record<AdminNavGroupKey, ThemeAdminGroupLabel>>;
+}
 
 export interface ThemeFontFaceSpec {
   family: string;
@@ -85,9 +121,11 @@ export interface ThemeLayoutsSpec {
     order?: StudentRegionId[];
     cardColumns?: 1 | 2 | 3;
   };
-  admin?: {
-    navStyle?: AdminNavStyle;
-    sectionOrder?: AdminSectionId[];
+  admin?: AdminLayoutSpec;
+  /** 按视角覆盖管理后台布局；只对 admin 生效，不引入新角色 */
+  layoutsByView?: {
+    teacher?: { admin?: AdminLayoutSpec };
+    administrator?: { admin?: AdminLayoutSpec };
   };
   whiteboard?: WhiteboardLayoutSpec;
 }
@@ -107,9 +145,11 @@ export interface ResolvedThemeLayouts {
     order: StudentRegionId[];
     cardColumns: 1 | 2 | 3;
   };
-  admin: {
-    navStyle: AdminNavStyle;
-    sectionOrder: AdminSectionId[];
+  admin: ResolvedAdminLayout;
+  /** 按视角已解析好的管理后台布局（视图不存在时与 admin 一致） */
+  byView: {
+    teacher: { admin: ResolvedAdminLayout };
+    administrator: { admin: ResolvedAdminLayout };
   };
   whiteboard: {
     toolbarPosition: WhiteboardToolbarPosition;
@@ -202,33 +242,63 @@ export interface UnifiedPluginThemePayload {
   };
 }
 
-export const DEFAULT_LAYOUTS: ResolvedThemeLayouts = {
+const DEFAULT_ADMIN_LAYOUT: ResolvedAdminLayout = {
+  navStyle: 'tabs',
+  sectionOrder: ['overview', 'users', 'site-settings', 'themes', 'diagnostics'],
+  moduleOrder: [...ADMIN_MODULE_IDS],
+  hiddenModules: [],
+  hiddenNavItems: [],
+  groupLabels: {},
+};
+
+const DEFAULT_LAYOUT_BASE = {
   login: {
-    arrangement: 'centered',
-    order: ['brand', 'auth-form', 'seed-hint'],
-    cardPosition: 'center',
+    arrangement: 'centered' as LoginArrangement,
+    order: ['brand', 'auth-form', 'seed-hint'] as LoginRegionId[],
+    cardPosition: 'center' as const,
   },
   teacher: {
-    navPosition: 'left',
-    contentMaxWidth: 'full',
+    navPosition: 'left' as TeacherNavPosition,
+    contentMaxWidth: 'full' as const,
   },
   student: {
-    headerPosition: 'top',
-    order: ['status-banner', 'main-content', 'quick-tools'],
-    cardColumns: 2,
+    headerPosition: 'top' as StudentHeaderPosition,
+    order: ['status-banner', 'main-content', 'quick-tools'] as StudentRegionId[],
+    cardColumns: 2 as const,
   },
-  admin: {
-    navStyle: 'tabs',
-    sectionOrder: ['overview', 'users', 'site-settings', 'themes', 'diagnostics'],
-  },
+  admin: DEFAULT_ADMIN_LAYOUT,
   // 缺省值必须与新增该键之前的白板布局逐项一致（顶栏、顶部分页、浮层大纲、右侧属性栏、网格与缩略图开启）
   whiteboard: {
-    toolbarPosition: 'top',
-    pageBarPosition: 'top',
-    outlineDrawer: 'overlay',
-    propertyPanel: 'side',
+    toolbarPosition: 'top' as WhiteboardToolbarPosition,
+    pageBarPosition: 'top' as WhiteboardPageBarPosition,
+    outlineDrawer: 'overlay' as WhiteboardOutlineDrawerMode,
+    propertyPanel: 'side' as WhiteboardPropertyPanelPosition,
     showGrid: true,
     showMinimap: true,
+  },
+};
+
+export const DEFAULT_LAYOUTS: ResolvedThemeLayouts = {
+  ...DEFAULT_LAYOUT_BASE,
+  byView: {
+    teacher: {
+      admin: {
+        ...DEFAULT_ADMIN_LAYOUT,
+        moduleOrder: [...ADMIN_MODULE_IDS],
+        hiddenModules: [],
+        hiddenNavItems: [],
+        groupLabels: {},
+      },
+    },
+    administrator: {
+      admin: {
+        ...DEFAULT_ADMIN_LAYOUT,
+        moduleOrder: [...ADMIN_MODULE_IDS],
+        hiddenModules: [],
+        hiddenNavItems: [],
+        groupLabels: {},
+      },
+    },
   },
 };
 
@@ -308,13 +378,95 @@ function mergeRequiredOrder<T extends string>(provided: readonly T[] | undefined
   return out;
 }
 
+function resolveAdminModuleOrder(raw?: string[]): string[] {
+  if (!Array.isArray(raw)) return [...ADMIN_MODULE_IDS];
+  const out: string[] = [];
+  for (const item of raw) {
+    const id = resolveAdminModuleId(String(item));
+    if (id && !out.includes(id)) out.push(id);
+  }
+  for (const required of PROTECTED_ADMIN_MODULE_IDS) {
+    if (!out.includes(required)) out.push(required);
+  }
+  return out;
+}
+
+function resolveAdminLayout(raw?: AdminLayoutSpec | null): ResolvedAdminLayout {
+  const navStyle: AdminNavStyle =
+    raw?.navStyle && ['tabs', 'sidebar-left', 'sidebar-right'].includes(raw.navStyle) ? raw.navStyle : 'tabs';
+
+  const hiddenModules: string[] = [];
+  if (Array.isArray(raw?.hiddenModules)) {
+    for (const item of raw.hiddenModules) {
+      const id = resolveAdminModuleId(String(item));
+      if (id && !(PROTECTED_ADMIN_MODULE_IDS as readonly string[]).includes(id)) hiddenModules.push(id);
+    }
+  }
+
+  const hiddenNavItems: string[] = [];
+  if (Array.isArray(raw?.hiddenNavItems)) {
+    for (const item of raw.hiddenNavItems) {
+      const id = String(item);
+      if (id && !PROTECTED_NAV_ITEM_IDS.includes(id)) hiddenNavItems.push(id);
+    }
+  }
+
+  const groupLabels: Partial<Record<AdminNavGroupKey, ThemeAdminGroupLabel>> = {};
+  if (raw?.groupLabels && typeof raw.groupLabels === 'object') {
+    for (const key of ['teaching', 'system', 'extensions', 'support'] as const) {
+      const label = raw.groupLabels[key];
+      if (!label || typeof label !== 'object') continue;
+      groupLabels[key] = {
+        ...(typeof label.zh === 'string' ? { zh: label.zh } : {}),
+        ...(typeof label.en === 'string' ? { en: label.en } : {}),
+      };
+    }
+  }
+
+  return {
+    navStyle,
+    sectionOrder: mergeRequiredOrder(raw?.sectionOrder, REQUIRED_ADMIN_SECTIONS),
+    moduleOrder: resolveAdminModuleOrder(raw?.moduleOrder),
+    hiddenModules,
+    hiddenNavItems,
+    groupLabels,
+  };
+}
+
 export function resolveSafeLayouts(raw?: ThemeLayoutsSpec | null): ResolvedThemeLayouts {
   if (!raw || typeof raw !== 'object') {
     return {
       login: { ...DEFAULT_LAYOUTS.login, order: [...DEFAULT_LAYOUTS.login.order] },
       teacher: { ...DEFAULT_LAYOUTS.teacher },
       student: { ...DEFAULT_LAYOUTS.student, order: [...DEFAULT_LAYOUTS.student.order] },
-      admin: { ...DEFAULT_LAYOUTS.admin, sectionOrder: [...DEFAULT_LAYOUTS.admin.sectionOrder] },
+      admin: {
+        ...DEFAULT_ADMIN_LAYOUT,
+        sectionOrder: [...DEFAULT_ADMIN_LAYOUT.sectionOrder],
+        moduleOrder: [...ADMIN_MODULE_IDS],
+        hiddenModules: [],
+        hiddenNavItems: [],
+        groupLabels: {},
+      },
+      byView: {
+        teacher: {
+          admin: {
+            ...DEFAULT_ADMIN_LAYOUT,
+            moduleOrder: [...ADMIN_MODULE_IDS],
+            hiddenModules: [],
+            hiddenNavItems: [],
+            groupLabels: {},
+          },
+        },
+        administrator: {
+          admin: {
+            ...DEFAULT_ADMIN_LAYOUT,
+            moduleOrder: [...ADMIN_MODULE_IDS],
+            hiddenModules: [],
+            hiddenNavItems: [],
+            groupLabels: {},
+          },
+        },
+      },
       whiteboard: { ...DEFAULT_LAYOUTS.whiteboard },
     };
   }
@@ -345,11 +497,6 @@ export function resolveSafeLayouts(raw?: ThemeLayoutsSpec | null): ResolvedTheme
     raw.student?.cardColumns === 1 || raw.student?.cardColumns === 2 || raw.student?.cardColumns === 3
       ? raw.student.cardColumns
       : 2;
-
-  const adminNavStyle: AdminNavStyle =
-    raw.admin?.navStyle && ['tabs', 'sidebar-left', 'sidebar-right'].includes(raw.admin.navStyle)
-      ? raw.admin.navStyle
-      : 'tabs';
 
   const wb = raw.whiteboard;
   // 缺省值统一引用 DEFAULT_LAYOUTS.whiteboard，避免默认布局在多处字面量间漂移
@@ -390,9 +537,14 @@ export function resolveSafeLayouts(raw?: ThemeLayoutsSpec | null): ResolvedTheme
       order: mergeRequiredOrder(raw.student?.order, REQUIRED_STUDENT_REGIONS),
       cardColumns: studentCols,
     },
-    admin: {
-      navStyle: adminNavStyle,
-      sectionOrder: mergeRequiredOrder(raw.admin?.sectionOrder, REQUIRED_ADMIN_SECTIONS),
+    admin: resolveAdminLayout(raw.admin),
+    byView: {
+      teacher: {
+        admin: resolveAdminLayout({ ...(raw.admin ?? {}), ...(raw.layoutsByView?.teacher?.admin ?? {}) }),
+      },
+      administrator: {
+        admin: resolveAdminLayout({ ...(raw.admin ?? {}), ...(raw.layoutsByView?.administrator?.admin ?? {}) }),
+      },
     },
     whiteboard: whiteboardLayout,
   };
@@ -519,6 +671,78 @@ export function checkPlatformCompatibility(
   }
 
   return { compatible: true };
+}
+
+function validateAdminLayoutSpec(spec: AdminLayoutSpec | undefined, context: string): void {
+  if (!spec) return;
+  if (spec.moduleOrder !== undefined) {
+    if (!Array.isArray(spec.moduleOrder)) {
+      throw new ThemeValidationError('INVALID_LAYOUT_VALUE', `${context}.moduleOrder 必须是数组`);
+    }
+    const resolved: string[] = [];
+    for (const item of spec.moduleOrder) {
+      const id = resolveAdminModuleId(String(item));
+      if (!id) {
+        throw new ThemeValidationError(
+          'INVALID_LAYOUT_REGION',
+          `${context}.moduleOrder 包含未知模块 "${String(item)}"`,
+        );
+      }
+      if (!resolved.includes(id)) resolved.push(id);
+    }
+    for (const required of PROTECTED_ADMIN_MODULE_IDS) {
+      if (!resolved.includes(required)) {
+        throw new ThemeValidationError('MISSING_REQUIRED_REGION', `${context}.moduleOrder 必须保留模块 "${required}"`);
+      }
+    }
+  }
+  if (spec.hiddenModules !== undefined) {
+    if (!Array.isArray(spec.hiddenModules)) {
+      throw new ThemeValidationError('INVALID_LAYOUT_VALUE', `${context}.hiddenModules 必须是数组`);
+    }
+    for (const item of spec.hiddenModules) {
+      const id = resolveAdminModuleId(String(item));
+      if (!id) {
+        throw new ThemeValidationError(
+          'INVALID_LAYOUT_REGION',
+          `${context}.hiddenModules 包含未知模块 "${String(item)}"`,
+        );
+      }
+      if ((PROTECTED_ADMIN_MODULE_IDS as readonly string[]).includes(id)) {
+        throw new ThemeValidationError(
+          'MISSING_REQUIRED_REGION',
+          `${context}.hiddenModules 不能隐藏受保护模块 "${id}"`,
+        );
+      }
+    }
+  }
+  if (spec.hiddenNavItems !== undefined) {
+    if (!Array.isArray(spec.hiddenNavItems)) {
+      throw new ThemeValidationError('INVALID_LAYOUT_VALUE', `${context}.hiddenNavItems 必须是数组`);
+    }
+    for (const item of spec.hiddenNavItems) {
+      const id = String(item);
+      if (PROTECTED_NAV_ITEM_IDS.includes(id)) {
+        throw new ThemeValidationError(
+          'MISSING_REQUIRED_REGION',
+          `${context}.hiddenNavItems 不能隐藏受保护出口 "${id}"`,
+        );
+      }
+    }
+  }
+  if (spec.groupLabels !== undefined) {
+    if (!spec.groupLabels || typeof spec.groupLabels !== 'object' || Array.isArray(spec.groupLabels)) {
+      throw new ThemeValidationError('INVALID_LAYOUT_VALUE', `${context}.groupLabels 必须是对象`);
+    }
+    for (const [key, label] of Object.entries(spec.groupLabels)) {
+      if (!['teaching', 'system', 'extensions', 'support'].includes(key)) {
+        throw new ThemeValidationError('INVALID_LAYOUT_REGION', `${context}.groupLabels 包含未知分组 "${key}"`);
+      }
+      if (!label || typeof label !== 'object') {
+        throw new ThemeValidationError('INVALID_LAYOUT_VALUE', `${context}.groupLabels.${key} 必须是对象`);
+      }
+    }
+  }
 }
 
 export function validateThemeManifest(
@@ -680,6 +904,12 @@ export function validateThemeManifest(
       if (!rawLayouts.admin.sectionOrder.includes(mustHave)) {
         throw new ThemeValidationError('MISSING_REQUIRED_REGION', `管理页布局必须保留关键分区 "${mustHave}"`);
       }
+    }
+  }
+  validateAdminLayoutSpec(rawLayouts?.admin, 'layouts.admin');
+  if (rawLayouts?.layoutsByView) {
+    for (const view of ['teacher', 'administrator'] as const) {
+      validateAdminLayoutSpec(rawLayouts.layoutsByView?.[view]?.admin, `layouts.layoutsByView.${view}.admin`);
     }
   }
   if (rawLayouts?.whiteboard !== undefined) {

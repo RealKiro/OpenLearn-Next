@@ -132,7 +132,7 @@ campus-atelier/
 - **防路径穿越与体积限制**：单个 ZIP 上限 `10 MB`、解压后总量上限 `25 MB`、最多 `64` 个文件，禁止 `..` 与符号链接；
 - **零外部网络请求**：禁止 CSS `@import`、`expression()`、`javascript:` 及任何 `http://` / `https://` 外链资源；所有字体、壁纸与徽标必须随 `.zip` 包本地携带；
 - **SVG 安全扫描**：拦截 `<script>`、`<foreignObject>`、`on*=` 事件处理器及外链 URL，静态资源服务同时附带 `X-Content-Type-Options: nosniff` 与 SVG `Content-Security-Policy: sandbox`；
-- **声明式布局安全白名单**：通过 `resolveSafeLayouts` 对登录页 (`LoginPage.tsx`)、教师端 (`TeacherView.tsx`)、学生端 (`StudentView.tsx`)、管理后台 (`AdminPanel.tsx`) 与互动白板（`InteractiveWhiteboard.tsx` 容器层）进行区域重排与列数/停靠位定制，并强制保留登录表单、导航项、管理权限、画布与翻页等必选控件。白板仅允许调整 DOM 外壳的停靠位置与显隐，画布内图元仍由宿主数据与 Konva 渲染负责。
+- **声明式布局安全白名单**：通过 `resolveSafeLayouts` 对登录页 (`LoginPage.tsx`)、教师端 (`TeacherView.tsx`)、学生端 (`StudentView.tsx`)、管理后台 (`AdminPanel.tsx`) 与互动白板（`InteractiveWhiteboard.tsx` 容器层）进行区域重排与列数/停靠位定制，并强制保留登录表单、导航项、管理权限、画布与翻页等必选控件。白板仅允许调整 DOM 外壳的停靠位置与显隐，画布内图元仍由宿主数据与 Konva 渲染负责。管理后台额外支持按注册模块 id 排序/隐藏（`moduleOrder` / `hiddenModules`）、按视角覆盖（`layoutsByView`）与分组标题（`groupLabels`）；受保护模块与导航出口（Phase 0 契约）不可隐藏。
 
 ### 6.2 清单示例 (`theme.json`)
 
@@ -154,7 +154,16 @@ campus-atelier/
     "login": { "arrangement": "split-left", "order": ["brand", "auth-form", "seed-hint"] },
     "teacher": { "navPosition": "right", "contentMaxWidth": "wide" },
     "student": { "headerPosition": "top", "cardColumns": 3 },
-    "admin": { "navStyle": "sidebar-left" },
+    "admin": {
+      "navStyle": "sidebar-left",
+      "moduleOrder": ["site_settings", "directory", "ai_providers"],
+      "hiddenModules": ["sqlite"],
+      "hiddenNavItems": ["computer_labs"],
+      "groupLabels": { "system": { "zh": "管理平台", "en": "ADMIN" } }
+    },
+    "layoutsByView": {
+      "administrator": { "admin": { "hiddenNavItems": ["timetable", "classes"] } }
+    },
     "whiteboard": {
       "toolbarPosition": "left",
       "pageBarPosition": "bottom",
@@ -166,6 +175,18 @@ campus-atelier/
   }
 }
 ```
+
+#### 6.2.0 管理后台声明式结构（`layouts.admin` / `layoutsByView`）
+
+| 字段                                                                | 允许值                                                            | 作用                                                                              |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `moduleOrder`                                                       | 已注册模块 id（或旧 section id 别名）数组                         | 管理后台页内模块顺序；未列出的模块保持注册表顺序追加在末尾；受保护模块强制保留    |
+| `hiddenModules`                                                     | 模块 id 数组                                                      | 隐藏指定模块；受保护模块（`directory` / `site_settings` / `themes`）会被忽略      |
+| `hiddenNavItems`                                                    | 导航项 id 数组                                                    | 在教师工作区侧边栏隐藏指定入口；`help` / `admin_directory` 等出口不可隐藏         |
+| `groupLabels`                                                       | `teaching` / `system` / `extensions` / `support` → `{ zh?, en? }` | 覆盖侧边栏分组标题文案                                                            |
+| `layoutsByView.teacher.admin` / `layoutsByView.administrator.admin` | 同上字段的 `admin` 子集                                           | 按现有 `teacher` / `administrator` 视角覆盖管理后台布局；不引入新角色，不授予权限 |
+
+这些字段全部是纯数据：主题包仍禁脚本与外链，解析时未知 id 回退到缺省值，安装期 `validateThemeManifest` 对未知 id 直接拒绝。深链到被隐藏模块会安全回落到默认模块。
 
 ### 6.2.1 白板声明式布局（`layouts.whiteboard`）
 

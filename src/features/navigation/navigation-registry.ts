@@ -315,6 +315,11 @@ function resolveContributionIcon(_icon?: string): React.ComponentType<{ size?: n
 }
 
 /** 分组标题文案（按语言解析）。 */
-export function resolveGroupLabel(group: NavigationGroupKey, lang: 'zh' | 'en'): string {
-  return NAVIGATION_GROUPS[group].label[lang] ?? NAVIGATION_GROUPS[group].label.zh;
+export function resolveGroupLabel(
+  group: NavigationGroupKey,
+  lang: 'zh' | 'en',
+  overrides?: Partial<Record<NavigationGroupKey, { zh?: string; en?: string }>>,
+): string {
+  const override = overrides?.[group];
+  return override?.[lang] ?? NAVIGATION_GROUPS[group].label[lang] ?? NAVIGATION_GROUPS[group].label.zh;
 }

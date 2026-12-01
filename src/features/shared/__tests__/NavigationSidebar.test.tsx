@@ -4,6 +4,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NavigationSidebar } from '../NavigationSidebar';
 import { usePluginHostStore } from '../../../plugin-host/plugin-host-store';
 import { PluginHostProvider } from '../../../plugin-host/plugin-host-context';
+import { useThemeStore } from '../../../store/themeStore';
+import { DEFAULT_LAYOUTS } from '../../../../packages/core/themes/theme-spec';
 import { FrontendPluginHost } from '../../../plugin-host/plugin-host';
 
 describe('NavigationSidebar (紧凑化与分类折叠)', () => {
@@ -222,6 +224,27 @@ describe('NavigationSidebar (紧凑化与分类折叠)', () => {
     expect(nav.tagName).toBe('NAV');
     const collapseBtn = screen.getByRole('button', { name: '折叠导航' });
     expect(collapseBtn.getAttribute('type')).toBe('button');
+  });
+
+  it('主题声明 hiddenNavItems / groupLabels 改变侧边栏渲染', () => {
+    const admin = {
+      ...DEFAULT_LAYOUTS.byView.teacher.admin,
+      hiddenNavItems: ['timetable'],
+      groupLabels: { ...DEFAULT_LAYOUTS.byView.teacher.admin.groupLabels, system: { zh: '管理平台' } },
+    };
+    useThemeStore.setState({
+      resolvedLayouts: {
+        ...DEFAULT_LAYOUTS,
+        byView: { teacher: { admin }, administrator: { admin } },
+      },
+    });
+    try {
+      render(<NavigationSidebar {...defaultProps} />);
+      expect(screen.queryByText('课表管理')).toBeNull();
+      expect(screen.getByTestId('nav_group_system').textContent).toContain('管理平台');
+    } finally {
+      useThemeStore.setState({ resolvedLayouts: DEFAULT_LAYOUTS });
+    }
   });
 
   it('renders declarative nav.item contributions as native buttons', () => {
