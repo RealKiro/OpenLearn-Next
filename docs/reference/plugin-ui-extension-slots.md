@@ -587,6 +587,7 @@ React.createElement(resolveExtensionComponent(ext), {
   - `renderType === 'button'`（`src/plugin-host/extension-point-renderer.tsx`）：渲染器**不渲染插件主面板组件**，而是自行合成与系统内置 `NavButton` 视觉一致的侧边栏导航按钮。v0.5.1 起通过 `PluginIconRenderer` 解析并呈现插件自定义图标（优先取 `ext.icon`，次取 manifest `icon`，支持 Lucide 图标名、Emoji 符号、图片 URL 与 React 组件），且按 `position` 升序排列。
   - `renderType === 'panel'`（`src/components/PluginTabPanel.tsx`）：组件收到 `{ renderType: 'panel', lessonId, classId }`。
 - **`nav.item`**（数据型贡献，不经 `ExtensionPointRenderer`；`src/features/navigation/navigation-registry.ts` 的 `resolveNavigationItems` 消费）：条目声明 `{ id, label, labelEn?, icon?, group, position?, tab, view?, visibility?: { roles? }, hide?, replaces? }`。`NavigationSidebar` 从 `usePluginHostStore.extensionPoints.get('nav.item')` 读取并合并进统一导航；`hide` / `replaces` 作用于内置项 id，但 `PROTECTED_NAV_ITEM_IDS`（Phase 0 契约）中的出口不可隐藏或替换。`visibility` 只做 UI 视角求交，**不授予任何权限**，服务端门禁仍是唯一授权来源。
+  - `group: 'admin'` 的条目由 `AdminPanel` 的 `resolveAdminModules()` 消费，作为管理后台模块出现在页内目录（不进入教师工作区侧边栏）；其 tab 自动取 `plugin:<pluginId>/<id>`，面板内容仍由既有 `admin.tab` 的 `renderType: 'panel'` 通道提供，受 `PROTECTED_ADMIN_MODULE_IDS` 保护。
 - **`classroom.tool`**（`src/features/whiteboard/components/WhiteboardToolbar.tsx`）：`{ lessonId, classId, route? }`。
 - **`teacher.dashboard.widget`**（`src/features/teacher/Dashboard.tsx`）：`{ lessonId, classId, route? }`（可见性由 `dashboardVisibility` store 按插件控制）。
 - **`help.plugin_docs`**（`src/features/teacher/help/PluginDocsViewer.tsx`）：`{ lessonId, classId, route? }`。

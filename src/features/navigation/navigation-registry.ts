@@ -190,7 +190,8 @@ export interface NavItemContribution {
   label: string;
   labelEn?: string;
   icon?: string;
-  group: NavigationGroupKey;
+  /** `admin` 由 AdminPanel 消费，不进入教师工作区侧边栏 */
+  group: NavigationGroupKey | 'admin';
   position?: number;
   tab: string;
   view?: string;
@@ -282,7 +283,7 @@ export function resolveNavigationItems(
       labelZh: entry.label,
       labelEn: entry.labelEn ?? entry.label,
       icon: resolveContributionIcon(effectiveIcon),
-      group: entry.group,
+      group: entry.group as NavigationGroupKey,
       position: replacement?.position ?? entry.position ?? 100,
       administratorOnly: false,
       highlight: false,

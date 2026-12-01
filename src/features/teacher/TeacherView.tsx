@@ -111,7 +111,7 @@ export function TeacherView(_props: TeacherViewProps = {}) {
           'help',
           'computer_labs',
           'assessments',
-        ].includes(teacherTab) ? null : (
+        ].includes(teacherTab) || teacherTab.startsWith('admin_') ? null : (
           <PluginTabPanel activeNavPlugin={teacherTab.includes('/') ? teacherTab.split('/')[0] : null} />
         )}
 
@@ -157,8 +157,8 @@ export function TeacherView(_props: TeacherViewProps = {}) {
             <ClassesView />
           ) : teacherTab === 'timetable' ? (
             <TimetableView />
-          ) : teacherTab === 'admin_directory' ? (
-            <AdminDirectoryView />
+          ) : teacherTab.startsWith('admin_') ? (
+            <AdminDirectoryView initialModule={teacherTab.slice('admin_'.length)} />
           ) : teacherTab === 'computer_labs' ? (
             <ComputerLabView />
           ) : teacherTab === 'assessments' ? (

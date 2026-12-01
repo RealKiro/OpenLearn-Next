@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { copyToClipboard } from '../utils/clipboard';
 import {
   Users,
@@ -32,6 +32,10 @@ import { DemoDataPanel } from '../features/admin/DemoDataPanel';
 import { FileStoragePanel } from '../features/admin/FileStoragePanel';
 import { AdminRuntimePoliciesPanel } from '../features/admin/AdminRuntimePoliciesPanel';
 import { ExtensionPointRenderer } from '../plugin-host/extension-point-renderer';
+import { usePluginHostStore } from '../plugin-host/plugin-host-store';
+import { PluginIconRenderer } from './PluginIconRenderer';
+import { resolveAdminModules } from '../features/navigation/admin-modules';
+import type { NavItemContribution } from '../features/navigation/navigation-registry';
 import { BUILTIN_THEMES, useThemeStore } from '../store/themeStore';
 import { ThemeCenterModal } from './ThemeCenterModal';
 import { PasswordInput } from './PasswordInput';
@@ -74,6 +78,8 @@ interface AdminPanelProps {
   onTriggerTour?: () => void;
   siteInfo?: SiteInfo;
   onSiteInfoChanged?: (info: SiteInfo) => void;
+  /** 深链定位到指定模块 id（来自 `admin_<module>` hash） */
+  initialModule?: string;
 }
 
 export function AdminPanel({
@@ -86,6 +92,7 @@ export function AdminPanel({
   onTriggerTour,
   siteInfo,
   onSiteInfoChanged,
+  initialModule,
 }: AdminPanelProps) {
   const [users, setUsers] = useState<TeacherUser[]>([]);
   const [loading, setLoading] = useState(false);
@@ -133,10 +140,43 @@ export function AdminPanel({
   const [cpuUsage, setCpuUsage] = useState(14);
   const [refreshStatsCount, setRefreshStatsCount] = useState(0);
 
+  // 管理后台模块注册表：内置模块 + 插件 nav.item（group: 'admin'）贡献
+  const adminExtensions = usePluginHostStore((s) => s.extensionPoints).get('nav.item' as any) || [];
+  const adminContributions = useMemo<NavItemContribution[]>(
+    () =>
+      adminExtensions.map((ext) => {
+        const p = (ext.slotProps ?? {}) as Record<string, any>;
+        return {
+          id: ext.id,
+          label: String(p.label ?? ext.label ?? ext.id),
+          labelEn: typeof p.labelEn === 'string' ? p.labelEn : undefined,
+          icon: typeof p.icon === 'string' ? p.icon : typeof ext.icon === 'string' ? ext.icon : undefined,
+          group: (p.group ?? 'extensions') as NavItemContribution['group'],
+          position: typeof p.position === 'number' ? p.position : undefined,
+          tab: String(p.tab ?? `${ext.pluginId}/${ext.id}`),
+          view: typeof p.view === 'string' ? p.view : undefined,
+          visibility: p.visibility,
+          hide: Array.isArray(p.hide) ? p.hide : undefined,
+          replaces: typeof p.replaces === 'string' ? p.replaces : undefined,
+          pluginId: ext.pluginId,
+        };
+      }),
+    [adminExtensions],
+  );
+  const adminModules = useMemo(() => resolveAdminModules(adminContributions), [adminContributions]);
+
   // Top-level Admin Panel Tab State
-  const [activeAdminTab, setActiveAdminTab] = useState<
-    'directory' | 'sqlite' | 'ai_providers' | 'site_settings' | (string & {})
-  >('directory');
+  const [activeAdminTab, setActiveAdminTab] = useState<string>(() => {
+    const target = initialModule ? adminModules.find((m) => m.id === initialModule) : undefined;
+    return target?.tab ?? 'directory';
+  });
+  const lastInitialModule = useRef(initialModule);
+  useEffect(() => {
+    if (lastInitialModule.current === initialModule) return;
+    lastInitialModule.current = initialModule;
+    const target = initialModule ? adminModules.find((m) => m.id === initialModule) : undefined;
+    if (target) setActiveAdminTab(target.tab);
+  }, [initialModule, adminModules]);
   const [sqliteStats, setSqliteStats] = useState<{
     status: string;
     type: string;
@@ -552,48 +592,35 @@ export function AdminPanel({
                 : 'flex flex-col gap-1.5'
             }
           >
-            <button
-              onClick={() => setActiveAdminTab('directory')}
-              className={`px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer ${
-                activeAdminTab === 'directory'
-                  ? 'bg-white text-indigo-700 shadow-xs'
-                  : 'text-gray-500 hover:text-gray-800'
-              }`}
-            >
-              <Users size={14} />
-              <span>{lang === 'zh' ? '用户管理' : 'User Management'}</span>
-            </button>
-            <button
-              onClick={() => setActiveAdminTab('ai_providers')}
-              className={`px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer ${
-                activeAdminTab === 'ai_providers'
-                  ? 'bg-white text-indigo-700 shadow-xs'
-                  : 'text-gray-500 hover:text-gray-800'
-              }`}
-            >
-              <Server size={14} />
-              <span>{lang === 'zh' ? 'AI 配置' : 'AI Config'}</span>
-            </button>
-            <button
-              onClick={() => setActiveAdminTab('sqlite')}
-              className={`px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer ${
-                activeAdminTab === 'sqlite' ? 'bg-white text-indigo-700 shadow-xs' : 'text-gray-500 hover:text-gray-800'
-              }`}
-            >
-              <Database size={14} />
-              <span>{lang === 'zh' ? '系统监控' : 'System Monitor'}</span>
-            </button>
-            <button
-              onClick={() => setActiveAdminTab('site_settings')}
-              className={`px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer ${
-                activeAdminTab === 'site_settings'
-                  ? 'bg-white text-indigo-700 shadow-xs'
-                  : 'text-gray-500 hover:text-gray-800'
-              }`}
-            >
-              <Settings size={14} />
-              <span>{lang === 'zh' ? '站点设置' : 'Site Settings'}</span>
-            </button>
+            {adminModules
+              .filter((module) => module.kind !== 'action')
+              .map((module) => {
+                const ModuleIcon = module.icon;
+                const isActive = activeAdminTab === module.tab;
+                return (
+                  <button
+                    key={module.id}
+                    type="button"
+                    onClick={() => setActiveAdminTab(module.tab)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer ${
+                      isActive ? 'bg-white text-indigo-700 shadow-xs' : 'text-gray-500 hover:text-gray-800'
+                    }`}
+                  >
+                    {module.pluginIcon ? (
+                      <PluginIconRenderer
+                        icon={module.pluginIcon}
+                        size={14}
+                        className="shrink-0"
+                        alt={module.label[lang]}
+                      />
+                    ) : (
+                      <ModuleIcon size={14} />
+                    )}
+                    <span>{module.label[lang]}</span>
+                  </button>
+                );
+              })}
 
             {/* admin.tab 扩展 Tab 按钮 */}
             <ExtensionPointRenderer
@@ -604,14 +631,22 @@ export function AdminPanel({
                 setAdminActiveTab: setActiveAdminTab,
               }}
             />
-            <button
-              type="button"
-              onClick={() => setIsThemeCenterOpen(true)}
-              className="px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer text-primary-theme hover:bg-primary-theme/10"
-            >
-              <Sparkles size={14} />
-              <span>{lang === 'zh' ? '主题管理' : 'Theme Management'}</span>
-            </button>
+            {adminModules
+              .filter((module) => module.kind === 'action')
+              .map((module) => {
+                const ActionIcon = module.icon;
+                return (
+                  <button
+                    key={module.id}
+                    type="button"
+                    onClick={() => setIsThemeCenterOpen(true)}
+                    className="px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer text-primary-theme hover:bg-primary-theme/10"
+                  >
+                    <ActionIcon size={14} />
+                    <span>{module.label[lang]}</span>
+                  </button>
+                );
+              })}
           </div>
         </div>
 

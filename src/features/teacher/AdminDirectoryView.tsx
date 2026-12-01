@@ -8,7 +8,7 @@ import { useAppData } from '../../context/AppDataContext';
  * C1-R3: 全部数据经 AppDataContext 取用，不再经 TeacherView props 透传。
  * （session/lang 由 useSessionBootstrap 与 store 提供，均在 context 中）
  */
-export function AdminDirectoryView() {
+export function AdminDirectoryView({ initialModule }: { initialModule?: string } = {}) {
   const {
     session,
     lang,
@@ -52,6 +52,7 @@ export function AdminDirectoryView() {
       onTriggerTour={onTriggerTour}
       siteInfo={siteInfo}
       onSiteInfoChanged={onSiteInfoChanged}
+      initialModule={initialModule}
     />
   );
 }

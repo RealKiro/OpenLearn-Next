@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AdminPanel } from '../AdminPanel';
+import { usePluginHostStore } from '../../plugin-host/plugin-host-store';
 
 const runtimePolicyResponse = {
   success: true,
@@ -74,6 +75,7 @@ describe('AdminPanel (管理后台页面样式规范化与标签切换)', () => 
 
   beforeEach(() => {
     vi.clearAllMocks();
+    usePluginHostStore.setState({ extensionPoints: new Map() });
     global.fetch = vi.fn().mockImplementation((url: string) => {
       if (url === '/api/users') {
         return Promise.resolve({
@@ -362,5 +364,38 @@ describe('AdminPanel (管理后台页面样式规范化与标签切换)', () => 
       expect(putCalls).toHaveLength(1);
     });
     expect(putCalls[0].body.apiBodyLimitMb).toBe(8);
+  });
+
+  it('initialModule 深链直接定位到指定模块', () => {
+    render(<AdminPanel {...defaultProps} initialModule="site_settings" />);
+    expect(screen.getByText('平台站点信息（名称 / 口号 / Logo）')).toBeTruthy();
+    const active = screen.getByRole('button', { name: '站点设置' });
+    expect(active.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('插件 nav.item（group: admin）贡献的管理模块出现在页内目录', () => {
+    usePluginHostStore.setState({
+      extensionPoints: new Map([
+        [
+          'nav.item',
+          [
+            {
+              id: 'ext_reports',
+              label: '报表中心',
+              pluginId: 'ext-demo',
+              component: () => null,
+              slotProps: { label: '报表中心', group: 'admin', position: 5, tab: 'ext-reports' },
+            },
+          ],
+        ],
+      ]) as any,
+    });
+
+    render(<AdminPanel {...defaultProps} />);
+    const button = screen.getByRole('button', { name: '报表中心' });
+    expect(button.getAttribute('type')).toBe('button');
+    expect(button.getAttribute('aria-current')).toBeNull();
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-current')).toBe('page');
   });
 });

@@ -717,7 +717,8 @@ const navItemSchema = z
     label: z.string().min(1),
     labelEn: z.string().optional(),
     icon: z.string().optional(),
-    group: z.enum(['teaching', 'system', 'extensions', 'support']),
+    // `admin` 表示管理后台模块：由 AdminPanel 消费，不进入教师工作区侧边栏
+    group: z.enum(['teaching', 'system', 'extensions', 'support', 'admin']),
     position: z.number().int().optional(),
     tab: z.string().min(1),
     view: z.string().min(1).optional(),
