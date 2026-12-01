@@ -373,12 +373,15 @@ export function registerLessonsRoutes(ctx: ServerContext) {
   app.post('/api/lessons/:id/whiteboard', requireWhiteboardWriteAccess(), async (req, res) => {
     try {
       const { id } = req.params;
-      const { type, data } = req.body;
+      const { type, data, elementId } = req.body ?? {};
       const actorId = getActorId(req) || 'user-frontend';
       const result = await whiteboardService.drawElement({
         lessonId: id,
         type,
         data,
+        // 客户端可自带元素 id（IKZ57Y）：文字对象新建后需要立即选中并进入编辑态，
+        // 不能等服务端回包；撤销删除时也靠同一个 id 原样恢复。
+        ...(typeof elementId === 'string' && elementId ? { elementId } : {}),
         actorId,
       });
       res.json(result);

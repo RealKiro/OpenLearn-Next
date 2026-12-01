@@ -21,6 +21,7 @@ import {
   Grid,
   LayoutGrid,
   RotateCcw,
+  Undo2,
 } from 'lucide-react';
 import { v7 as uuidv7 } from 'uuid';
 import { frontendEventBus } from '../../../services/event-bus';
@@ -32,7 +33,11 @@ export interface WhiteboardToolbarProps {
   setSelectedShapeId: (id: string | null) => void;
   highlighterColor: string;
   setHighlighterColor: (col: string) => void;
-  onElementAdd: (type: string, data: any) => Promise<void>;
+  /**
+   * 新增元素。`options.elementId` 让调用方自带 id（IKZ57Y），返回值允许是新建
+   * 元素的 id；未实现时以 `options.elementId` 为准。
+   */
+  onElementAdd: (type: string, data: any, options?: { elementId?: string }) => Promise<string | void>;
   currentPage: number;
   /** 当前页的稳定 id：随元素落库为 pageId，删页/移页后不因全局下标错位而串页（IKW19P ④） */
   currentPageId?: string | null;
@@ -61,6 +66,10 @@ export interface WhiteboardToolbarProps {
   classroomTools?: any[];
   /** 执行一个插件工具（下发 commandType） */
   onExecuteTool?: (tool: any) => void | Promise<void>;
+  /** 撤销最近一次删除 / 移动（IKZ57Y）。 */
+  onUndo?: () => void | Promise<void>;
+  /** 是否存在可撤销的操作。 */
+  canUndo?: boolean;
   /** 宿主注入的工具栏附加内容（如课堂倒计时），渲染在右侧控制区最前。 */
   toolbarExtras?: React.ReactNode;
   /** 主题声明的停靠位置：顶栏 / 左侧纵向轨道 / 画布内悬浮 */
@@ -98,6 +107,8 @@ export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = ({
   onRefresh,
   classroomTools = [],
   onExecuteTool,
+  onUndo,
+  canUndo = false,
   toolbarExtras,
   position = 'top',
   orientation = 'horizontal',
@@ -642,6 +653,18 @@ export const WhiteboardToolbar: React.FC<WhiteboardToolbarProps> = ({
           >
             <Trash2 size={12} />
             <span className="hidden sm:inline">删除</span>
+          </button>
+        )}
+
+        {/* 撤销入口（IKZ57Y）：删除 / 移动都可一次撤销，入口常驻才能被发现。 */}
+        {onUndo && canUndo && (
+          <button
+            onClick={() => void onUndo()}
+            className="w-7 h-7 flex items-center justify-center rounded-lg text-muted hover:bg-surface-secondary hover:text-main transition-all cursor-pointer"
+            title="撤销 (Ctrl+Z)"
+            aria-label="撤销"
+          >
+            <Undo2 size={14} />
           </button>
         )}
 

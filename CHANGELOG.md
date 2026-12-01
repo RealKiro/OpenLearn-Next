@@ -65,6 +65,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixes
 
+- **白板文字对象的新增 / 移动 / 删除变得可预期且可恢复（Issue IKZ57Y）**：
+  - **新增**：文本工具点击画布不再落一个内容写死为 `Click to edit...` 的僵尸对象，而是当场打开内联编辑器（原生 `<textarea>`，支持中文 IME、`Enter` 提交 / `Shift+Enter` 换行 / `Esc` 取消），工具同时切回选择态 —— 一次手势只产生一个对象，连点两下不会多建空对象；空内容提交直接丢弃，不落库。提交时客户端自带元素 id 并立即选中，落库往返期间也有明确反馈。
+  - **编辑**：双击已有文字对象即可进入同一套内联编辑器（画布上那份同时隐藏，避免文字重叠），内容为空时提交视为删除该对象。
+  - **移动**：修正 Konva 图元拖拽的位移口径 —— 旧实现把拖拽后的**绝对坐标**当成位移量（`node.x()`），落点被算成 `原坐标 + 终点`，位置直接翻倍；同时松手时先 `node.x(0)` 再等下一帧由 props 摆回，形成「松手后回弹」的一帧闪烁。现在在 `dragstart` 记录节点起点、按「终点 − 起点」算位移，节点停在松手位置由乐观几何覆盖层接管，落点与预期一致。矩形 / 圆形 / 文字三个分支共用同一套实现。
+  - **删除**：删除不再弹「该操作不可撤销」的确认框，改为直接删除 + 画布底部「已删除 · 撤销」提示条，工具栏新增常驻撤销按钮，`Ctrl/Cmd+Z` 亦可撤销 —— 误删能一次完整恢复对象及其内容与 id（服务端 `POST /api/lessons/:id/whiteboard` 新增可选 `elementId`，撤销用原 id 原样回填）。
+  - **快捷键**：选中纯图元后方向键微调 1px（`Shift` 加速到 10px，连续微调合并成一步撤销）、`Esc` 取消选中、`Delete`/`Backspace` 删除；演示文稿等自己接管方向键的插件组件不受影响。
+  - **命中区**：Konva Text 补 `width` + `wrap="none"`，命中框在字形之外留出余量，视觉排版不变。
+  - 新增 `core/text-object.ts`（文字草稿与度量）、`core/element-history.ts`（元素级撤销栈）、`components/WhiteboardTextEditor.tsx`（内联编辑器），并配 17 条单元 / 组件回归测试。宿主契约 `onElementAdd` 增加可选 `options.elementId` 与返回值（向后兼容）。文档见 `docs/whiteboard/whiteboard-runtime.md`。
 - **学生端可编辑白板页面大纲（应只读教师设定的页面）**：学生课堂的分页条/大纲此前复用教师端同一套控件，学生能新建、重命名（含双击页签）、复制、移动、删除页面，并把页指针 `page-change` 发给全班——但这些结构写入在服务端本就拒绝（`canWriteWhiteboardRoom` 只放行教师），本地改动也会被下一次 `page-meta-update` 广播覆盖，学生看到的是「改了又变回去」。现学生端页面大纲改为只读：`InteractiveWhiteboard` 新增 `pagesReadOnly`，`useWhiteboardPages` 对该开关下的 `handleAddPage` / `handleRenamePage` / `handleDuplicatePage` / `handleMovePage` / `handleDeletePage` / `handleTogglePageSegment` 直接短路、`handleSwitchPage` 保留本地翻页但不再广播；`WhiteboardPageBar` / `WhiteboardPageDrawer` 新增 `canEditPages`，只读时隐藏新建页、页签「页面选项」菜单与抽屉里的重命名/复制/移动/删除，并显示「只读」标识（翻页与缩略图浏览不变）。学生宿主契约 `buildStudentWhiteboardHostProps` 固定 `pagesReadOnly: true`，`findWhiteboardHostContractViolations('student-classroom', …)` 对放开该开关报错；学生个人白板（作业工作区伪课节）不受影响。文档见 `docs/whiteboard/whiteboard-runtime.md`。
 - **白板「页面大纲与预览」浮层贴底显示**：`WhiteboardPageDrawer` 的 `overlay` 形态此前用 `justify-end` 把面板钉在画布底沿（底部弹出式），点「大纲」后对话框出现在屏幕下方、内容区被画布下沿裁切。现改为遮罩层 `items-center justify-center p-4` 居中，面板改四角圆角 `rounded-2xl` + `border`（不再是只圆上两角的底栏）、`max-h-full` 约束在画布视口内，页列表改用 `min-h-0` 自适应滚动，入场动效由 `slide-in-from-bottom` 换为淡入下缩放。`docked`（主题声明的左侧常驻面板）形态不受影响。
 - **白板分页条不再遮挡画布内容（Issue IKZ588）**：`WhiteboardPageBar` 此前以 `absolute` 悬浮在画布视口内部，居中位置会盖住随堂测验卡片标题栏与其它白板元素，学生端尤其明显（教师课堂默认 `hidePageBar`）。学生课堂现在通过 `WhiteboardPageBarPortalProvider` 在顶栏中部（「返回看板」同一行、标题与「环节 / 心情打卡」之间）预留槽位，`pageBarPosition: top`（含 `hidden` 的最小翻页控件）的分页条 portal 进该空白区，不再单起一条空白带；其它宿主回退到画布外条带（top 在画布上沿、bottom 在下沿，悬浮工具栏时预留 `pb-20`）。分页条组件新增 `dock: 'inline' | 'overlay'`（缺省 `overlay` 保持旧行为）与 `renderDrawer`，页面大纲抽屉拆为 `WhiteboardPageDrawer` 继续锚定画布视口，遮罩范围不变。

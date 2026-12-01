@@ -14,7 +14,11 @@ export interface UseWhiteboardDropOptions {
   whiteboardRenderers: ExtensionPointConfig[] | undefined;
   containerRef: React.RefObject<HTMLDivElement | null>;
   setIsSyncing: (syncing: boolean) => void;
-  onElementAdd: (type: string, data: Record<string, unknown>) => Promise<void>;
+  onElementAdd: (
+    type: string,
+    data: Record<string, unknown>,
+    options?: { elementId?: string },
+  ) => Promise<string | void>;
   onRefresh?: () => void;
 }
 

@@ -230,11 +230,23 @@ export class WhiteboardService {
   /**
    * 绘制/新增白板元素
    */
-  public async drawElement(params: { lessonId: string; type: string; data: any; actorId?: string }): Promise<any> {
+  public async drawElement(params: {
+    lessonId: string;
+    type: string;
+    data: any;
+    /**
+     * 可选的元素 id：调用方（前端）自带 id 时按此写入。
+     *
+     * 前端在「新建文字对象」时需要立即选中并进入编辑态，等服务端回包会让
+     * 新建动作「不可预期」；撤销删除时也靠同一个 id 原样恢复（IKZ57Y）。
+     */
+    elementId?: string;
+    actorId?: string;
+  }): Promise<any> {
     const { lessonId, actorId = 'user-frontend' } = params;
     let type = params.type;
     let data = params.data;
-    let elementId: string | undefined;
+    let elementId: string | undefined = params.elementId;
 
     // 阶段 6：html-applet 已废弃，统一转换为 learning_surface 后写入。
     if (type === 'html-applet') {
