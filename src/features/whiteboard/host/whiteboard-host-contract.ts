@@ -54,6 +54,7 @@ export const WHITEBOARD_HOST_REQUIRED_KEYS: Record<WhiteboardHostKind, readonly 
     'studentName',
     'userRole',
     'readOnly',
+    'pagesReadOnly',
     'followRemoteFullscreen',
     'activeSegmentId',
     'onSegmentSync',
@@ -109,6 +110,8 @@ export function findWhiteboardHostContractViolations(kind: WhiteboardHostKind, p
     case 'student-classroom':
       if (props.followRemoteFullscreen !== true) violations.push('followRemoteFullscreen must be true');
       if (typeof props.readOnly !== 'boolean') violations.push('readOnly must be a boolean');
+      // 学生端页面清单由教师设定：允许翻页/浏览大纲，不得改页面结构
+      if (props.pagesReadOnly !== true) violations.push('pagesReadOnly must be true in student classroom');
       break;
     case 'lesson-editor':
       if (typeof props.readOnly !== 'boolean') violations.push('readOnly must be a boolean');
@@ -189,6 +192,8 @@ export interface StudentWhiteboardHostInput {
   studentName?: string | null;
   userRole?: 'teacher' | 'student';
   readOnly: boolean;
+  /** 页面大纲只读（默认 true）：学生只读教师设定的页面，仅保留翻页与大纲浏览 */
+  pagesReadOnly?: boolean;
   activeSegmentId?: string | null;
   onSegmentSync?: InteractiveWhiteboardProps['onSegmentSync'];
   onElementAdd: InteractiveWhiteboardProps['onElementAdd'];
@@ -207,6 +212,7 @@ export function buildStudentWhiteboardHostProps(input: StudentWhiteboardHostInpu
     studentName: input.studentName ?? null,
     userRole: input.userRole ?? 'student',
     readOnly: input.readOnly,
+    pagesReadOnly: input.pagesReadOnly ?? true,
     followRemoteFullscreen: true,
     activeSegmentId: input.activeSegmentId,
     onSegmentSync: input.onSegmentSync,

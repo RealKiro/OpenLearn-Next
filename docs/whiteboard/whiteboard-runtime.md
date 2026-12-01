@@ -169,6 +169,16 @@ fullscreenRendererRegistry.register(type, (props) => <JSX />, pluginId);
 
 环节切换时的画布跟随由 `resolveSegmentFollow`（`src/features/whiteboard/core/view-model.ts`）决策：当前页在新环节可见（专属页或未对其隐藏的共享页）时停留；不可见时跳到该环节大纲首页，与课中 `getPagesForSegment` 的「跳环节首页」口径一致（含共享页）；该环节一个可见页都没有时，教师端自动为其创建首个绑定页（`createSegmentPage` 信号），避免画布被环节过滤成空数组后白屏，学生端等待 `page_meta` 同步即可。
 
+### 学生端的页面大纲是只读的（`pagesReadOnly`）
+
+页面清单（顺序、标题、绑定）属于教师设定的课程结构，学生端只跟随：学生课堂的分页条与大纲抽屉只保留**翻页 + 缩略图浏览**，不提供新建 / 重命名 / 复制 / 移动 / 删除入口。落地分三层：
+
+- **宿主契约**：`buildStudentWhiteboardHostProps` 固定输出 `pagesReadOnly: true`；`findWhiteboardHostContractViolations('student-classroom', …)` 会对放开该开关报错，避免任一学生宿主漏传后退回可编辑。
+- **组件层**：`WhiteboardPageBar` / `WhiteboardPageDrawer` 的 `canEditPages` 为 `false` 时隐藏页面结构编辑入口（页签双击不再进入改名、无「页面选项」菜单、抽屉隐藏新建与行内操作），并显示「只读」标识；`InteractiveWhiteboard` 用 `pagesReadOnly` 统一派生该值。
+- **动作层**：`useWhiteboardPages({ pagesReadOnly: true })` 对 `handleAddPage` / `handleRenamePage` / `handleDuplicatePage` / `handleMovePage` / `handleDeletePage` / `handleTogglePageSegment` 直接短路（不落库、不弹删除确认），`handleSwitchPage` 仍可本地翻页但不广播 `page-change`——学生本就不是页面归属方。
+
+学生端的个人白板（作业工作区的伪课节，`lessonId` 为空）不走这个契约，仍可自由建页。
+
 课程包字段见 [course-package-spec.md](../reference/course-package-spec.md) 的 `page_meta.data.pages[]`。
 
 ## 白板事件槽 (`WhiteboardEventSlot`)
