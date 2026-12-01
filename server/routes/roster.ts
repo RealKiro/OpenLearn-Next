@@ -1465,10 +1465,40 @@ export function registerRosterRoutes(ctx: ServerContext) {
       }
 
       const studentId = studentRow ? studentRow.id : req.params.id;
-      const { lessonId, completed, progressPercent, completedSegments } = req.body;
-      const completedSegmentsStr =
-        typeof completedSegments === 'string' ? completedSegments : JSON.stringify(completedSegments || []);
-      const percent = progressPercent || 0;
+      const { lessonId, progressPercent, completedSegments } = req.body || {};
+      if (typeof lessonId !== 'string' || !lessonId.trim()) {
+        return res.status(400).json({ error: 'lessonId is required' });
+      }
+      // 数值口径收敛：非有限数拒绝，越界钳制。学生端与旧客户端的异常值
+      // 不得污染教师监控、课堂动态流与成绩口径。
+      const rawPercent = progressPercent == null || progressPercent === '' ? 0 : Number(progressPercent);
+      if (!Number.isFinite(rawPercent)) {
+        return res.status(400).json({ error: 'progressPercent must be a finite number' });
+      }
+      const percent = Math.max(0, Math.min(100, rawPercent));
+      // 完成态由服务端派生：客户端自报 completed 不再生效，避免
+      // 「进度 50% 却标记已完成」这类自相矛盾的数据进入统计。
+      const completed = percent >= 100;
+      let completedSegmentsStr: string;
+      if (completedSegments == null) {
+        completedSegmentsStr = '[]';
+      } else if (typeof completedSegments === 'string') {
+        const parsed = (() => {
+          try {
+            return JSON.parse(completedSegments);
+          } catch {
+            return null;
+          }
+        })();
+        if (!Array.isArray(parsed)) {
+          return res.status(400).json({ error: 'completedSegments must be a JSON array' });
+        }
+        completedSegmentsStr = JSON.stringify(parsed);
+      } else if (Array.isArray(completedSegments)) {
+        completedSegmentsStr = JSON.stringify(completedSegments);
+      } else {
+        return res.status(400).json({ error: 'completedSegments must be a JSON array' });
+      }
       // 成绩只计入已验证进度（P1）：教师/管理员写入视为已验证；
       // 学生自报只更新展示值，绝不覆盖 verified_progress_percent。
       const verifiedByStaff =

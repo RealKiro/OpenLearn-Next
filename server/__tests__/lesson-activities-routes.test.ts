@@ -449,6 +449,38 @@ describe('学案式课时包路由 (IKVO15 · P0)', () => {
       });
       expect(res.status).toBe(403);
     });
+
+    it('学生不能自报 graded 状态', async () => {
+      const list = await fetchJson<TestRow[]>(`${baseUrl}/api/lessons/${lessonId}/activities`, {
+        headers: teacherCookie,
+      });
+      const first = list.body[0];
+      const res = await fetchJson(`${baseUrl}/api/activities/${first.id}/progress`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...studentCookie },
+        body: JSON.stringify({ status: 'graded' }),
+      });
+      expect(res.status).toBe(403);
+
+      const aggregated = await fetchJson<XueanResponse>(`${baseUrl}/api/lessons/${lessonId}/xuean`, {
+        headers: studentCookie,
+      });
+      expect(aggregated.body.progressByActivity[first.id].status).not.toBe('graded');
+    });
+
+    it('教师仍可写 graded 状态', async () => {
+      const list = await fetchJson<TestRow[]>(`${baseUrl}/api/lessons/${lessonId}/activities`, {
+        headers: teacherCookie,
+      });
+      const first = list.body[0];
+      const res = await fetchJson(`${baseUrl}/api/activities/${first.id}/progress`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...teacherCookie },
+        body: JSON.stringify({ studentId, status: 'graded' }),
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.status).toBe('graded');
+    });
   });
 
   // ── 教师批阅 + 进度面板 ────────────────────────────────────────────

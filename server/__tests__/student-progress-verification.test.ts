@@ -189,6 +189,35 @@ describe('学生进度验证与成绩口径', () => {
     expect(grade.totalScore).toBe(95);
   });
 
+  it('progressPercent 非有限数被拒绝，原有进度不变', async () => {
+    const res = await postProgress(tokStudent, { lessonId, progressPercent: 'abc' });
+    expect(res.status).toBe(400);
+
+    const row = readProgress();
+    expect(row.progress_percent).toBe(20);
+    expect(row.verified_progress_percent).toBe(80);
+  });
+
+  it('progressPercent 越界被钳制到 0–100', async () => {
+    const over = await postProgress(tokStudent, { lessonId, progressPercent: 999 });
+    expect(over.status).toBe(200);
+    expect(readProgress().progress_percent).toBe(100);
+
+    const under = await postProgress(tokStudent, { lessonId, progressPercent: -20 });
+    expect(under.status).toBe(200);
+    expect(readProgress().progress_percent).toBe(0);
+  });
+
+  it('completed 由进度派生，不接受客户端自报', async () => {
+    const lying = await postProgress(tokStudent, { lessonId, completed: true, progressPercent: 40 });
+    expect(lying.status).toBe(200);
+    expect(readProgress().completed).toBe(0);
+
+    const done = await postProgress(tokStudent, { lessonId, completed: false, progressPercent: 100 });
+    expect(done.status).toBe(200);
+    expect(readProgress().completed).toBe(1);
+  });
+
   it('环节完成度从 segment_visits 派生，未离开的环节不计入', async () => {
     const now = Date.now();
     db.prepare('DELETE FROM segment_visits WHERE lesson_id = ? AND student_id = ?').run(lessonId, studentId);

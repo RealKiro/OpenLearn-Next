@@ -82,6 +82,8 @@ const VALID_BLOCK_TYPES = new Set([
 ]);
 
 const VALID_PROGRESS_STATUS = new Set(['not_started', 'in_progress', 'submitted', 'graded']);
+/** 学生可自报的状态：`graded` 是教师批阅结果，不能由学生写入。 */
+const STUDENT_PROGRESS_STATUS = new Set(['not_started', 'in_progress', 'submitted']);
 
 // ── 辅助函数 ─────────────────────────────────────────────────────────────
 interface ActivityRow extends Record<string, unknown> {
@@ -1150,11 +1152,17 @@ export function registerLessonActivitiesRoutes(ctx: ServerContext) {
         return res.status(400).json({ success: false, error: 'studentId required' });
       }
 
+      // 状态白名单按角色收窄：学生只能推进到「已提交」，`graded` 只能由
+      // 教师批阅端点写入，否则教师进度面板的完成数会被学生自报虚抬。
+      const allowedStatuses = privileged ? VALID_PROGRESS_STATUS : STUDENT_PROGRESS_STATUS;
       let finalStatus: string;
-      if (typeof status === 'string' && VALID_PROGRESS_STATUS.has(status)) {
+      if (typeof status === 'string' && allowedStatuses.has(status)) {
         finalStatus = status;
       } else if (status != null) {
-        return res.status(400).json({ success: false, error: 'Invalid status' });
+        return res.status(privileged ? 400 : 403).json({
+          success: false,
+          error: privileged ? 'Invalid status' : 'Forbidden: students cannot set this status',
+        });
       } else {
         finalStatus = 'in_progress';
       }
