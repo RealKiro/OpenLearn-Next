@@ -168,6 +168,22 @@ describe('Whiteboard PageBar & Overlays Component Tests', () => {
       expect(drawer.className).not.toContain('bg-slate-950/40');
     });
 
+    it('8b. drawerMode=overlay 时大纲对话框居中显示，不再贴底（底部弹出式）', () => {
+      const { container } = render(<WhiteboardPageBar {...defaultPageBarProps} showPageDrawer />);
+
+      const drawer = container.querySelector('[data-wb-outline-drawer="overlay"]') as HTMLElement;
+      expect(drawer).toBeTruthy();
+      // 遮罩层把面板居中，而不是 justify-end 贴到底部
+      expect(drawer.className).toContain('items-center');
+      expect(drawer.className).toContain('justify-center');
+      expect(drawer.className).not.toContain('justify-end');
+
+      // 面板本身是四角圆角的居中卡片，不再只圆上两角
+      const panel = drawer.firstElementChild as HTMLElement;
+      expect(panel.className).toContain('rounded-2xl');
+      expect(panel.className).not.toContain('rounded-t-2xl');
+    });
+
     it('9. showMinimap=false 时大纲不渲染缩略图预览块', () => {
       render(<WhiteboardPageBar {...defaultPageBarProps} showPageDrawer showMinimap={false} />);
 

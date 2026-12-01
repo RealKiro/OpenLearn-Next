@@ -65,6 +65,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixes
 
+- **白板「页面大纲与预览」浮层贴底显示**：`WhiteboardPageDrawer` 的 `overlay` 形态此前用 `justify-end` 把面板钉在画布底沿（底部弹出式），点「大纲」后对话框出现在屏幕下方、内容区被画布下沿裁切。现改为遮罩层 `items-center justify-center p-4` 居中，面板改四角圆角 `rounded-2xl` + `border`（不再是只圆上两角的底栏）、`max-h-full` 约束在画布视口内，页列表改用 `min-h-0` 自适应滚动，入场动效由 `slide-in-from-bottom` 换为淡入下缩放。`docked`（主题声明的左侧常驻面板）形态不受影响。
+
 - **白板分页条压住画布内容（Issue IKZ588）**：`WhiteboardPageBar` 此前以 `absolute` 悬浮在画布视口内部，居中位置会盖住随堂测验卡片标题栏与其它白板元素，学生端尤其明显（教师课堂默认 `hidePageBar`）。现分页条由宿主放进画布外的独立条带：主题 `pageBarPosition: top` 时位于画布上沿、`bottom` 时位于下沿（悬浮工具栏模式额外留出底部间距），`hidden` 的最小翻页控件同样落在条带内；条带为普通 flex 流、右对齐，缩放与多页切换不再位移到内容之上。分页条组件新增 `dock: 'inline' | 'overlay'`（缺省 `overlay` 保持旧行为）与 `renderDrawer`，页面大纲抽屉拆为 `WhiteboardPageDrawer` 继续锚定画布视口，遮罩范围不变。
 - **security-audit 因两个高危依赖公告转红**：`pnpm-workspace.yaml` 的 overrides 把 `cross-spawn` 钉到 `7.1.0`（GHSA-ghv9-86vm-4v8m，eslint 10 仍带入 7.0.6；不抬到 8.x 以免跨主版本）与 `engine.io` 抬到 `>=6.6.12`（GHSA-v775-f652-7rv6，socket.io 4.8.x 仍带入 6.6.11），仅收紧版本下限、不变更直接依赖；`pnpm audit --audit-level high --registry https://registry.npmjs.org/` 已恢复通过。
 - **课程包导入不校验版本上限，未来版本会被静默按 v4 解析**：`parseCoursePackage` 此前只校验 `format` 与 `version` 是否为正整数，`version: 5` 的包会进入 schema 解析、未知字段被 zod 丢弃，教师看到「导入成功」却少了内容。现导入端在 schema 校验前挡掉「比本平台新」的包：`version > 4` 返回 400 与「课程包版本过新（version=N，本平台最高支持 4）」，向下兼容（v1–v4 缺省字段走默认值、页面绑定字段原样透传）保持不变。规范补充版本策略说明，文档见 `docs/reference/course-package-spec.md` §2.1。

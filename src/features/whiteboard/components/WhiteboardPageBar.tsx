@@ -419,7 +419,7 @@ export const WhiteboardPageDrawer: React.FC<WhiteboardPageDrawerProps> = ({
       className={
         drawerMode === 'docked'
           ? 'absolute left-3 top-3 bottom-3 z-30 flex flex-col justify-start pointer-events-auto font-sans w-80 max-w-[85%]'
-          : 'absolute inset-0 bg-slate-950/40 backdrop-blur-xs z-30 flex flex-col justify-end pointer-events-auto font-sans'
+          : 'absolute inset-0 bg-slate-950/40 backdrop-blur-xs z-30 flex items-center justify-center p-4 pointer-events-auto font-sans'
       }
       data-wb-outline-drawer={drawerMode}
       onClick={drawerMode === 'docked' ? undefined : () => setShowPageDrawer(false)}
@@ -428,7 +428,7 @@ export const WhiteboardPageDrawer: React.FC<WhiteboardPageDrawerProps> = ({
         className={
           drawerMode === 'docked'
             ? 'bg-surface/95 backdrop-blur-xl border border-theme rounded-xl shadow-2xl p-4 max-h-full flex flex-col w-full animate-in slide-in-from-left duration-200 text-main'
-            : 'bg-surface/95 backdrop-blur-xl border-t border-theme rounded-t-2xl shadow-2xl p-4 max-h-[70vh] flex flex-col w-full max-w-5xl mx-auto animate-in slide-in-from-bottom duration-200 text-main'
+            : 'bg-surface/95 backdrop-blur-xl border border-theme rounded-2xl shadow-2xl p-4 max-h-full flex flex-col w-full max-w-5xl animate-in fade-in-0 zoom-in-95 duration-200 text-main'
         }
         onClick={(e) => e.stopPropagation()}
       >
@@ -468,7 +468,7 @@ export const WhiteboardPageDrawer: React.FC<WhiteboardPageDrawerProps> = ({
         </div>
 
         {/* Pages Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 py-4 overflow-y-auto max-h-[50vh]">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 py-4 overflow-y-auto min-h-0">
           {visiblePages.map(({ page: p, globalIdx }, localIdx) => {
             const isActive = globalIdx === currentPage;
             const pageElementCount = safeElements.filter((el) =>
