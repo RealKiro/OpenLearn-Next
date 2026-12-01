@@ -111,6 +111,7 @@
     "header.async_task.item",
     "header.status_pill",
     "help.plugin_docs",
+    "nav.item",
     "nav.user_menu",
     "peer_review.action",
     "peer_review.badge",
@@ -190,5 +191,5 @@
     "anchor:whiteboard-toolbar:presentation",
     "anchor:whiteboard-toolbar:rollcall"
   ],
-  "total": 177
+  "total": 178
 }

@@ -108,6 +108,7 @@
     "whiteboard.properties.addon",
     "timetable.tab",
     "admin.tab",
+    "nav.item",
     "workspace.view",
     "course.list.toolbar.action",
     "course.card.action",
@@ -161,7 +162,7 @@
     "xuean.home.block"
   ],
   "a_total": 87,
-  "b_total": 68,
+  "b_total": 69,
   "a_not_in_extension_slot": [
     "ai.persona.provider",
     "assessment.question_type",

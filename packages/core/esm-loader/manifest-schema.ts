@@ -708,6 +708,26 @@ const frontendSlotEntrySchema = z
   .passthrough();
 
 /**
+ * 声明式导航项（`nav.item`）：只描述入口数据，不挂载 React 组件。
+ * `hide` / `replaces` 作用于内置导航项 id，但受保护 id 不可被隐藏或替换。
+ */
+const navItemSchema = z
+  .object({
+    id: z.string().min(1),
+    label: z.string().min(1),
+    labelEn: z.string().optional(),
+    icon: z.string().optional(),
+    group: z.enum(['teaching', 'system', 'extensions', 'support']),
+    position: z.number().int().optional(),
+    tab: z.string().min(1),
+    view: z.string().min(1).optional(),
+    visibility: z.object({ roles: z.array(z.enum(['teacher', 'administrator'])).optional() }).optional(),
+    hide: z.array(z.string().min(1)).optional(),
+    replaces: z.string().min(1).optional(),
+  })
+  .passthrough();
+
+/**
  * 学案活动类型扩展（`xuean.activity.type`）。
  *
  * 插件可声明新的活动形式；服务端会校验 id 是否带 `<manifest.id>:` 命名空间前缀。
@@ -799,6 +819,7 @@ const frontendSlotsShape = {
   'whiteboard.properties.addon': z.array(frontendSlotEntrySchema).optional(),
   'timetable.tab': z.array(frontendSlotEntrySchema).optional(),
   'admin.tab': z.array(frontendSlotEntrySchema).optional(),
+  'nav.item': z.array(navItemSchema).optional(),
   'workspace.view': z.array(frontendSlotEntrySchema).optional(),
   // ── 新增 20 个全域业务扩展槽 ──
   'course.list.toolbar.action': z.array(frontendSlotEntrySchema).optional(),

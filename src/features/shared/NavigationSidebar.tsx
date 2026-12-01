@@ -2,12 +2,14 @@ import React, { useMemo, useState } from 'react';
 import { Menu, ChevronLeft, ChevronDown, Clock, ExternalLink } from 'lucide-react';
 import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
 import { usePluginHostStore } from '../../plugin-host/plugin-host-store';
+import { PluginIconRenderer } from '../../components/PluginIconRenderer';
 import { openTeacherTabInNewTab } from '../../utils/teacherTabHash';
 import { translations } from '../../i18n';
 import type { Language } from '../../i18n';
 import {
-  resolveBuiltinNavigationItems,
+  resolveNavigationItems,
   resolveGroupLabel,
+  type NavItemContribution,
   type NavigationGroupKey,
 } from '../navigation/navigation-registry';
 
@@ -86,15 +88,34 @@ export function NavigationSidebar(props: NavigationSidebarProps = {}) {
     });
   };
 
-  // 内置入口的**唯一数据源**是 navigation registry —— 组件只负责按数据渲染，
-  // 组标题、顺序、图标、文案、角色可见性都不再散落在 JSX 里。
-  const navItems = useMemo(
+  // 导航入口的**唯一数据源**是 navigation registry —— 内置项与插件 `nav.item`
+  // 声明式贡献在这里合并；组件只按解析结果渲染，不自行决定顺序与可见性。
+  const navExtensions = extensionPoints.get('nav.item' as any) || [];
+  const navContributions = useMemo<NavItemContribution[]>(
     () =>
-      resolveBuiltinNavigationItems(
-        session?.subRole === 'administrator' ? 'administrator' : 'teacher',
-        lang === 'en' ? 'en' : 'zh',
-      ),
-    [session?.subRole, lang],
+      navExtensions.map((ext) => {
+        const p = (ext.slotProps ?? {}) as Record<string, any>;
+        return {
+          id: ext.id,
+          label: String(p.label ?? ext.label ?? ext.id),
+          labelEn: typeof p.labelEn === 'string' ? p.labelEn : undefined,
+          icon: typeof p.icon === 'string' ? p.icon : typeof ext.icon === 'string' ? ext.icon : undefined,
+          group: (p.group ?? 'extensions') as NavigationGroupKey,
+          position: typeof p.position === 'number' ? p.position : undefined,
+          tab: String(p.tab ?? `${ext.pluginId}/${ext.id}`),
+          view: typeof p.view === 'string' ? p.view : undefined,
+          visibility: p.visibility,
+          hide: Array.isArray(p.hide) ? p.hide : undefined,
+          replaces: typeof p.replaces === 'string' ? p.replaces : undefined,
+          pluginId: ext.pluginId,
+        };
+      }),
+    [navExtensions],
+  );
+  const navRole = session?.subRole === 'administrator' ? 'administrator' : 'teacher';
+  const navItems = useMemo(
+    () => resolveNavigationItems(navRole, lang === 'en' ? 'en' : 'zh', navContributions),
+    [navRole, lang, navContributions],
   );
 
   const itemsByGroup = (groupKey: NavigationGroupKey) => navItems.filter((item) => item.group === groupKey);
@@ -165,9 +186,11 @@ export function NavigationSidebar(props: NavigationSidebarProps = {}) {
       >
         {/* 分组按 registry 的 position 顺序渲染：teaching → system → extensions → support */}
         {(['teaching', 'system', 'extensions', 'support'] as NavigationGroupKey[]).map((groupKey) => {
-          // 扩展应用分组的内容来自插件贡献（slot teacher.tab），由 ExtensionPointRenderer 渲染
+          // 扩展应用分组：nav.item 声明式入口走统一 registry；teacher.tab 仍走
+          // ExtensionPointRenderer 渲染插件自带视图，两条路径共存。
           if (groupKey === 'extensions') {
-            if (pluginTabs.length === 0) return null;
+            const extGroupItems = itemsByGroup(groupKey);
+            if (extGroupItems.length === 0 && pluginTabs.length === 0) return null;
             return (
               <React.Fragment key={groupKey}>
                 <NavGroupHeader
@@ -180,6 +203,18 @@ export function NavigationSidebar(props: NavigationSidebarProps = {}) {
                 />
                 {(!collapsedGroups['extensions'] || mainNavCollapsed) && (
                   <div className="flex flex-col gap-1">
+                    {extGroupItems.map((item) => (
+                      <NavButton
+                        key={item.id}
+                        icon={item.icon}
+                        pluginIcon={item.pluginIcon}
+                        label={item.label}
+                        tab={item.tab}
+                        highlight={item.highlight}
+                        isAdmin={item.administratorOnly}
+                        {...{ teacherTab, setTeacherTab, mainNavCollapsed, lang }}
+                      />
+                    ))}
                     <ExtensionPointRenderer
                       slot="teacher.tab"
                       slotProps={{ renderType: 'button', mainNavCollapsed, teacherTab, setTeacherTab, lang }}
@@ -208,6 +243,7 @@ export function NavigationSidebar(props: NavigationSidebarProps = {}) {
                     <NavButton
                       key={item.id}
                       icon={item.icon}
+                      pluginIcon={item.pluginIcon}
                       label={item.label}
                       tab={item.tab}
                       highlight={item.highlight}
@@ -305,6 +341,7 @@ function NavGroupHeader({ label, groupKey, mainNavCollapsed, isCollapsed, onTogg
 
 function NavButton({
   icon: Icon,
+  pluginIcon,
   label,
   tab,
   teacherTab,
@@ -315,6 +352,7 @@ function NavButton({
   lang,
 }: {
   icon: React.ElementType;
+  pluginIcon?: string;
   label: string;
   tab: string;
   teacherTab: string;
@@ -350,18 +388,22 @@ function NavButton({
           isActive ? 'font-bold' : ''
         } ${mainNavCollapsed ? 'justify-center px-2' : 'pl-2.5 pr-8'}`}
       >
-        <Icon
-          size={18}
-          className={`shrink-0 transition-colors ${
-            isActive
-              ? 'text-primary-theme'
-              : highlight
+        {pluginIcon ? (
+          <PluginIconRenderer icon={pluginIcon} size={18} className="shrink-0" alt={label} />
+        ) : (
+          <Icon
+            size={18}
+            className={`shrink-0 transition-colors ${
+              isActive
                 ? 'text-primary-theme'
-                : isAdmin
-                  ? 'text-indigo-600 dark:text-indigo-400'
-                  : ''
-          }`}
-        />
+                : highlight
+                  ? 'text-primary-theme'
+                  : isAdmin
+                    ? 'text-indigo-600 dark:text-indigo-400'
+                    : ''
+            }`}
+          />
+        )}
         <span className={mainNavCollapsed ? 'hidden' : 'block truncate'}>{label}</span>
       </button>
       {!mainNavCollapsed && (

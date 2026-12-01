@@ -223,4 +223,30 @@ describe('NavigationSidebar (紧凑化与分类折叠)', () => {
     const collapseBtn = screen.getByRole('button', { name: '折叠导航' });
     expect(collapseBtn.getAttribute('type')).toBe('button');
   });
+
+  it('renders declarative nav.item contributions as native buttons', () => {
+    usePluginHostStore.setState({
+      extensionPoints: new Map([
+        [
+          'nav.item',
+          [
+            {
+              id: 'ext_report',
+              label: '报表中心',
+              icon: 'ChartBar',
+              pluginId: 'ext-demo',
+              component: () => null,
+              slotProps: { label: '报表中心', group: 'extensions', tab: 'ext-report', position: 5 },
+            },
+          ],
+        ],
+      ]) as any,
+    });
+
+    render(<NavigationSidebar {...defaultProps} />);
+    const button = screen.getByRole('button', { name: '报表中心' });
+    expect(button.getAttribute('type')).toBe('button');
+    expect(button.getAttribute('aria-current')).toBeNull();
+    expect(screen.getByTestId('nav_group_extensions')).toBeTruthy();
+  });
 });

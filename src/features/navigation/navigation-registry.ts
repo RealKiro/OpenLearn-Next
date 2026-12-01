@@ -21,6 +21,7 @@
  *   teacher/student 过滤。
  */
 import React from 'react';
+import { PROTECTED_NAV_ITEM_IDS } from '../../../packages/core/themes/admin-module-ids';
 import {
   BookOpen,
   Presentation,
@@ -175,6 +176,28 @@ export interface ResolvedNavItem {
   position: number;
   administratorOnly: boolean;
   highlight: boolean;
+  /** 来源：内置 / 插件声明式贡献 */
+  origin: 'builtin' | 'plugin';
+  /** 插件贡献时的插件 id */
+  pluginId?: string;
+  /** 插件贡献的图标声明（字符串），由组件侧 PluginIconRenderer 渲染 */
+  pluginIcon?: string;
+}
+
+/** 插件通过 `nav.item` 槽位声明的导航项（数据型贡献，不挂载 React 组件）。 */
+export interface NavItemContribution {
+  id: string;
+  label: string;
+  labelEn?: string;
+  icon?: string;
+  group: NavigationGroupKey;
+  position?: number;
+  tab: string;
+  view?: string;
+  visibility?: { roles?: Array<'teacher' | 'administrator'> };
+  hide?: string[];
+  replaces?: string;
+  pluginId?: string;
 }
 
 /**
@@ -196,6 +219,7 @@ export function resolveBuiltinNavigationItems(role: 'teacher' | 'administrator',
       position: item.position,
       administratorOnly: item.administratorOnly ?? false,
       highlight: item.highlight ?? false,
+      origin: 'builtin' as const,
     }))
     .sort((a, b) => {
       const ga = NAVIGATION_GROUPS[a.group].position;
@@ -203,6 +227,90 @@ export function resolveBuiltinNavigationItems(role: 'teacher' | 'administrator',
       if (ga !== gb) return ga - gb;
       return a.position - b.position;
     });
+}
+
+/**
+ * 合并内置导航与插件 `nav.item` 贡献。
+ *
+ * 规则（确定性、无权限语义）：
+ * - 贡献可以 `hide` / `replaces` 内置项，但 `PROTECTED_NAV_ITEM_IDS` 中的出口不可动；
+ * - `visibility.roles` 只做 UI 求交，服务端门禁仍是唯一授权来源；
+ * - 同 id 先到先得（内置优先），冲突在调用方日志中告警；
+ * - 无贡献时返回值与 `resolveBuiltinNavigationItems` 完全一致（仅多一个 origin 字段）。
+ */
+export function resolveNavigationItems(
+  role: 'teacher' | 'administrator',
+  lang: 'zh' | 'en',
+  contributions: readonly NavItemContribution[] = [],
+): ResolvedNavItem[] {
+  const builtins: ResolvedNavItem[] = resolveBuiltinNavigationItems(role, lang);
+  if (contributions.length === 0) return builtins;
+
+  const hidden = new Set<string>();
+  const replaced = new Map<string, { entry: NavItemContribution; position: number }>();
+  const staleReplacements = new Set<NavItemContribution>();
+  for (const entry of contributions) {
+    for (const id of entry.hide ?? []) {
+      if (!PROTECTED_NAV_ITEM_IDS.includes(id)) hidden.add(id);
+    }
+    const targetId = entry.replaces;
+    const target = targetId ? builtins.find((item) => item.id === targetId) : undefined;
+    // 受保护 id 不可被替换；同一目标先声明者胜出，重复声明静默忽略。
+    if (target && !PROTECTED_NAV_ITEM_IDS.includes(target.id) && !replaced.has(target.id)) {
+      replaced.set(target.id, { entry, position: target.position });
+    } else if (target && replaced.has(target.id)) {
+      staleReplacements.add(entry);
+    }
+  }
+
+  const items: ResolvedNavItem[] = [];
+  for (const item of builtins) {
+    if (hidden.has(item.id) || replaced.has(item.id)) continue;
+    items.push(item);
+  }
+
+  for (const entry of contributions) {
+    if (staleReplacements.has(entry)) continue;
+    if (entry.visibility?.roles && !entry.visibility.roles.includes(role)) continue;
+    if (!Object.prototype.hasOwnProperty.call(NAVIGATION_GROUPS, entry.group)) continue;
+    const replacement = entry.replaces ? replaced.get(entry.replaces) : undefined;
+    const effectiveIcon = replacement?.entry.icon ?? entry.icon;
+    items.push({
+      id: entry.id,
+      tab: entry.tab,
+      label: lang === 'en' ? (entry.labelEn ?? entry.label) : entry.label,
+      labelZh: entry.label,
+      labelEn: entry.labelEn ?? entry.label,
+      icon: resolveContributionIcon(effectiveIcon),
+      group: entry.group,
+      position: replacement?.position ?? entry.position ?? 100,
+      administratorOnly: false,
+      highlight: false,
+      origin: 'plugin',
+      pluginId: entry.pluginId,
+      pluginIcon: typeof effectiveIcon === 'string' ? effectiveIcon : undefined,
+    });
+  }
+
+  // 同 id 先到先得：内置项先入列；重复插件 id 不覆盖。
+  const seen = new Set<string>();
+  return items
+    .filter((item) => {
+      if (seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    })
+    .sort((a, b) => {
+      const ga = NAVIGATION_GROUPS[a.group].position;
+      const gb = NAVIGATION_GROUPS[b.group].position;
+      if (ga !== gb) return ga - gb;
+      return a.position - b.position;
+    });
+}
+
+/** 插件图标字符串没有对应的 React 组件占位；组件侧统一用 PluginIconRenderer 渲染。 */
+function resolveContributionIcon(_icon?: string): React.ComponentType<{ size?: number; className?: string }> {
+  return Puzzle;
 }
 
 /** 分组标题文案（按语言解析）。 */

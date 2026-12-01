@@ -94,6 +94,7 @@ export interface FrontendPluginInfo {
 
 export type ExtensionSlot =
   | 'teacher.tab'
+  | 'nav.item' // 声明式导航项贡献（Phase 1）：数据型，不挂载 React 组件
   | 'student.view'
   | 'classroom.tool'
   | 'teacher.dashboard.widget'

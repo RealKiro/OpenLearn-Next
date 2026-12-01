@@ -12,6 +12,8 @@ import {
   NAVIGATION_GROUPS,
   resolveBuiltinNavigationItems,
   resolveGroupLabel,
+  resolveNavigationItems,
+  type NavItemContribution,
 } from '../navigation-registry';
 import { setModePacksEnabledForTests } from '../../classroom/mode-pack/flags';
 
@@ -118,5 +120,75 @@ describe('Navigation Registry（教师工作区侧边栏 SSOT）', () => {
       expect(zh.some((i) => i.label === '备课')).toBe(false);
     }
     setModePacksEnabledForTests(null);
+  });
+});
+
+describe('resolveNavigationItems（插件 nav.item 声明式贡献）', () => {
+  const contribution = (overrides: Partial<NavItemContribution> = {}): NavItemContribution => ({
+    id: 'ext_report',
+    label: '报表中心',
+    labelEn: 'Reports',
+    group: 'extensions',
+    tab: 'ext-report',
+    pluginId: 'ext-demo',
+    ...overrides,
+  });
+
+  it('无贡献时与内置解析结果逐项一致', () => {
+    expect(resolveNavigationItems('teacher', 'zh')).toEqual(resolveBuiltinNavigationItems('teacher', 'zh'));
+  });
+
+  it('新增插件项：按组顺序与 position 插入，标注来源与插件 id', () => {
+    const items = resolveNavigationItems('teacher', 'zh', [contribution({ position: 5 })]);
+    const ext = items.find((i) => i.id === 'ext_report');
+    expect(ext).toMatchObject({
+      tab: 'ext-report',
+      label: '报表中心',
+      group: 'extensions',
+      origin: 'plugin',
+      pluginId: 'ext-demo',
+    });
+    const groups = items.map((i) => i.group);
+    expect(groups.indexOf('system')).toBeLessThan(groups.indexOf('extensions'));
+    expect(groups.indexOf('extensions')).toBeLessThan(groups.indexOf('support'));
+  });
+
+  it('hide 可隐藏普通内置项，但保护清单内的出口不可隐藏', () => {
+    const items = resolveNavigationItems('teacher', 'zh', [
+      contribution({ hide: ['courses', 'help', 'admin_directory'] }),
+    ]);
+    expect(items.some((i) => i.id === 'courses')).toBe(false);
+    expect(items.some((i) => i.id === 'help')).toBe(true);
+    expect(items.some((i) => i.id === 'admin_directory')).toBe(false); // 教师视角本来就不可见
+    const adminItems = resolveNavigationItems('administrator', 'zh', [contribution({ hide: ['admin_directory'] })]);
+    expect(adminItems.some((i) => i.id === 'admin_directory')).toBe(true);
+  });
+
+  it('replaces 用贡献项顶替目标内置项并继承其位置', () => {
+    const before = resolveNavigationItems('teacher', 'zh');
+    const timetablePos = before.find((i) => i.id === 'timetable')?.position;
+    const items = resolveNavigationItems('teacher', 'zh', [
+      contribution({ id: 'ext_timetable', label: '我的课表', replaces: 'timetable', group: 'system' }),
+    ]);
+    expect(items.some((i) => i.id === 'timetable')).toBe(false);
+    expect(items.find((i) => i.id === 'ext_timetable')).toMatchObject({ position: timetablePos, group: 'system' });
+  });
+
+  it('visibility.roles 只做 UI 视角求交', () => {
+    const onlyAdmin = contribution({ visibility: { roles: ['administrator'] } });
+    expect(resolveNavigationItems('teacher', 'zh', [onlyAdmin]).some((i) => i.id === 'ext_report')).toBe(false);
+    expect(resolveNavigationItems('administrator', 'zh', [onlyAdmin]).some((i) => i.id === 'ext_report')).toBe(true);
+  });
+
+  it('同目标重复声明先到先得；同 id 不与内置项合并', () => {
+    const first = contribution({ id: 'first', replaces: 'courses', group: 'teaching' });
+    const second = contribution({ id: 'second', replaces: 'courses', group: 'teaching' });
+    const items = resolveNavigationItems('teacher', 'zh', [first, second]);
+    expect(items.some((i) => i.id === 'first')).toBe(true);
+    expect(items.some((i) => i.id === 'second')).toBe(false);
+
+    const colliding = resolveNavigationItems('teacher', 'zh', [contribution({ id: 'courses', tab: 'overridden' })]);
+    expect(colliding.filter((i) => i.id === 'courses')).toHaveLength(1);
+    expect(colliding.find((i) => i.id === 'courses')?.tab).toBe('courses');
   });
 });
