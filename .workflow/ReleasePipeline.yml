@@ -1,0 +1,135 @@
+# Gitee Go · 多平台发布镜像流水线
+#
+# 分工（重要）：
+#   GitHub Actions 持有 Windows x64 / macOS x64+arm64 / Linux x64+arm64 runner，
+#   是原生模块（better-sqlite3）各平台产物的唯一构建方；Gitee Go 没有
+#   Windows/macOS 构建环境，因此本流水线：
+#     ① 自己构建 Linux x64 运行包（国内网络可达，作为镜像源的兜底）；
+#     ② 从 GitHub Release 拉取其余平台资产；
+#     ③ 用 release@gitee 插件一次发布到 Gitee Release。
+#
+# 一次性配置（Gitee Go → 仓库流水线 → 设置 → 全局参数）：
+#   GITHUB_TOKEN  只读 GitHub token，仅用于 Release API 避开匿名限流（建议配置）
+#   GITHUB_OWNER  默认 aymwoo
+#   GITHUB_REPO   默认 OpenLearn-Next-V2
+# 触发：推送 v* tag。GitHub Release 若尚未建好，镜像脚本会重试 12×15 秒。
+version: '1.0'
+name: openlearn-release-mirror
+displayName: 多平台发布（GitHub 构建 → Gitee Release）
+
+variables:
+  GITHUB_OWNER: aymwoo
+  GITHUB_REPO: OpenLearn-Next-V2
+
+triggers:
+  push:
+    tags:
+      prefix:
+        - v
+
+stages:
+  - stage: gate_and_build
+    displayName: 门禁与 Linux x64 构建
+    strategy: naturally
+    trigger: auto
+    executor: []
+    steps:
+      - step: build@nodejs
+        name: build_gate
+        displayName: 测试 + 构建 + 打包 Linux x64
+        # 与既有 MasterPipeline.yml 保持同一 Node 版本（24.22.1）。
+        # 仓库要求 Node 20/22/24，老版本镜像会因 preinstall 守卫直接失败。
+        nodeVersion: 24.22.1
+        commands:
+          - npm i -g pnpm@10.33.4
+          - pnpm install --frozen-lockfile
+          # 移动端壳的静态核对不需要任何依赖，先跑：资源名/页面路径错了不必等到打包。
+          - node scripts/ci/check-mobile.mjs
+          - node scripts/build-plugin-sdk.mjs
+          - pnpm lint
+          - pnpm test
+          - pnpm build
+          - VERSION=$(node -p "require('./package.json').version") && echo "VERSION=$VERSION" >> GITEE_PARAMS
+          - node scripts/ci/stage-runtime.mjs --target=linux-x64 --out=dist/release/stage-linux-x64
+          - node scripts/ci/pack-bundle.mjs --stage=dist/release/stage-linux-x64 --base=openlearn-next-${VERSION}-linux-x64 --formats=tar.gz,zip --out=dist/release
+          - ls -lh dist/release
+        artifacts:
+          - name: LINUX_X64_BUNDLE
+            path:
+              - ./dist/release
+        caches:
+          - /root/.local/share/pnpm/store
+        notify: []
+        strategy:
+          retry: '0'
+
+  - stage: mirror
+    displayName: 镜像 GitHub Release 资产
+    strategy: naturally
+    trigger: auto
+    executor: []
+    steps:
+      - step: build@nodejs
+        name: mirror_release
+        displayName: 下载 GitHub Release 并汇总校验和
+        nodeVersion: 24.22.1
+        # build@nodejs 的 artifacts 字段用于「本步骤产出」，不能在同一步里既拉上游又产下游。
+        # 所以 linux-x64 包也从 GitHub Release 拉取（它本就是 GitHub 矩阵构建的产物）；
+        # 上一阶段的本地构建留在 Gitee 制品库里作独立兜底，不参与 Release 附件。
+        commands:
+          - VERSION=$(node -p "require('./package.json').version") && echo "VERSION=$VERSION" >> GITEE_PARAMS
+          - node scripts/ci/fetch-github-release.mjs --owner=${GITHUB_OWNER} --repo=${GITHUB_REPO} --tag=v${VERSION} --out=release-assets --token=${GITHUB_TOKEN} --attempts=12 --interval-ms=15000
+          - node scripts/ci/finalize-release.mjs --assets-dir=release-assets --version=${VERSION} --tag=v${VERSION} --sha=${GITEE_COMMIT}
+          - ls -lh release-assets
+        artifacts:
+          - name: GITEE_RELEASE_ASSETS
+            path:
+              - ./release-assets
+        notify: []
+        strategy:
+          retry: '1'
+
+  - stage: publish
+    displayName: 发布 Gitee Release
+    strategy: naturally
+    trigger: auto
+    executor: []
+    steps:
+      - step: release@gitee
+        name: release_gitee
+        displayName: Gitee Release
+        releaseName: OpenLearn Next v${VERSION}
+        # 正文来自 GitHub Release（fetch 脚本已写到 release-assets/RELEASE_NOTES.md）
+        description: release-assets/RELEASE_NOTES.md
+        tagName: v${VERSION}
+        upstreamArtifact:
+          - GITEE_RELEASE_ASSETS
+        # assertFiles 是静态清单，所以这里只列「每次发布必然存在」的资产。
+        # 若已启用 loong64 自建 runner，在这里追加对应的 tar.gz / zip / deb / rpm 行。
+        assertFiles:
+          - release-assets/SHA256SUMS
+          - release-assets/build-manifest.json
+          - release-assets/RELEASE_NOTES.md
+          - release-assets/openlearn-next-${VERSION}-windows-x64.zip
+          - release-assets/openlearn-next-${VERSION}-windows-x64.tar.gz
+          - release-assets/openlearn-next-${VERSION}-linux-x64.zip
+          - release-assets/openlearn-next-${VERSION}-linux-x64.tar.gz
+          - release-assets/openlearn-next-${VERSION}-linux-x64.deb
+          - release-assets/openlearn-next-${VERSION}-linux-x64.rpm
+          - release-assets/openlearn-next-${VERSION}-linux-arm64.tar.gz
+          - release-assets/openlearn-next-${VERSION}-linux-arm64.deb
+          - release-assets/openlearn-next-${VERSION}-linux-arm64.rpm
+          - release-assets/openlearn-next-${VERSION}-macos-x64.tar.gz
+          - release-assets/openlearn-next-${VERSION}-macos-x64.pkg
+          - release-assets/openlearn-next-${VERSION}-macos-arm64.tar.gz
+          - release-assets/openlearn-next-${VERSION}-macos-arm64.pkg
+          # 平板 / 大屏客户端（GitHub 侧构建）。鸿蒙的 .hap 只在启用自建 runner 时才有，
+          # 属于「可能不存在」的资产，不能进静态 assertFiles —— 否则未启用时发布必失败。
+          - release-assets/openlearn-next-${VERSION}-android-universal.apk
+          - release-assets/openlearn-next-${VERSION}-android-universal.aab
+          - release-assets/openlearn-next-${VERSION}-android-debug.apk
+        prerelease: false
+        allowUpdate: true
+        notify: []
+        strategy:
+          retry: '1'

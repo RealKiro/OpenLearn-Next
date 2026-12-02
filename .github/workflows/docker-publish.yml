@@ -1,0 +1,118 @@
+name: Docker CI & publish
+
+# 两段式：任何触发都先做真实容器冒烟（迁移 + /health + /health/ready），
+# 只有非 PR 事件才推送镜像。PR 不接触任何 registry 凭据。
+#
+# 发布目标：
+#   - GHCR:      ghcr.io/<owner>/<repo>（GITHUB_TOKEN 即可，packages: write）
+#   - Docker Hub: <DOCKERHUB_USERNAME>/openlearn-next（需要 DOCKERHUB_USERNAME / DOCKERHUB_TOKEN secrets）
+#
+# tag（v*）打：0.8.0 / 0.8 / 0 / latest
+# main 推送打：main / sha-<short> / edge（预构建镜像）
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Dockerfile'
+      - 'docker-compose.yml'
+      - 'scripts/docker-entrypoint.sh'
+      - 'scripts/ci/docker-smoke.sh'
+      - 'scripts/ci/docker-publish.sh'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.npmrc'
+      - 'server.ts'
+      - 'migrations/**'
+      - 'packages/core/**'
+      - 'server/routes/health.ts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE_LOCAL: openlearn-next:ci
+
+jobs:
+  rehearse:
+    name: 镜像构建与冒烟测试
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: 构建原生架构镜像
+        run: docker build -t "${{ env.IMAGE_LOCAL }}" .
+
+      - name: 冒烟测试（干净数据卷 + 健康检查）
+        run: bash scripts/ci/docker-smoke.sh "${{ env.IMAGE_LOCAL }}"
+
+      - name: 失败时保留容器日志
+        if: failure()
+        run: docker ps -a --format '{{.Names}}\t{{.Status}}'
+
+  publish:
+    name: 推送 GHCR / Docker Hub 多架构镜像
+    needs: rehearse
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GHCR_USER: ${{ github.actor }}
+      GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # amd64 runner 上构建 arm64 需要 binfmt；buildx 的 GHA 缓存需要 docker-container driver。
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker-container
+
+      - name: 解析版本与发布模式
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            MODE=tag
+          else
+            MODE=main
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "RELEASE_MODE=$MODE" >> "$GITHUB_ENV"
+
+      - name: 构建并推送
+        shell: bash
+        run: |
+          bash scripts/ci/docker-publish.sh
+
+      - name: 验证 manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ env.RELEASE_MODE }}" = "tag" ]; then
+            INSPECT_TAG="${{ env.VERSION }}"
+          else
+            INSPECT_TAG=main
+          fi
+          if [ -n "${DOCKERHUB_USERNAME}" ]; then
+            docker buildx imagetools inspect "docker.io/${DOCKERHUB_USERNAME}/openlearn-next:${INSPECT_TAG}"
+          else
+            docker buildx imagetools inspect "ghcr.io/${GITHUB_REPOSITORY,,}:${INSPECT_TAG}"
+          fi

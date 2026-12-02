@@ -1,0 +1,74 @@
+# Gitee Go · Docker 镜像发布流水线
+#
+# 与 GitHub Actions 的分工：
+#   GitHub 的 docker-publish.yml 负责真实容器冒烟 + linux/amd64,linux/arm64 多架构
+#   manifest（GHCR + Docker Hub）；本流水线用 Gitee Go 的 build@docker 插件在国内
+#   网络下把同一份 Dockerfile 再构建/推送一次，保证两个平台的镜像 tag 同源。
+#   build@docker 是「构建即推送」语义，没有单独 build-only；冒烟门禁在 GitHub 侧。
+#
+# 一次性配置（Gitee Go → 该仓库流水线 → 设置 → 全局参数）：
+#   DOCKERHUB_USERNAME / DOCKERHUB_TOKEN   Docker Hub 账号与访问令牌
+#   GHCR_USER / GHCR_TOKEN                GHCR 用户名与具备 packages:write 的 token
+#   GHCR_REPO                             ghcr.io 下的完整仓库名（小写），如 aymwoo/openlearn-next-v2
+version: '1.0'
+name: openlearn-docker-publish
+displayName: Docker 镜像发布（Gitee）
+
+triggers:
+  push:
+    branches:
+      precise:
+        - main
+    tags:
+      prefix:
+        - v
+
+stages:
+  - stage: prepare
+    displayName: 解析版本
+    strategy: naturally
+    trigger: auto
+    executor: []
+    steps:
+      - step: build@nodejs
+        name: prepare_version
+        displayName: VERSION 参数
+        nodeVersion: 24.22.1
+        commands:
+          - VERSION=$(node -p "require('./package.json').version") && echo "VERSION=$VERSION" >> GITEE_PARAMS
+        notify: []
+        strategy:
+          retry: '0'
+
+  - stage: images
+    displayName: 构建与推送镜像
+    strategy: naturally
+    trigger: auto
+    executor: []
+    steps:
+      - step: build@docker
+        name: docker_dockerhub
+        displayName: Docker Hub 镜像
+        repository: docker.io
+        username: ${DOCKERHUB_USERNAME}
+        password: ${DOCKERHUB_TOKEN}
+        tag: ${DOCKERHUB_USERNAME}/openlearn-next:v${VERSION}-gitee
+        dockerfile: ./Dockerfile
+        isCache: false
+        notify: []
+        strategy:
+          retry: '1'
+
+      - step: build@docker
+        name: docker_ghcr
+        displayName: GHCR 镜像
+        repository: ghcr.io
+        username: ${GHCR_USER}
+        password: ${GHCR_TOKEN}
+        tag: ${GHCR_REPO}:v${VERSION}-gitee
+        dockerfile: ./Dockerfile
+        isCache: false
+        dependsOn: docker_dockerhub
+        notify: []
+        strategy:
+          retry: '1'

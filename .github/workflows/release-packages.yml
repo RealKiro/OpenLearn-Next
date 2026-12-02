@@ -1,0 +1,555 @@
+name: Release packages
+
+# 多平台运行包 / 安装包的唯一事实源。
+#
+# 为什么 Gitee 侧不交叉编译：better-sqlite3 是原生模块，.node 二进制绑定
+# 「平台 + 架构 + Node ABI」。Windows / macOS 包只能在对应 runner 上构建，
+# Linux arm64（鲲鹏/飞腾）用 GitHub 托管的 arm64 runner，loong64（龙芯）需要
+# 自建 runner。Gitee Go 流水线负责国内可达的 Release 镜像与 Linux 自有构建。
+#
+# 触发：推送 v* tag 即发布；也可手动指定已存在的 tag 重发（资产 --clobber）。
+# 前置：仓库 Settings → Actions → General → Workflow permissions 需允许读写。
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的 tag（形如 v0.8.0，必须已存在）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-packages-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '24'
+  PNPM_VERSION: '10.33.4'
+
+jobs:
+  verify:
+    name: 发布前门禁（typecheck / test / build / 版本一致性）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      # 跑在装依赖之前：移动端工程的问题与 npm 依赖无关，早失败早定位。
+      - name: 校验移动端工程
+        run: node scripts/ci/check-mobile.mjs
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build plugin SDK
+        run: node scripts/build-plugin-sdk.mjs
+
+      - name: Type check
+        run: pnpm lint
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Build distributable
+        run: pnpm build
+
+      # 版本/tag/CHANGELOG 三者必须同频：否则 Release 名为 v0.8.1，包内却是 0.8.0。
+      - name: Assert release inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="${{ inputs.tag || github.ref_name }}"
+          echo "package.json version=$VERSION, tag=$TAG"
+          test "$TAG" = "v$VERSION" || { echo "tag 与 package.json 版本不一致" >&2; exit 1; }
+          grep -q "^## \[${VERSION}\]" CHANGELOG.md || { echo "CHANGELOG 缺少 [$VERSION] 段" >&2; exit 1; }
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+  build:
+    name: 构建 ${{ matrix.id }}
+    needs: verify
+    runs-on: ${{ fromJSON(matrix.runsOn) }}
+    timeout-minutes: 60
+    env:
+      # package.json#build 末尾用了 `cp`（Unix 命令）。Windows 上 pnpm 默认用 cmd.exe
+      # 执行 lifecycle script，会把 cp 当成未知命令；统一改用 Git Bash。
+      npm_config_script_shell: bash
+    # 龙芯 runner 是自建资源；未登记时不应卡住其它平台的发布。
+    continue-on-error: ${{ matrix.id == 'linux-loong64' }}
+    if: ${{ matrix.id != 'linux-loong64' || vars.ENABLE_LOONG64_RUNNER == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: windows-x64
+            runsOn: '["windows-latest"]'
+          - id: linux-x64
+            runsOn: '["ubuntu-24.04"]'
+          - id: linux-arm64
+            runsOn: '["ubuntu-24.04-arm"]'
+          - id: linux-loong64
+            runsOn: '["self-hosted", "linux", "loong64"]'
+          - id: macos-x64
+            runsOn: '["macos-15-intel"]'
+          - id: macos-arm64
+            runsOn: '["macos-15"]'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      # setup-node 不发布 loong64 官方二进制：该 runner 必须自带受支持的 Node 版本。
+      - uses: actions/setup-node@v7
+        if: ${{ matrix.id != 'linux-loong64' }}
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: 解析版本
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        shell: bash
+        run: pnpm install --frozen-lockfile
+
+      - name: Build distributable
+        shell: bash
+        run: pnpm build
+
+      # pnpm deploy 会把 workspace SDK 与生产依赖物化成扁平 node_modules，
+      # stage 脚本随后塞入当前 runner 的 Node 二进制并写启动器。
+      - name: Stage self-contained runtime
+        shell: bash
+        run: node scripts/ci/stage-runtime.mjs --target=${{ matrix.id }} --out=dist/release/stage-${{ matrix.id }}
+
+      - name: Pack runtime archives
+        shell: bash
+        run: |
+          node scripts/ci/pack-bundle.mjs \
+            --stage=dist/release/stage-${{ matrix.id }} \
+            --base=openlearn-next-${{ env.VERSION }}-${{ matrix.id }} \
+            --formats=tar.gz,zip \
+            --out=dist/release
+
+      # 未签名的 .pkg：macOS 用户仍需右键打开 / 手动信任。签名需要 Developer ID
+      # 证书，属于发布者侧的密钥资产，不在开源 CI 里内置。
+      - name: Build unsigned macOS installer
+        if: ${{ startsWith(matrix.id, 'macos-') }}
+        shell: bash
+        run: |
+          pkgbuild \
+            --root "dist/release/stage-${{ matrix.id }}" \
+            --identifier "com.openlearn.next.${{ matrix.id }}" \
+            --version "${{ env.VERSION }}" \
+            --install-location "/Applications/OpenLearn-Next" \
+            "dist/release/openlearn-next-${{ env.VERSION }}-${{ matrix.id }}.pkg"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-${{ matrix.id }}
+          path: dist/release/openlearn-next-*-${{ matrix.id }}.*
+          if-no-files-found: error
+          retention-days: 7
+
+  linux-packages:
+    name: 构建 Linux / 信创安装包（deb + rpm）
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: 解析版本
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: pkg-linux-*
+          merge-multiple: true
+          path: dist/release
+
+      # nFPM 是纯 Go 程序，可在 x86_64 上给 arm64/loong64 目标打包；
+      # 输入是各架构 runner 已构建好的运行目录（从 tar.gz 还原）。
+      - name: 安装 nFPM
+        shell: bash
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: 生成 deb / rpm
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in linux-x64 linux-arm64 linux-loong64; do
+            archive="dist/release/openlearn-next-${{ env.VERSION }}-${target}.tar.gz"
+            [ -f "$archive" ] || { echo "跳过 $target（无对应运行包）"; continue; }
+            mkdir -p "dist/release/stage-${target}"
+            tar -xzf "$archive" -C "dist/release/stage-${target}"
+            node scripts/ci/nfpm-config.mjs \
+              --target="$target" \
+              --version="${{ env.VERSION }}" \
+              --stage="dist/release/stage-${target}" \
+              --out="dist/release/nfpm-${target}.yaml"
+            for packager in deb rpm; do
+              nfpm package \
+                --config "dist/release/nfpm-${target}.yaml" \
+                --packager "$packager" \
+                --target "dist/release/openlearn-next-${{ env.VERSION }}-${target}.${packager}"
+            done
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-linux-packages
+          path: dist/release/openlearn-next-*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-linux-rpms
+          path: dist/release/openlearn-next-*.rpm
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    name: 构建 Android 安装包（APK / AAB）
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GRADLE_VERSION: '8.9'
+      # 留空 = 首启进「设置服务器」页（每校自己填）；校园网统一部署时在
+      # 仓库 Variables 里设 MOBILE_SERVER_URL，包内就会预置成学校域名。
+      MOBILE_SERVER_URL: ${{ vars.MOBILE_SERVER_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      # AGP 8.7 要求 JDK 17；runner 默认可能就是 17，但显式钉住避免镜像漂移。
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 解析版本
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          CORE=${VERSION%%-*}
+          IFS=. read -r MAJOR MINOR PATCH <<< "$CORE"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$((MAJOR*10000+MINOR*100+PATCH))" >> "$GITHUB_ENV"
+
+      # 不用 gradle wrapper：wrapper jar 是二进制，仓库里不放；也不用第三方 action，
+      # 直接下官方发行包并缓存到 $HOME（/opt 在托管 runner 上不可写，缓存会失败）。
+      - name: 缓存 Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle-dist
+            ~/.gradle/caches
+          key: gradle-${{ env.GRADLE_VERSION }}-${{ hashFiles('mobile/android/**/*.kts', 'mobile/android/gradle.properties') }}
+          restore-keys: gradle-${{ env.GRADLE_VERSION }}-
+
+      - name: 安装 Gradle
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIST="$HOME/.gradle-dist/gradle-${GRADLE_VERSION}"
+          if [ -x "$DIST/bin/gradle" ]; then
+            echo "命中缓存：Gradle ${GRADLE_VERSION}"
+          else
+            curl -fsSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip"
+            mkdir -p "$HOME/.gradle-dist"
+            unzip -q -o /tmp/gradle.zip -d "$HOME/.gradle-dist"
+          fi
+          echo "$DIST/bin" >> "$GITHUB_PATH"
+          # 不要用 `gradle --version | head`：pipefail 下 head 提前关闭管道会让
+          # gradle 以 141 退出，整个步骤变红。
+          "$DIST/bin/gradle" --version > /tmp/gradle-version.txt
+          head -n 5 /tmp/gradle-version.txt
+
+      - name: 校验 Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ANDROID_HOME:?未设置 ANDROID_HOME，GitHub 托管 runner 镜像应自带 Android SDK}"
+          test -d "$ANDROID_HOME/platforms" || { echo "Android SDK 不完整：$ANDROID_HOME"; exit 1; }
+          echo "platforms:" && ls "$ANDROID_HOME/platforms"
+
+      - name: 注入版本与默认服务器地址
+        shell: bash
+        run: |
+          node scripts/ci/inject-mobile-config.mjs \
+            --version="$VERSION" \
+            --server-url="${MOBILE_SERVER_URL}"
+
+      # 没有签名密钥时仍产出可安装的 debug 包（课堂临时使用/内部验证），
+      # release 包则为 unsigned，仅在提供 Secrets 后才可用于正式分发。
+      - name: 准备签名密钥
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_B64}" ]; then
+            echo "::notice::未提供 ANDROID_KEYSTORE_BASE64，release 产物为 unsigned，可安装的是 debug 包"
+            exit 0
+          fi
+          mkdir -p mobile/android/signing
+          printf '%s' "$KEYSTORE_B64" | base64 -d > mobile/android/signing/release.jks
+          test -s mobile/android/signing/release.jks || { echo "密钥文件解码后为空"; exit 1; }
+          echo "ANDROID_KEYSTORE_PATH=$PWD/mobile/android/signing/release.jks" >> "$GITHUB_ENV"
+
+      - name: 构建 APK / AAB
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --console=plain -p mobile/android \
+            -PappVersion="$VERSION" \
+            -PserverUrl="${MOBILE_SERVER_URL}" \
+            -PversionCodeOverride="$VERSION_CODE" \
+            assembleRelease bundleRelease assembleDebug
+
+      - name: 归档产物
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release
+          shopt -s nullglob
+          APK_DIR=mobile/android/app/build/outputs/apk
+          BUNDLE_DIR=mobile/android/app/build/outputs/bundle
+          # 用数组而不是 `ls | head`：pipefail 下 head 提前关管道会让 ls 以 141 退出。
+          release_apks=("$APK_DIR"/release/*.apk)
+          bundles=("$BUNDLE_DIR"/release/*.aab)
+          test ${#release_apks[@]} -gt 0 || { echo "没有 release APK"; exit 1; }
+          test ${#bundles[@]} -gt 0 || { echo "没有 AAB"; exit 1; }
+          cp "${release_apks[0]}" "dist/release/openlearn-next-${VERSION}-android-universal.apk"
+          cp "$APK_DIR"/debug/app-debug.apk "dist/release/openlearn-next-${VERSION}-android-debug.apk"
+          cp "${bundles[0]}" "dist/release/openlearn-next-${VERSION}-android-universal.aab"
+          ls -lh dist/release
+
+      # 光「构建成功」不够：包名、minSdk、签名的实际值必须核对，
+      # 否则可能出现「装不上」或「装上了但连的是旧地址」这类线上才发现的问题。
+      - name: 校验 APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
+          echo "build-tools: $BUILD_TOOLS"
+          APK="dist/release/openlearn-next-${VERSION}-android-universal.apk"
+          "$BUILD_TOOLS/aapt2" dump badging "$APK" | grep -E "^package:|^sdkVersion:|^targetSdkVersion:|^application-label:" || true
+          grep -q "package: name='com.openlearn.next'" <("$BUILD_TOOLS/aapt2" dump badging "$APK")
+          # release 包可能是 unsigned（未配置密钥时的预期结果），debug 包一定已签名。
+          if ! "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" > /tmp/apk-certs.txt 2>&1; then
+            echo "::notice::release APK 未签名（未配置 ANDROID_KEYSTORE_BASE64 时的预期结果）"
+          else
+            head -n 3 /tmp/apk-certs.txt
+          fi
+          "$BUILD_TOOLS/apksigner" verify "dist/release/openlearn-next-${VERSION}-android-debug.apk"
+          echo "debug APK 签名校验通过"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-android
+          path: dist/release/openlearn-next-*-android-*
+          if-no-files-found: error
+          retention-days: 7
+
+  harmony:
+    name: 构建鸿蒙安装包（.hap）
+    needs: verify
+    # HarmonyOS SDK 与 hvigor 不在 GitHub 托管镜像里（也没有可离线安装的公开分发），
+    # 只能跑在装了 DevEco 命令行工具的自建 runner 上。
+    # 仓库 Variables 设 ENABLE_HARMONY_RUNNER=true 且注册带
+    # self-hosted / linux / harmonyos 标签的 runner 后才会执行。
+    if: ${{ vars.ENABLE_HARMONY_RUNNER == 'true' }}
+    runs-on: ['self-hosted', 'linux', 'harmonyos']
+    timeout-minutes: 45
+    # 鸿蒙构建环境差异大（SDK 版本、ohpm 源），失败不应连带阻塞桌面端发版。
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: 解析版本
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          CORE=${VERSION%%-*}
+          IFS=. read -r MAJOR MINOR PATCH <<< "$CORE"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: 注入版本与默认服务器地址
+        shell: bash
+        run: |
+          node scripts/ci/inject-mobile-config.mjs \
+            --version="$VERSION" \
+            --server-url="${{ vars.MOBILE_SERVER_URL }}"
+
+      - name: 准备签名材料
+        shell: bash
+        env:
+          HARMONY_KEYSTORE_BASE64: ${{ secrets.HARMONY_KEYSTORE_BASE64 }}
+          HARMONY_CERT_BASE64: ${{ secrets.HARMONY_CERT_BASE64 }}
+          HARMONY_PROFILE_BASE64: ${{ secrets.HARMONY_PROFILE_BASE64 }}
+          HARMONY_KEYSTORE_PASSWORD: ${{ secrets.HARMONY_KEYSTORE_PASSWORD }}
+          HARMONY_KEY_ALIAS: ${{ secrets.HARMONY_KEY_ALIAS }}
+          HARMONY_KEY_PASSWORD: ${{ secrets.HARMONY_KEY_PASSWORD }}
+        run: node scripts/ci/prepare-harmony-signing.mjs
+
+      - name: 构建 HAP / APP
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 自建 runner 上 hvigorw 可能在 PATH，也可能在 DevEco 安装目录里。
+          HVIGOR=""
+          for candidate in hvigorw \
+            "$DEVECO_SDK_HOME/../hvigor/bin/hvigorw" \
+            "$HOME/command-line-tools/bin/hvigorw" \
+            "/opt/harmony/hvigor/bin/hvigorw"; do
+            if command -v "$candidate" >/dev/null 2>&1; then HVIGOR="$candidate"; break; fi
+            if [ -x "$candidate" ]; then HVIGOR="$candidate"; break; fi
+          done
+          if [ -z "$HVIGOR" ]; then
+            echo "::error::runner 上找不到 hvigorw，请安装 DevEco 命令行工具并加入 PATH"
+            exit 1
+          fi
+          echo "使用 $HVIGOR"
+          cd mobile/harmony
+          "$HVIGOR" --mode module -p product=default -p buildMode=release assembleHap --no-daemon
+          "$HVIGOR" --mode module -p product=default -p buildMode=release assembleApp --no-daemon || \
+            echo "::notice::assembleApp 失败（通常是缺少发布 profile），仅保留 .hap"
+
+      - name: 归档产物
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release
+          # -print -quit 让 find 命中即退出，避免 `| head` 在 pipefail 下把步骤弄红。
+          HAP=$(find mobile/harmony/entry/build -name '*-signed.hap' -print -quit)
+          if [ -z "$HAP" ]; then
+            HAP=$(find mobile/harmony/entry/build -name '*.hap' -print -quit)
+            echo "::warning::只找到未签名 HAP，无法直接安装：$HAP"
+          fi
+          test -n "$HAP" || { echo "没有找到 .hap 产物"; exit 1; }
+          cp "$HAP" "dist/release/openlearn-next-${VERSION}-harmony-default.hap"
+          APP=$(find mobile/harmony -name '*.app' -path '*outputs*' -print -quit || true)
+          if [ -n "$APP" ]; then
+            cp "$APP" "dist/release/openlearn-next-${VERSION}-harmony-default.app"
+          fi
+          ls -lh dist/release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-harmony
+          path: dist/release/openlearn-next-*-harmony-*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: 发布 GitHub Release
+    needs: [verify, build, linux-packages, android, harmony]
+    if: >-
+      always() &&
+      needs.verify.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs.linux-packages.result == 'success' &&
+      needs.android.result == 'success' &&
+      (needs.harmony.result == 'success' || needs.harmony.result == 'skipped')
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: 解析版本
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "TAG=v$VERSION" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: pkg-*
+          merge-multiple: true
+          path: dist/release
+
+      - name: 汇总校验和与发布说明
+        shell: bash
+        run: |
+          node scripts/ci/finalize-release.mjs \
+            --assets-dir=dist/release \
+            --version="${{ env.VERSION }}" \
+            --tag="${{ env.TAG }}" \
+            --sha="${{ github.sha }}" \
+            --overwrite-notes=true
+
+      - name: 创建或更新 Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(
+            dist/release/openlearn-next-*
+            dist/release/SHA256SUMS
+            dist/release/build-manifest.json
+            dist/release/RELEASE_NOTES.md
+          )
+          if gh release view "${{ env.TAG }}" >/dev/null 2>&1; then
+            gh release upload "${{ env.TAG }}" "${files[@]}" --clobber
+          else
+            gh release create "${{ env.TAG }}" "${files[@]}" \
+              --title "OpenLearn Next ${{ env.VERSION }}" \
+              --notes-file dist/release/RELEASE_NOTES.md \
+              --verify-tag
+          fi
+
+      - name: Release 摘要
+        shell: bash
+        run: |
+          echo '## Release assets' >> "$GITHUB_STEP_SUMMARY"
+          gh release view "${{ env.TAG }}" --json assets --jq '.assets[].name' >> "$GITHUB_STEP_SUMMARY"
