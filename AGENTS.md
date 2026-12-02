@@ -29,6 +29,29 @@
 └── storage/               # Runtime file storage (courseware uploads)
 ```
 
+## Tech Stack & Runtime Architecture
+
+- **Frontend**: React 19, Vite, Tailwind CSS 4, Zustand stores in `src/store/`, TypeScript
+- **Backend**: Express 4, better-sqlite3, Socket.IO; `tsx` in dev, esbuild bundling `server.ts` → `dist/server.cjs` in production
+- **AI**: OpenAI-compatible providers configured in the admin UI with encrypted credentials — no static API-key environment variables
+
+The kernel (`kernelContainer`, a global singleton in `packages/core/`) assembles seven subsystems:
+
+1. **EventBus** — pub/sub; every event is persisted to the `events` audit table
+2. **CommandBus** — handler registration plus an execution pipeline with capability and high-risk-approval interceptors
+3. **ActionRegistry** — the tools exposed to the AI agent (`commandType` + `description` + `inputSchema`)
+4. **CapabilityGuard** — string capabilities such as `lesson:write` / `management:read`
+5. **WorkerRuntime / PluginHost** — Worker Thread isolation + ESM dynamic import; plugins reach the kernel through a wrapper
+6. **ProcessManager** — background processes and scheduled jobs
+7. **BackupManager** — SQLite online hot backup, integrity pre-check and safe restore
+
+AI agent loop: `POST /api/agent/chat` → provider call → `functionCall` → CommandBus action → result back to the model, at most 5 rounds.
+
+Auth & data:
+
+- Cookie session (`edu_os_token`); roles `student` / `teacher` / `administrator`; middleware at `server/middleware/auth.ts`. Admin sessions bypass high-risk approval when calling AI tools.
+- SQLite lives at `packages/core/db/educational_os.db` (30+ tables). Backup / restore CLIs: `pnpm exec tsx scripts/backup-db.ts` and `scripts/restore-db.ts`.
+
 ## Build, Test, and Development Commands
 
 | Command            | Purpose                                                    |
@@ -140,11 +163,10 @@ All AI coding agents (including Antigravity, CodeBuddy, Cursor, Claude Code, Cop
 在发起 PR 或推送代码前，AI Agent 必须在本地按顺序完整运行并通过以下质量门禁，**严禁带错提交**：
 
 1. **代码格式**：`pnpm format:check`（Prettier 格式化检查，必要时运行 `pnpm format`）；
-2. **类型检查**：`pnpm lint`（`tsc --noEmit` 基础类型检查）；
-3. **严格类型检查**：`pnpm lint:strict`（严苛模式类型检查）；
-4. **Lint 预算守卫**：`node scripts/check-lint-budget.mjs`（ESLint 告警数严禁超出预算基线）；
-5. **单元与集成测试**：`pnpm test`（Vitest 测试套件必须全绿通过）；
-6. **文档与代码一致性（若修改了文档）**：`bash scripts/build-docs.sh`（Sphinx 严格构建，禁止任何警告）及 `bash audit-tools/run.sh`（一致性审计）。
+2. **类型检查**：`pnpm lint`（`tsc --noEmit`；`tsconfig.json` 已开启 `strict` / `noImplicitAny` / `strictNullChecks`，无需再跑 `lint:strict` —— 它与 `lint` 等价，仅 CI 侧保留）；
+3. **Lint 预算守卫**：`node scripts/check-lint-budget.mjs`（ESLint 告警数严禁超出预算基线）；
+4. **单元与集成测试**：`pnpm test`（Vitest 测试套件必须全绿通过）；
+5. **文档与代码一致性（若修改了文档）**：`bash scripts/build-docs.sh`（Sphinx 严格构建，禁止任何警告）及 `bash audit-tools/run.sh`（一致性审计）。
 
 ### 4. 人类授权合并与闭环守卫 (Human-Authorized Merge & Close)
 
@@ -177,7 +199,7 @@ Copy `.env.example` to `.env`. AI features are configured via **AI Providers** i
 
 ## Plugin Development
 
-See [docs/tutorials/plugin-development-tutorial.md](docs/tutorials/plugin-development-tutorial.md) for the full guide. Plugins are ESM modules registered via the `@openlearn/plugin-sdk` types. Use the mock context from `@openlearn/plugin-test-kit` for isolated testing.
+See [docs/tutorials/plugin-development-tutorial.md](docs/tutorials/plugin-development-tutorial.md) for the full guide. Plugins are ESM modules registered via the `@openlearn/plugin-sdk` types. Use the mock context from `@openlearn/plugin-test-kit` for isolated testing. Installed plugin source lives at `plugins/{uuid}/index.js` with metadata in the SQLite `plugins` table; registrations made during `activate` are cleaned up automatically by ResourceTracker on `deactivate`.
 
 Documentation map (read the one that matches your goal; the whole tree is published at https://openlearn-next-v2.readthedocs.io/zh-cn/latest/):
 
@@ -197,7 +219,7 @@ Documentation map (read the one that matches your goal; the whole tree is publis
 - Install with Corepack pnpm `10.33.4` and `pnpm install --frozen-lockfile`. This is a pnpm workspace; `npm install` builds a second tree and skips the `better-sqlite3` build allow-list. Node 24 and `build-essential` are enough to compile that native module.
 - `pnpm dev` listens on port 9000 (`GET /health`, `GET /health/ready`). The Cloud Agent start script points `OPENLEARN_DATA_DIR`, `OPENLEARN_DB_PATH`, `LOG_DIR`, and `BACKUP_DIR` at `$HOME/openlearn-data` so the dev database and `storage/encryption-key` stay outside the checkout. Vitest sets its own `ENCRYPTION_KEY`; a key file left in the repo `storage/` directory fails the suite with `EncryptionKeyMismatchError`.
 - Seed usernames are `admin` and `teacher`, and their initial password equals the username (`must_change_password = 1`), so the login page can show a first-run hint from `GET /api/auth/seed-status` (public, read-only, reports only whether the default password is still active). With `OPENLEARN_SEED_PASSWORD_MODE=random` the generated password is written once to `$HOME/openlearn-data/storage/bootstrap-credentials.txt` instead. Staff login uses `entrance: "teacher"`. The first session must `POST /api/auth/change-password` (at least 8 characters, letters and numbers, different from the username) before other writes are accepted. Do not set `PLAYWRIGHT_TEST` outside Playwright.
-- AI provider API keys are configured in the admin UI and are not required to boot, log in, manage classes, or run `pnpm lint`, `pnpm lint:strict`, and `pnpm test`.
+- AI provider API keys are configured in the admin UI and are not required to boot, log in, manage classes, or run `pnpm lint` and `pnpm test`.
 
 ## Security & Architecture Constraints
 

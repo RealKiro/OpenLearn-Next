@@ -17,7 +17,7 @@ Closes: https://gitee.com/aymwoo/openlearn-next/issues/<issue-id>
 <!-- 列出实际执行并通过的验证项；UI 变更必须附截图或录屏证据。 -->
 
 - [ ] `pnpm format:check`
-- [ ] `pnpm lint` / `pnpm lint:strict`
+- [ ] `pnpm lint`（CI 另跑等价的 `lint:strict`，本地无需重复）
 - [ ] `node scripts/check-lint-budget.mjs`
 - [ ] `pnpm test`
 - [ ] （涉及文档时）`bash scripts/build-docs.sh` + `bash audit-tools/run.sh`
