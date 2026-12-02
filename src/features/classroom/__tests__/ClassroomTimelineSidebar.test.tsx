@@ -3,12 +3,24 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { ClassroomTimelineSidebar, stripHtml, type TimelineSegmentItem } from '../ClassroomTimelineSidebar';
 import type { WhiteboardPageItem } from '../../whiteboard/InteractiveWhiteboard';
+import type { StudentProgressType } from '../../../types/app';
 import { setModePacksEnabledForTests } from '../mode-pack/flags';
 
 // Mock ExtensionPointRenderer to avoid complex plugin-host dependencies
 vi.mock('../../../plugin-host/extension-point-renderer', () => ({
-  ExtensionPointRenderer: (props: { slot: string }) => (
-    <div data-testid="extension-point-renderer" data-slot={props.slot} />
+  ExtensionPointRenderer: (props: {
+    slot: string;
+    slotProps?: { segmentProgress?: { completed: number; total: number; percent: number } | null };
+  }) => (
+    <div
+      data-testid="extension-point-renderer"
+      data-slot={props.slot}
+      data-segment-progress={
+        props.slotProps?.segmentProgress
+          ? `${props.slotProps.segmentProgress.completed}/${props.slotProps.segmentProgress.total}`
+          : ''
+      }
+    />
   ),
 }));
 
@@ -189,6 +201,25 @@ describe('ClassroomTimelineSidebar', () => {
 
     fireEvent.click(pageActionSlots[0]);
     expect(onSelectPage).not.toHaveBeenCalled();
+  });
+
+  it('页行按所在环节注入班级完成度（segmentProgress）', () => {
+    const progress = [
+      { student_id: 's1', lesson_id: 'lesson-101', completed_segments: '["seg-1"]' },
+      { student_id: 's2', lesson_id: 'lesson-101', completed_segments: '["seg-1","seg-2"]' },
+      { student_id: 's3', lesson_id: 'lesson-101', completed_segments: '[]' },
+      // 脏数据不应把整块面板炸掉
+      { student_id: 's4', lesson_id: 'lesson-101', completed_segments: 'not-json' },
+    ] as unknown as StudentProgressType[];
+
+    render(<ClassroomTimelineSidebar {...defaultProps} liveClassStudentProgress={progress} />);
+
+    const pageActionSlots = screen
+      .getAllByTestId('extension-point-renderer')
+      .filter((el) => el.getAttribute('data-slot') === 'classroom.outline.page_action');
+    // seg-1 展开且只有一页：4 人里 2 人已完成该环节
+    expect(pageActionSlots).toHaveLength(1);
+    expect(pageActionSlots[0].getAttribute('data-segment-progress')).toBe('2/4');
   });
 
   it('学案环节展开时列出课时活动，并为每行渲染 classroom.outline.activity_action', async () => {

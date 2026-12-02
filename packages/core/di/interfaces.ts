@@ -922,6 +922,127 @@ export const IXueanActivityProgressServiceToken = new Token<IXueanActivityProgre
   '@openlearn/core:IXueanActivityProgressService',
 );
 
+/** 课节级进度只读视图（教师/管理员视角，逐生一行）。 */
+export interface LessonProgressView {
+  studentId: string;
+  lessonId: string;
+  /** 学生自报展示值 */
+  progressPercent: number;
+  completed: boolean;
+  /** 是否为教师验证值 */
+  verified: boolean;
+  verifiedProgressPercent: number | null;
+  lastActivityAt: number | null;
+  /** 行版本号：插件据此做 `sinceRevision` 增量对账 */
+  revision: number;
+}
+
+/** 学案活动进度只读视图（教师/管理员视角，逐生一行）。 */
+export interface ActivityProgressView {
+  /** `xuean:<activityId>`，与 activity-contract 的命名空间一致 */
+  activityId: string;
+  lessonId: string;
+  studentId: string;
+  status: string;
+  progressPercent: number;
+  verified: boolean;
+  score: number | null;
+  gradedAt: number | null;
+  lastActivityAt: number | null;
+  revision: number;
+}
+
+/**
+ * attempt 聚合只读视图（P5，逐生一行）。
+ *
+ * 契约 §5.4 的「聚合量 + 最新一次」：不返回 `state_json` / 答题正文，
+ * 需要内容请走 `courseware_attempt` 的既有成绩入口。
+ *
+ * **口径：`learning_surface_attempts` 为权威，`courseware_attempt` 只补 legacy。**
+ * 已用 `courseware_attempt_id`（迁移 085）关联到 Surface 的课件作答不重复计数，
+ * 也不再参与「最新一次」竞选——否则同一份作答会被两张表各算一次，
+ * 并被课件侧的 `finished_at` 顶掉 Surface 的权威时刻。
+ */
+export interface AttemptProgressView {
+  lessonId: string;
+  studentId: string;
+  /**
+   * **legacy** 课件 attempt 次数（`courseware_attempt`）：只算没关联到 Surface 的历史作答，
+   * 并排除 teacher / guest 等哨兵身份。
+   */
+  coursewareAttempts: number;
+  /** Surface attempt 次数（`learning_surface_attempts`，排除 `is_preview = 1`）—— 权威计数 */
+  surfaceAttempts: number;
+  /** 两表合计次数（两集合互斥，不会重复计同一次作答） */
+  totalAttempts: number;
+  /** 最新一次来自哪张表；两表都没有记录时为 null */
+  latestSource: 'courseware' | 'learning_surface' | null;
+  /** 最新一次的 attempt id（插件可据此跳详情，不含作答内容） */
+  latestAttemptId: string | null;
+  /** 最新一次的状态 */
+  latestStatus: string | null;
+  /** 最新一次的得分（Surface 侧 `COALESCE(score, auto_score)`；legacy 课件侧无分为 null） */
+  latestScore: number | null;
+  /** 最新一次的满分（同上） */
+  latestMaxScore: number | null;
+  /** 最新一次的发生时刻（毫秒） */
+  latestAt: number | null;
+  /** 历史最高分（Surface 权威分 ∪ legacy 课件分取大者；均未评分为 null） */
+  bestScore: number | null;
+}
+
+/** 学生本人的进度汇总视图。 */
+export interface MyProgressView {
+  lessonId: string;
+  progressPercent: number;
+  completed: boolean;
+  activities: Array<{
+    activityId: string;
+    status: string;
+    progressPercent: number;
+    verified: boolean;
+    score: number | null;
+  }>;
+}
+
+/**
+ * 进度只读服务（P2）。
+ *
+ * 契约见 `docs/architecture/progress-plugin-extension-contract.md` §5：
+ * `list*` 面向教师/管理员（逐生明细），`getMyProgress` 面向任意登录角色（本人）。
+ * `viewer` 一律由宿主从会话派生，插件不得传 `studentId`。
+ * 门禁：`list*` 需 manifest 声明 `progress:read`；`getMyProgress` 学生上下文免声明。
+ */
+export interface IProgressReadService {
+  /** 教师/管理员：课节下逐生进度（与教师端面板同一口径） */
+  listLessonProgress(input: {
+    lessonId: string;
+    classId?: string | null;
+    /** 只返回该版本之后变化的行，用于事件后的增量对账 */
+    sinceRevision?: number;
+  }): Promise<LessonProgressView[]>;
+
+  /** 教师/管理员：某活动的活动级明细 */
+  listActivityProgress(input: {
+    lessonId: string;
+    activityId: string;
+    classId?: string | null;
+    sinceRevision?: number;
+  }): Promise<ActivityProgressView[]>;
+
+  /** 任意登录角色：本人进度（学生上下文只允许此方法） */
+  getMyProgress(input: { lessonId: string }): Promise<MyProgressView>;
+
+  /**
+   * 教师/管理员：某课节的 attempt 聚合（逐生一行，含「聚合量 + 最新一次」）。
+   * 预览一律排除（`is_preview = 1`、课件侧的 teacher / guest 占位身份）；
+   * attempt 表没有 `revision` 列，因此不提供 `sinceRevision` 增量。
+   */
+  listLessonAttempts(input: { lessonId: string; classId?: string | null }): Promise<AttemptProgressView[]>;
+}
+
+export const IProgressReadServiceToken = new Token<IProgressReadService>('@openlearn/core:IProgressReadService');
+
 /** 课堂会话报告摘要（不含原始消息 / 学生个人明细）。 */
 export interface ClassroomReportSessionSummary {
   sessionId: string;
@@ -1539,6 +1660,7 @@ export const PLUGIN_RESOLVABLE_TOKENS = [
   IClassroomMessageServiceToken,
   IAssignmentSubmissionServiceToken,
   IXueanActivityProgressServiceToken,
+  IProgressReadServiceToken,
   ILessonReportServiceToken,
   IClassroomSelfMessageServiceToken,
   ISubmissionRegistryToken,

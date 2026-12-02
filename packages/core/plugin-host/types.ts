@@ -21,6 +21,7 @@ import type {
   IPointsLedgerService,
   IAssignmentSubmissionService,
   IXueanActivityProgressService,
+  IProgressReadService,
   ILessonReportService,
   IClassroomSelfMessageService,
 } from '../di/interfaces.js';
@@ -274,6 +275,12 @@ export interface PluginContext {
      * 仅 inline 模式注入；worker / process 隔离模式下该键为 `undefined`。
      */
     xueanActivityProgress: IXueanActivityProgressService | null | undefined;
+    /**
+     * 进度只读（`progress:read`）。`list*` 给教师/管理员逐生明细，
+     * `getMyProgress` 给学生本人（学生上下文不需要 `progress:read`）。
+     * 仅 inline 模式注入；worker / process 隔离模式下该键为 `undefined`。
+     */
+    progressRead: IProgressReadService | null | undefined;
     /**
      * 课节课后报告聚合摘要（`lesson:read`；仅教师 / 管理员）。
      * 仅 inline 模式注入；worker / process 隔离模式下该键为 `undefined`。

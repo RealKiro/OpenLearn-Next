@@ -134,6 +134,7 @@ export function StudentLessonContentPanel(props: StudentLessonContentPanelProps)
                           isLocked: !!isLocked,
                           studentId: activeStudentId,
                           lessonId: selectedLesson,
+                          progressPercent: localProgressPercent,
                           lang,
                         }}
                       />

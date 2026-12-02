@@ -475,8 +475,23 @@ export const SOCKET_ROUTES: readonly SocketRoute[] = [
   {
     eventType: 'student.progress_updated',
     socketEvent: 'student-progress-updated',
-    rooms: lessonAndClassRooms,
-    description: '学生课节进度变化 → 课节 + 班级房间（学生本人 + 教师监控）',
+    // 收敛前投「课节 + 班级」房间，同班学生会收到他人进度（Issue IKZHVA 缺口 4）。
+    // 现在只投「本人 + 课节教师房间 + 班主任房间」：学生只看见自己的进度，
+    // 教师端（含课表/监控页）靠连接时自动加入的 lesson-staff-* 房间照常收到。
+    rooms: (event, deps) => {
+      const payload = event.payload as { lessonId?: unknown; studentId?: unknown; classId?: unknown };
+      const lessonId = payload?.lessonId;
+      if (typeof lessonId !== 'string' || !lessonId) return [];
+      const rooms = new Set<string>([lessonStaffRoom(lessonId)]);
+      const studentId = payload?.studentId;
+      if (typeof studentId === 'string' && studentId) rooms.add(userRoom(studentId));
+      const classId =
+        typeof payload?.classId === 'string' && payload.classId ? payload.classId : lessonClassId(event, deps);
+      const ownerRoom = classId ? classOwnerRoom(deps.db, classId) : null;
+      if (ownerRoom) rooms.add(ownerRoom);
+      return [...rooms];
+    },
+    description: '学生课节进度变化 → 本人 + 课节教师房间 + 班主任房间（不再下发给同班学生）',
   },
   {
     eventType: 'activity.progress_updated',

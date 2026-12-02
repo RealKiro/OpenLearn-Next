@@ -587,14 +587,14 @@ MFE 远端登记。MFE 执行边界已移除，表保留作历史数据兼容。
 
 <!-- AUTO-GENERATED:table-inventory BEGIN -->
 
-共 **112** 张表（迁移 82 个，金样生成于 2026-11-27T12:03:53.618Z）。列清单为列名（类型与约束见迁移 SQL）：
+共 **114** 张表（迁移 87 个，金样生成于 2026-12-02T09:58:35.802Z）。列清单为列名（类型与约束见迁移 SQL）：
 
 - `_academic_year_backfill`: backfilled_at, id
 - `_class_passcode_encryption`: id, note
 - `_lesson_think_cleanup`: id, note
 - `_migrations`: applied_at, checksum, name
 - `activity_peer_reviews`: activity_id, comment, created_at, id, reviewee_id, reviewer_id, score
-- `activity_progress`: activity_id, graded_at, last_activity_at, nudge_count, nudged_at, progress_percent, score, self_eval_json, status, student_id, submission_json, verified
+- `activity_progress`: activity_id, graded_at, last_activity_at, nudge_count, nudged_at, progress_percent, revision, score, self_eval_json, status, student_id, submission_json, verified
 - `activity_runs`: activity_id, actor_id, class_id, ended_at, id, lesson_id, payload_json, provider_id, started_at, state
 - `agent_conversations`: content, conv_key, created_at, id, role
 - `ai_persona_governance`: description_en, description_zh, enabled, persona_id, preferred_provider_id
@@ -633,8 +633,10 @@ MFE 远端登记。MFE 执行边界已移除，表保留作历史数据兼容。
 - `computer_labs`: cols, created_at, id, room_number, rows
 - `course_enrollments`: class_id, course_id, enrolled_at, student_id
 - `courses`: created_at, description, id, owner_user_id, term, thumbnail, title, updated_at, visibility
-- `courseware`: created_at, entry, id, name, type, uuid
+- `courseware`: auto_submit_policy, created_at, entry, id, name, network_policy, type, uuid
 - `courseware_attempt`: courseware_id, finished_at, id, started_at, status, student_id
+- `courseware_bridge_events`: attempt_id, class_id, courseware_id, created_at, detail_json, error_code, event_type, id, lesson_id, student_id
+- `courseware_idempotency`: attempt_id, created_at, message_id, request_hash, response_json, response_status
 - `courseware_score_config`: auto_record_enabled, auto_record_min_completion, auto_record_strategy, courseware_id, courseware_name, lesson_id, raw_full_score, score_fields, score_policy, target_full_score, updated_at, weight_percentage
 - `credit_awards`: actor_id, class_id, created_at, delta_points, dimension_id, id, idempotency_key, point_log_id, reason, source, student_id
 - `demo_data_registry`: created_at, entity_id, entity_type
@@ -645,7 +647,7 @@ MFE 远端登记。MFE 执行边界已移除，表保留作历史数据兼容。
 - `file_assets`: access_scope, author_id, blob_id, course_id, created_at, deleted_at, id, lesson_id, metadata_json, mime, original_name, purpose
 - `file_blobs`: backend_id, created_at, id, ref_count, sha256, size_bytes, storage_key
 - `icebreaker_checkins`: checkin_date, class_id, created_at, id, lesson_id, mood, scope_key, student_id, updated_at
-- `learning_surface_attempts`: attempt_no, auto_score, completion, created_at, graded_at, graded_by, id, is_preview, lesson_id, max_score, renderer_id, score, state_json, status, student_id, submitted_at, surface_id, updated_at
+- `learning_surface_attempts`: attempt_no, auto_score, completion, courseware_attempt_id, created_at, graded_at, graded_by, id, is_preview, lesson_id, max_score, renderer_id, score, state_json, status, student_id, submitted_at, surface_id, updated_at
 - `learning_surfaces`: content_ref_json, created_at, deleted_at, id, kind, lesson_id, owner_id, updated_at
 - `lesson_activities`: config_json, created_at, descriptor_version, due_at, group_mode, id, lesson_id, order_index, peer_review, provider_id, release_at, required, rubric_json, submission_type, surface_id, title, type, updated_at, visible
 - `lesson_activity_blocks`: block_type, content_json, created_at, id, lesson_id, order_index, surface_id, updated_at
@@ -678,12 +680,12 @@ MFE 远端登记。MFE 执行边界已移除，表保留作历史数据兼容。
 - `schedules`: academic_year, class_id, created_at, id, lesson_id, notes, scheduled_date, status, time_slot
 - `segment_gate_overrides`: actor_id, created_at, lesson_id, reason, segment_id, student_id
 - `segment_visits`: entered_at, id, left_at, lesson_id, segment_id, student_id
-- `site_settings`: academic_start_month, allow_public_student_lookup, allow_unsigned_plugins, bridge_hook_telemetry, community_install_enabled, community_registry_url, current_academic_year, default_theme_id, file_storage_config, http_access_log_ignore, http_access_log_mode, http_slow_ms, id, logo_url, logout_clear_site_data, mode_pack_show_xuean_tab, mode_packs_enabled, site_name, slogan, upload_max_file_mb
+- `site_settings`: academic_start_month, allow_public_student_lookup, allow_teacher_registration, allow_unsigned_plugins, api_body_limit_mb, bridge_hook_telemetry, community_install_enabled, community_registry_url, current_academic_year, default_theme_id, file_storage_config, http_access_log_ignore, http_access_log_mode, http_slow_ms, id, logo_url, logout_clear_site_data, mode_pack_show_xuean_tab, mode_packs_enabled, site_name, slogan, upload_max_file_mb
 - `skill_bindings`: enabled, id, roles_json, scope_id, scope_type, skill_id, surface, updated_at, updated_by
 - `skill_config_rollbacks`: applied_by, created_at, id, patch_json, previous_json, rolled_back_at, rolled_back_by, run_id
 - `skill_runs`: actor_id, artifact_kind, created_at, error, finished_at, id, scope_json, skill_id, status, surface
 - `skill_settings`: enabled, skill_id, surfaces_json, updated_at, updated_by
-- `student_lesson_progress`: academic_year, assigned_at, completed, completed_segments, lesson_id, progress_percent, student_id, verified, verified_progress_percent
+- `student_lesson_progress`: academic_year, assigned_at, completed, completed_segments, lesson_id, progress_percent, revision, student_id, verified, verified_progress_percent
 - `student_point_logs`: class_id, created_at, delta_points, dimension_id, id, plugin_id, reason, student_id
 - `student_read_notifications`: created_at, notification_id, student_id
 - `student_rollcalls`: class_id, difficulty, id, lesson_id, picked_time, rating, reward_coins, score, student_id
@@ -698,7 +700,7 @@ MFE 远端登记。MFE 执行边界已移除，表保留作历史数据兼容。
 - `theme_versions`: asset_manifest_json, created_at, manifest_json, styles_css, theme_id, uploader_id, version
 - `themes`: author, created_at, description, id, latest_version, manifest_json, name, platform_max_version, platform_min_version, status, styles_css, supports_modes, updated_at, uploader_id, uploader_name
 - `user_theme_preferences`: appearance_json, installed_version, mode, principal_key, theme_id, updated_at
-- `users`: avatar, created_at, id, must_change_password, name, password_hash, role, status, tour_status, username
+- `users`: avatar, created_at, email, id, must_change_password, name, password_hash, registration_note, reviewed_at, reviewed_by, role, status, tour_status, username
 - `vfs_nodes`: content, created_at, id, name, parent_id, type, updated_at
 - `whiteboard_elements`: created_at, data, id, lesson_id, type
 

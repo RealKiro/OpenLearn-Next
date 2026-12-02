@@ -47,8 +47,17 @@ vi.mock('../../../../context/AppDataContext.js', () => ({
 }));
 
 vi.mock('../../../../plugin-host/extension-point-renderer', () => ({
-  ExtensionPointRenderer: (props: { slot: string; slotProps?: { activityType?: string } }) => (
-    <div data-testid="progress-panel-slot" data-slot={props.slot} data-activity-type={props.slotProps?.activityType} />
+  ExtensionPointRenderer: (props: {
+    slot: string;
+    slotProps?: { activityType?: string; progress?: unknown[]; revision?: number };
+  }) => (
+    <div
+      data-testid="progress-panel-slot"
+      data-slot={props.slot}
+      data-activity-type={props.slotProps?.activityType}
+      data-progress-count={props.slotProps?.progress?.length ?? 0}
+      data-revision={props.slotProps?.revision ?? ''}
+    />
   ),
 }));
 
@@ -68,7 +77,25 @@ describe('ProgressPanel — 插件活动实时视图', () => {
             order_index: 0,
             type: '@acme/lab:experiment',
             title: '虚拟实验',
-            students: [],
+            students: [
+              {
+                activity_id: 'a1',
+                student_id: 'stu-1',
+                status: 'submitted',
+                progress_percent: 80,
+                verified: 0,
+                revision: 11,
+              },
+              {
+                activity_id: 'a1',
+                student_id: 'stu-2',
+                status: 'graded',
+                progress_percent: 100,
+                verified: 1,
+                score: 92,
+                revision: 42,
+              },
+            ],
             summary: { total: 2, done: 1, pending: 1 },
           },
         ],
@@ -95,6 +122,21 @@ describe('ProgressPanel — 插件活动实时视图', () => {
         .find((el) => el.getAttribute('data-slot') === 'xuean.activity.teacher');
       expect(slot).toBeTruthy();
       expect(slot?.getAttribute('data-activity-type')).toBe('@acme/lab:experiment');
+    });
+  });
+
+  it('展开活动后把逐生进度与最大 revision 传给插件', async () => {
+    render(<ProgressPanel />);
+
+    fireEvent.click(await screen.findByText('虚拟实验'));
+
+    await waitFor(() => {
+      const slot = screen
+        .getAllByTestId('progress-panel-slot')
+        .find((el) => el.getAttribute('data-slot') === 'xuean.activity.teacher');
+      // 未上报的学生也由宿主补空行，插件不需要自己对齐名单
+      expect(slot?.getAttribute('data-progress-count')).toBe('2');
+      expect(slot?.getAttribute('data-revision')).toBe('42');
     });
   });
 

@@ -81,6 +81,7 @@ export type {
 } from './classroom-message-service.js';
 export { AssignmentSubmissionService, AssignmentSubmissionAccessError } from './assignment-submission-service.js';
 export { XueanActivityProgressService, XueanActivityProgressAccessError } from './xuean-activity-progress-service.js';
+export { ProgressReadService, ProgressReadAccessError } from './progress-read-service.js';
 export { LessonReportService, LessonReportAccessError } from './lesson-report-service.js';
 export {
   ClassroomSelfMessageService,

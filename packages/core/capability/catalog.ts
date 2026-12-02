@@ -57,6 +57,14 @@ export const CAP_STUDENT_DATA_READ = 'student-data:read';
 /** 授予通过只读服务读取测评/题库摘要（`IAssessmentReadService`）所需。 */
 export const CAP_ASSESSMENT_READ = 'assessment:read';
 
+/**
+ * 授予读取全班逐生进度（`IProgressReadService.list*`）所需。
+ *
+ * 与 `lesson:read` 分离：能读课节内容 ≠ 能读全班逐生进度。
+ * 学生读本人进度（`getMyProgress`）不需要声明它。
+ */
+export const CAP_PROGRESS_READ = 'progress:read';
+
 /** 授予写入/变更学生个人敏感数据（积分变动等）所需。 */
 export const CAP_STUDENT_DATA_WRITE = 'student-data:write';
 
@@ -102,6 +110,7 @@ export const CAP = {
   STUDENT_DATA_READ: CAP_STUDENT_DATA_READ,
   STUDENT_DATA_WRITE: CAP_STUDENT_DATA_WRITE,
   ASSESSMENT_READ: CAP_ASSESSMENT_READ,
+  PROGRESS_READ: CAP_PROGRESS_READ,
 
   // ── AI 扩展 ─────────────────────────────────────────────────────────
   // 允许插件为技能提供沙箱脚本（sandbox 内执行，不接触宿主进程与文件系统）。

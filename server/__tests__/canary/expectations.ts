@@ -33,7 +33,7 @@ export const PROBE_MATRIX: ProbeExpectation[] = [
 /** 双模式行为差异（模式差异优先级高于通用矩阵） */
 export const MODE_DIFFS = {
   inline: {
-    '2.2-services': /keys=15, pointsDimension=set/,
+    '2.2-services': /keys=16, pointsDimension=set/,
     '4.3-sql-semicolon': /\[SEC\] createTable schema must not contain ";" \(multiple statements are not allowed\)/,
     '4.7-db-exec': /^sync$/,
     '4.8-db-transaction': /^function$/,

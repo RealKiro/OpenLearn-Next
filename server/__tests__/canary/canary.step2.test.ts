@@ -66,6 +66,7 @@ import {
   IClassroomMessageServiceToken,
   IAssignmentSubmissionServiceToken,
   IXueanActivityProgressServiceToken,
+  IProgressReadServiceToken,
   ILessonReportServiceToken,
   IClassroomSelfMessageServiceToken,
 } from '../../../packages/core/di/interfaces.js';
@@ -82,6 +83,7 @@ import { CreditAwardService } from '../../../packages/core/di/credit-award-servi
 import { ClassroomMessageService } from '../../../packages/core/di/classroom-message-service.js';
 import { AssignmentSubmissionService } from '../../../packages/core/di/assignment-submission-service.js';
 import { XueanActivityProgressService } from '../../../packages/core/di/xuean-activity-progress-service.js';
+import { ProgressReadService } from '../../../packages/core/di/progress-read-service.js';
 import { AssessmentReadService } from '../../../packages/core/di/assessment-read-service.js';
 import { LessonReportService } from '../../../packages/core/di/lesson-report-service.js';
 import { ClassroomSelfMessageService } from '../../../packages/core/di/classroom-self-message-service.js';
@@ -373,6 +375,7 @@ describe('金丝雀第 2 步：探针报告与 Token/require 扫描', () => {
       // P0 只读 / 受限扩展服务（金丝雀 token 探针逐项 resolve）
       [IAssignmentSubmissionServiceToken, new AssignmentSubmissionService(db as never)],
       [IXueanActivityProgressServiceToken, new XueanActivityProgressService(db as never)],
+      [IProgressReadServiceToken, new ProgressReadService(db as never)],
       [ILessonReportServiceToken, new LessonReportService(db as never)],
       [
         IClassroomSelfMessageServiceToken,
@@ -453,8 +456,8 @@ describe('金丝雀第 2 步：探针报告与 Token/require 扫描', () => {
     expect(p?.detail).toMatch(/No provider registered for token: @openlearn\/core:IClassroomCountdownService/);
   });
 
-  it('2d. services 恰好 15 键且 pointsDimension 非空（本环境已注册）', () => {
-    expect(probes.get('2.2-services')?.detail).toMatch(/keys=15, pointsDimension=set/);
+  it('2d. services 恰好 16 键且 pointsDimension 非空（本环境已注册）', () => {
+    expect(probes.get('2.2-services')?.detail).toMatch(/keys=16, pointsDimension=set/);
   });
 
   it('2e. require 白名单全部可加载', () => {

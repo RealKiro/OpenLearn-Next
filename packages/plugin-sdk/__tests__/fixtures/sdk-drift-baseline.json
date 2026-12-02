@@ -8,6 +8,7 @@
     "CoursewareSourceLoader",
     "FullscreenRenderer",
     "FullscreenRendererProps",
+    "GradeWriteSummary",
     "ICapabilityGovernanceService",
     "ICapabilityRuntimeService",
     "IPlatformServiceRegistryService",
@@ -25,9 +26,14 @@
     "PluginUpdateResult",
     "PropertyEditorComponent",
     "PropertyEditorProps",
+    "SegmentGateTypeContribution",
+    "SegmentTypeMeta",
+    "SemesterGradeWriteOptions",
     "SqliteDatabase",
     "SqliteStatement",
-    "StartActivityResult"
+    "StartActivityResult",
+    "SubmissionAggregator",
+    "SubmissionRegistry"
   ],
   "memberDrift": []
 }

@@ -14,6 +14,8 @@
 import { randomBytes } from 'node:crypto';
 import { kernelContainer } from '../packages/core/kernel/index.js';
 import type { PlatformEvent } from '../packages/core/event-bus/index.js';
+import { isProgressEventType, MAX_PROGRESS_EVENT_BYTES } from '../packages/core/plugin-host/progress-event-policy.js';
+import { ProgressEventCoalescer, type CoalescedEventPayload } from './progress-event-coalescer.js';
 
 /**
  * 课堂域的内核事件类型。
@@ -75,8 +77,32 @@ function newEventId(): string {
  *
  * 抛出时不会失败：总线已对单个订阅者做超时与错误隔离，这里再兜一层，保证
  * 「推送失败绝不影响业务请求本身」。
+ *
+ * **进度类事件例外**：先进入 1 秒窗口合并（契约 §4.5），返回的 Promise 在
+ * **调度完成时**就 resolve，不代表已经投递 —— 对订阅方承诺的是最终一致。
+ * 单条载荷超过 8 KB 会被拒绝并告警（契约 §4.6），不进入总线。
  */
 export async function publishClassroomEvent<T>(
+  type: ClassroomEventType,
+  payload: T,
+  options: PublishClassroomEventOptions = {},
+): Promise<void> {
+  if (isProgressEventType(type)) {
+    const coalescable = payload as unknown as CoalescedEventPayload;
+    if (exceedsProgressPayloadLimit(coalescable)) {
+      console.warn(
+        `[classroom-events] 拒绝发布 ${type}：载荷 ${byteLengthOf(coalescable)} 字节超过 ${MAX_PROGRESS_EVENT_BYTES} 上限。`,
+      );
+      return;
+    }
+    progressEventCoalescer.submit(type, coalescable, options);
+    return;
+  }
+  await publishClassroomEventNow(type, payload, options);
+}
+
+/** 立即发布（跳过合并窗口），供合并器自身与测试使用。 */
+async function publishClassroomEventNow<T>(
   type: ClassroomEventType,
   payload: T,
   options: PublishClassroomEventOptions = {},
@@ -95,6 +121,32 @@ export async function publishClassroomEvent<T>(
     // 总线本身已隔离订阅者异常；此处只兜底总线自身的意外故障。
     console.error(`[classroom-events] Failed to publish ${type}:`, error);
   }
+}
+
+const progressEventCoalescer = new ProgressEventCoalescer((type, payload, options) => {
+  void publishClassroomEventNow(type as ClassroomEventType, payload, options);
+});
+
+/**
+ * 立即投递所有待合并的进度事件。
+ *
+ * 生产路径不需要调用（窗口到期会自动投递）；测试与优雅关停用它把
+ * 「调度完成但尚未投递」的事件落下去。
+ */
+export function flushClassroomProgressEvents(): void {
+  progressEventCoalescer.flushAll();
+}
+
+function byteLengthOf(payload: CoalescedEventPayload): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(payload) ?? '', 'utf8');
+  } catch {
+    return 0;
+  }
+}
+
+function exceedsProgressPayloadLimit(payload: CoalescedEventPayload): boolean {
+  return byteLengthOf(payload) > MAX_PROGRESS_EVENT_BYTES;
 }
 
 /**

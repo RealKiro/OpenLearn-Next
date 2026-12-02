@@ -32,6 +32,7 @@ describe('PluginContextAdapter (EU-02)', () => {
         lessonOutline: null,
         assignmentSubmission: null,
         xueanActivityProgress: null,
+        progressRead: null,
         lessonReport: null,
         classroomSelfMessage: null,
       },

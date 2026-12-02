@@ -20,7 +20,7 @@ import { io as ioClient, type Socket as ClientSocket } from 'socket.io-client';
 
 import { setupRealtimeBridge } from '../realtime-bridge.js';
 import { joinStaffSocketRooms, lessonStaffRoom, userRoom } from '../presence.js';
-import { CLASSROOM_EVENTS, publishClassroomEvent } from '../classroom-events.js';
+import { CLASSROOM_EVENTS, flushClassroomProgressEvents, publishClassroomEvent } from '../classroom-events.js';
 import { kernelContainer } from '../../packages/core/kernel/index.js';
 import { ensureTestSchema } from './helpers/test-schema.js';
 
@@ -47,6 +47,15 @@ interface Probe {
 
 const eventsOf = (probe: Probe, event: string) => probe.packets.filter((p) => p.event === event);
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+
+/**
+ * 进度事件走 1 秒窗口合并（契约 §4.5），`await publishClassroomEvent` 只代表
+ * 「调度完成」。测试里显式落地，免得每个用例都真等 1 秒。
+ */
+const publishProgressNow = async (type: typeof CLASSROOM_EVENTS.ACTIVITY_PROGRESS_UPDATED, payload: unknown) => {
+  await publishClassroomEvent(type, payload);
+  flushClassroomProgressEvents();
+};
 
 describe('学案活动进度的实时投递范围', () => {
   let app: express.Express;
@@ -146,7 +155,7 @@ describe('学案活动进度的实时投递范围', () => {
 
   it('activity.progress_updated：只投课节教师房间 + 班主任房间，学生一律收不到', async () => {
     reset();
-    await publishClassroomEvent(CLASSROOM_EVENTS.ACTIVITY_PROGRESS_UPDATED, activityPayload());
+    await publishProgressNow(CLASSROOM_EVENTS.ACTIVITY_PROGRESS_UPDATED, activityPayload());
     await settle();
 
     expect(eventsOf(teacherA, 'activity-progress-updated')).toHaveLength(1);
@@ -162,7 +171,7 @@ describe('学案活动进度的实时投递范围', () => {
 
   it('activity.progress_updated：未带 classId 时按课节反查班级，班主任仍能收到', async () => {
     reset();
-    await publishClassroomEvent(CLASSROOM_EVENTS.ACTIVITY_PROGRESS_UPDATED, activityPayload({ classId: undefined }));
+    await publishProgressNow(CLASSROOM_EVENTS.ACTIVITY_PROGRESS_UPDATED, activityPayload({ classId: undefined }));
     await settle();
 
     expect(eventsOf(teacherA, 'activity-progress-updated')).toHaveLength(1);
@@ -173,7 +182,7 @@ describe('学案活动进度的实时投递范围', () => {
   it('joinStaffSocketRooms：开课/切课后教师 socket 被补挂到课节房间', async () => {
     reset();
     // 补挂前：教师 B 只在个人房间，收不到
-    await publishClassroomEvent(CLASSROOM_EVENTS.ACTIVITY_PROGRESS_UPDATED, activityPayload());
+    await publishProgressNow(CLASSROOM_EVENTS.ACTIVITY_PROGRESS_UPDATED, activityPayload());
     await settle();
     expect(eventsOf(teacherB, 'activity-progress-updated')).toHaveLength(0);
 
@@ -181,7 +190,7 @@ describe('学案活动进度的实时投递范围', () => {
     await settle();
 
     reset();
-    await publishClassroomEvent(CLASSROOM_EVENTS.ACTIVITY_PROGRESS_UPDATED, activityPayload());
+    await publishProgressNow(CLASSROOM_EVENTS.ACTIVITY_PROGRESS_UPDATED, activityPayload());
     await settle();
     expect(eventsOf(teacherB, 'activity-progress-updated')).toHaveLength(1);
     expect(eventsOf(studentB, 'activity-progress-updated')).toHaveLength(0);

@@ -10,6 +10,7 @@ import { registerAssignmentsRoutes } from '../routes/assignments.js';
 import { registerGradingRoutes } from '../routes/grading.js';
 import { setupRealtimeBridge } from '../realtime-bridge.js';
 import { PRESENCE_STAFF_ROOM } from '../presence.js';
+import { flushClassroomProgressEvents } from '../classroom-events.js';
 import { kernelContainer } from '../../packages/core/kernel/index.js';
 import { getStorageDir } from '../utils/paths.js';
 
@@ -319,6 +320,9 @@ describe('Courseware E2E flow — student score captured & promoted to assignmen
     expect(progress.progress_percent).toBe(100);
 
     // F.4 — Socket 广播 student-progress-updated
+    // 进度事件走 1 秒窗口合并（契约 §4.5）：测试里显式落地，不真等窗口到期
+    flushClassroomProgressEvents();
+    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(emittedEvents.some((e) => e.event === 'student-progress-updated')).toBe(true);
 
     // F.5 — isPromoted 计数现在 >= 1

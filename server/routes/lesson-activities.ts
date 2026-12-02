@@ -1126,6 +1126,8 @@ export function registerLessonActivitiesRoutes(ctx: ServerContext) {
     verified: boolean;
     actorRole: 'student' | 'teacher' | 'administrator';
     occurredAt: number;
+    /** 与本次写库同一版本号（见迁移 087），保证「事件 revision == 快照 revision」。 */
+    revision: number;
   }): void => {
     const subjectId = `xuean:${input.activityId}`;
     publishClassroomEventDetached(
@@ -1135,7 +1137,7 @@ export function registerLessonActivitiesRoutes(ctx: ServerContext) {
         classId: loadLessonClassId(readDb, input.lessonId),
         studentId: input.studentId,
         source: 'lesson-activity',
-        revision: nextProgressRevision(input.occurredAt),
+        revision: input.revision,
         dedupeKey: `${input.lessonId}:${input.studentId}:activity:${subjectId}`,
         occurredAt: input.occurredAt,
         kind: 'activity',
@@ -1224,47 +1226,63 @@ export function registerLessonActivitiesRoutes(ctx: ServerContext) {
       const hasSelfEval = selfEval != null && typeof selfEval === 'object';
       const selfEvalJson = hasSelfEval ? JSON.stringify(selfEval) : undefined;
 
+      // 行版本号与事件版本号同源：一次写库只取一个 revision，事件原样复用
+      const progressRevision = nextProgressRevision(ts);
+
       // verified 只能由 verify 端点写入
       if (submissionJson && selfEvalJson) {
         db.prepare(
-          `INSERT INTO activity_progress (activity_id, student_id, status, progress_percent, verified, last_activity_at, submission_json, self_eval_json)
+          `INSERT INTO activity_progress (activity_id, student_id, status, progress_percent, verified, last_activity_at, submission_json, self_eval_json, revision)
+           VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)
+           ON CONFLICT(activity_id, student_id) DO UPDATE SET
+             status = excluded.status,
+             progress_percent = excluded.progress_percent,
+             last_activity_at = excluded.last_activity_at,
+             submission_json = excluded.submission_json,
+             self_eval_json = excluded.self_eval_json,
+             revision = excluded.revision`,
+        ).run(
+          activityId,
+          finalStudentId,
+          finalStatus,
+          percent ?? 0,
+          ts,
+          submissionJson,
+          selfEvalJson,
+          progressRevision,
+        );
+      } else if (submissionJson) {
+        db.prepare(
+          `INSERT INTO activity_progress (activity_id, student_id, status, progress_percent, verified, last_activity_at, submission_json, revision)
            VALUES (?, ?, ?, ?, 0, ?, ?, ?)
            ON CONFLICT(activity_id, student_id) DO UPDATE SET
              status = excluded.status,
              progress_percent = excluded.progress_percent,
              last_activity_at = excluded.last_activity_at,
              submission_json = excluded.submission_json,
-             self_eval_json = excluded.self_eval_json`,
-        ).run(activityId, finalStudentId, finalStatus, percent ?? 0, ts, submissionJson, selfEvalJson);
-      } else if (submissionJson) {
-        db.prepare(
-          `INSERT INTO activity_progress (activity_id, student_id, status, progress_percent, verified, last_activity_at, submission_json)
-           VALUES (?, ?, ?, ?, 0, ?, ?)
-           ON CONFLICT(activity_id, student_id) DO UPDATE SET
-             status = excluded.status,
-             progress_percent = excluded.progress_percent,
-             last_activity_at = excluded.last_activity_at,
-             submission_json = excluded.submission_json`,
-        ).run(activityId, finalStudentId, finalStatus, percent ?? 0, ts, submissionJson);
+             revision = excluded.revision`,
+        ).run(activityId, finalStudentId, finalStatus, percent ?? 0, ts, submissionJson, progressRevision);
       } else if (selfEvalJson) {
         db.prepare(
-          `INSERT INTO activity_progress (activity_id, student_id, status, progress_percent, verified, last_activity_at, self_eval_json)
+          `INSERT INTO activity_progress (activity_id, student_id, status, progress_percent, verified, last_activity_at, self_eval_json, revision)
+           VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+           ON CONFLICT(activity_id, student_id) DO UPDATE SET
+             status = excluded.status,
+             progress_percent = excluded.progress_percent,
+             last_activity_at = excluded.last_activity_at,
+             self_eval_json = excluded.self_eval_json,
+             revision = excluded.revision`,
+        ).run(activityId, finalStudentId, finalStatus, percent ?? 0, ts, selfEvalJson, progressRevision);
+      } else {
+        db.prepare(
+          `INSERT INTO activity_progress (activity_id, student_id, status, progress_percent, verified, last_activity_at, revision)
            VALUES (?, ?, ?, ?, 0, ?, ?)
            ON CONFLICT(activity_id, student_id) DO UPDATE SET
              status = excluded.status,
              progress_percent = excluded.progress_percent,
              last_activity_at = excluded.last_activity_at,
-             self_eval_json = excluded.self_eval_json`,
-        ).run(activityId, finalStudentId, finalStatus, percent ?? 0, ts, selfEvalJson);
-      } else {
-        db.prepare(
-          `INSERT INTO activity_progress (activity_id, student_id, status, progress_percent, verified, last_activity_at)
-           VALUES (?, ?, ?, ?, 0, ?)
-           ON CONFLICT(activity_id, student_id) DO UPDATE SET
-             status = excluded.status,
-             progress_percent = excluded.progress_percent,
-             last_activity_at = excluded.last_activity_at`,
-        ).run(activityId, finalStudentId, finalStatus, percent ?? 0, ts);
+             revision = excluded.revision`,
+        ).run(activityId, finalStudentId, finalStatus, percent ?? 0, ts, progressRevision);
       }
 
       const row = readDb
@@ -1279,6 +1297,7 @@ export function registerLessonActivitiesRoutes(ctx: ServerContext) {
         verified: false,
         actorRole: privileged ? (isAdministrator(session) ? 'administrator' : 'teacher') : 'student',
         occurredAt: ts,
+        revision: progressRevision,
       });
       res.json(row);
     } catch (err: unknown) {
@@ -1318,6 +1337,7 @@ export function registerLessonActivitiesRoutes(ctx: ServerContext) {
       const newStatus = typeof status === 'string' && VALID_PROGRESS_STATUS.has(status) ? status : undefined;
       const scoreVal = score != null ? Number(score) : undefined;
       const ts = now();
+      const progressRevision = nextProgressRevision(ts);
 
       // 没有现有行则先插入（verified=1）
       const existing = readDb
@@ -1326,9 +1346,9 @@ export function registerLessonActivitiesRoutes(ctx: ServerContext) {
 
       if (!existing) {
         db.prepare(
-          `INSERT INTO activity_progress (activity_id, student_id, status, progress_percent, verified, score, graded_at, last_activity_at)
-           VALUES (?, ?, ?, 100, 1, ?, ?, ?)`,
-        ).run(activityId, studentId, newStatus ?? 'submitted', scoreVal ?? null, ts, ts);
+          `INSERT INTO activity_progress (activity_id, student_id, status, progress_percent, verified, score, graded_at, last_activity_at, revision)
+           VALUES (?, ?, ?, 100, 1, ?, ?, ?, ?)`,
+        ).run(activityId, studentId, newStatus ?? 'submitted', scoreVal ?? null, ts, ts, progressRevision);
       } else {
         db.prepare(
           `UPDATE activity_progress
@@ -1336,9 +1356,10 @@ export function registerLessonActivitiesRoutes(ctx: ServerContext) {
                status = COALESCE(?, status),
                score = COALESCE(?, score),
                graded_at = ?,
-               last_activity_at = ?
+               last_activity_at = ?,
+               revision = ?
            WHERE activity_id = ? AND student_id = ?`,
-        ).run(newStatus ?? null, scoreVal ?? null, ts, ts, activityId, studentId);
+        ).run(newStatus ?? null, scoreVal ?? null, ts, ts, progressRevision, activityId, studentId);
       }
 
       // 积分闭环：批阅给分时写入 student_point_logs
@@ -1367,6 +1388,7 @@ export function registerLessonActivitiesRoutes(ctx: ServerContext) {
         verified: true,
         actorRole: isAdministrator(session) ? 'administrator' : 'teacher',
         occurredAt: ts,
+        revision: progressRevision,
       });
       publishActivityCompleted(kernelContainer.eventBus, {
         source: 'lesson-activity',

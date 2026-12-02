@@ -20,6 +20,7 @@ import { CLASSROOM_EVENTS, publishClassroomEvent } from '../classroom-events.js'
 import { emitClassroomEvent, getPresentStudentIds } from '../presence.js';
 import type { ServerContext } from '../context.js';
 import { RosterService } from '../services/roster-service.js';
+import { nextProgressRevision } from '../services/progress-revision.js';
 import { AcademicYearComparisonService } from '../services/academic-comparison-service.js';
 import {
   type AccessSession,
@@ -1513,36 +1514,49 @@ export function registerRosterRoutes(ctx: ServerContext) {
         isAdministrator(session) ||
         (isTeacher(session) && teacherCanSeeStudent(kernelContainer.db, session, studentId));
 
+      const progressRevision = nextProgressRevision();
+
       if (verifiedByStaff) {
         kernelContainer.db
           .prepare(
             `
           INSERT INTO student_lesson_progress
-            (student_id, lesson_id, completed, progress_percent, completed_segments, assigned_at, verified, verified_progress_percent)
-          VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+            (student_id, lesson_id, completed, progress_percent, completed_segments, assigned_at, verified, verified_progress_percent, revision)
+          VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
           ON CONFLICT(student_id, lesson_id) DO UPDATE SET
             completed = excluded.completed,
             progress_percent = excluded.progress_percent,
             completed_segments = excluded.completed_segments,
             verified = 1,
-            verified_progress_percent = excluded.verified_progress_percent
+            verified_progress_percent = excluded.verified_progress_percent,
+            revision = excluded.revision
         `,
           )
-          .run(studentId, lessonId, completed ? 1 : 0, percent, completedSegmentsStr, Date.now(), percent);
+          .run(
+            studentId,
+            lessonId,
+            completed ? 1 : 0,
+            percent,
+            completedSegmentsStr,
+            Date.now(),
+            percent,
+            progressRevision,
+          );
       } else {
         kernelContainer.db
           .prepare(
             `
           INSERT INTO student_lesson_progress
-            (student_id, lesson_id, completed, progress_percent, completed_segments, assigned_at, verified, verified_progress_percent)
-          VALUES (?, ?, ?, ?, ?, ?, 0, NULL)
+            (student_id, lesson_id, completed, progress_percent, completed_segments, assigned_at, verified, verified_progress_percent, revision)
+          VALUES (?, ?, ?, ?, ?, ?, 0, NULL, ?)
           ON CONFLICT(student_id, lesson_id) DO UPDATE SET
             completed = excluded.completed,
             progress_percent = excluded.progress_percent,
-            completed_segments = excluded.completed_segments
+            completed_segments = excluded.completed_segments,
+            revision = excluded.revision
         `,
           )
-          .run(studentId, lessonId, completed ? 1 : 0, percent, completedSegmentsStr, Date.now());
+          .run(studentId, lessonId, completed ? 1 : 0, percent, completedSegmentsStr, Date.now(), progressRevision);
       }
 
       await publishClassroomEvent(
@@ -1554,6 +1568,11 @@ export function registerRosterRoutes(ctx: ServerContext) {
           completed: !!completed,
           completedSegments: completedSegments || [],
           verified: verifiedByStaff,
+          // 统一信封（契约 §4.2）：revision 与写库同一版本号，插件据此增量对账
+          kind: 'lesson',
+          subjectId: lessonId,
+          revision: progressRevision,
+          dedupeKey: `${lessonId}:${studentId}:lesson:${lessonId}`,
         },
         { correlationId: lessonId || undefined },
       );

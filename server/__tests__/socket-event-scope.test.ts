@@ -244,12 +244,13 @@ describe('Socket 事件投递范围（学生数据不得全局广播）', () => 
     expect(eventsOf(classmateA, 'courseware-attempt-updated')).toHaveLength(0);
   });
 
-  it('student.progress_updated：课节 + 班级房间可达，跨班不可达', async () => {
+  it('student.progress_updated：只投本人 + 课节教师房间，同班同学不可达', async () => {
     reset();
     await publish('student.progress_updated', { lessonId: LESSON_A, studentId: STUDENT_A, progress: 42 });
 
     expect(eventsOf(studentA, 'student-progress-updated')).toHaveLength(1);
-    expect(eventsOf(classmateA, 'student-progress-updated')).toHaveLength(1);
+    // 收敛后同班同学（只在班级房间）收不到他人进度
+    expect(eventsOf(classmateA, 'student-progress-updated')).toHaveLength(0);
     expect(eventsOf(studentB, 'student-progress-updated')).toHaveLength(0);
     expect(eventsOf(staff, 'student-progress-updated')).toHaveLength(0);
   });

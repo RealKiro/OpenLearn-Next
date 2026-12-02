@@ -897,6 +897,11 @@ export interface ClassroomOutlinePageActionSlotProps {
   /** 该页所属/正在展示的环节 */
   segment: { id: string; title?: string; type?: string };
   lessonId: string | null;
+  /**
+   * 该页所在环节的班级完成度（教师视角）：`completed` / `total` 为已解锁该环节 / 全班人数。
+   * 课堂大纲没有「单生」上下文，逐生视图请改用 `progressRead.listLessonProgress`。
+   */
+  segmentProgress?: { segmentId: string; completed: number; total: number; percent: number } | null;
   lang?: string;
   dispatcher?: IHostActionDispatcher;
 }
@@ -1666,6 +1671,31 @@ export interface XueanActivityTeacherSlotProps {
   summary?: { total: number; done: number; pending: number } | null;
   /** 展开状态：学生明细表是否展开，插件可据此决定是否渲染重型内容。 */
   expanded?: boolean;
+  /**
+   * 该活动的逐生进度快照（与只读服务 `progressRead.listActivityProgress` 同构）。
+   * 仅教师/管理员可见；未上报的学生也会以 `status: 'not_started'` 出现，插件无需自行补空行。
+   */
+  progress?: ActivityProgressSlotView[];
+  /** `progress` 中的最大 `revision`；宿主每次落库都会推进，可用来跳过重复渲染。 */
+  revision?: number;
+}
+
+/**
+ * 活动进度槽位视图：`docs/architecture/progress-plugin-extension-contract.md` §5.2
+ * `ActivityProgressView` 的前端镜像（插件包不直接依赖 core 的 DI 类型）。
+ */
+export interface ActivityProgressSlotView {
+  /** `xuean:<activityId>`，与事件信封的 `subjectId` 同一命名空间 */
+  activityId: string;
+  lessonId: string;
+  studentId: string;
+  status: string;
+  progressPercent: number;
+  verified: boolean;
+  score: number | null;
+  gradedAt: number | null;
+  lastActivityAt: number | null;
+  revision: number;
 }
 
 /** Props passed to xuean.activity.student extensions（插件活动的学生端主渲染器） */

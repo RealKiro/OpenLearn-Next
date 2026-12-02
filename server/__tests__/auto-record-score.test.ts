@@ -156,7 +156,7 @@ beforeEach(() => {
       student_id TEXT NOT NULL, lesson_id TEXT NOT NULL, completed INTEGER,
       progress_percent REAL, completed_segments TEXT, assigned_at INTEGER,
       verified INTEGER NOT NULL DEFAULT 0, verified_progress_percent INTEGER,
-      academic_year TEXT,
+      academic_year TEXT, revision INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (student_id, lesson_id)
     );
     CREATE TABLE students (id TEXT PRIMARY KEY, name TEXT);

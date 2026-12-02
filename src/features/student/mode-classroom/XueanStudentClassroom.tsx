@@ -44,6 +44,7 @@ export function XueanStudentClassroom({
             isLocked: blockSegmentContent,
             studentId: props.activeStudentId,
             lessonId: props.selectedLesson,
+            progressPercent: props.localProgressPercent,
             lang: props.lang,
           }}
         />

@@ -2,7 +2,7 @@
  * Issue IKVO15 · P0 学案式课时包路由集成测试。
  * 用微型 Express + kernelContainer + client_sessions 模拟真实服务。
  */
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import express from 'express';
 import { createServer, type Server } from 'http';
 import type { AddressInfo } from 'net';
@@ -10,6 +10,7 @@ import { randomUUID } from 'crypto';
 import { registerLessonActivitiesRoutes } from '../../server/routes/lesson-activities.js';
 import { assessmentService } from '../services/assessment-service.js';
 import { kernelContainer } from '../../packages/core/kernel/index.js';
+import { flushClassroomProgressEvents } from '../classroom-events.js';
 
 type TestRow = { id: string; [key: string]: unknown };
 type XueanResponse = {
@@ -633,6 +634,15 @@ describe('学案式课时包路由 (IKVO15 · P0)', () => {
       studentId: string;
       nudgeCount: number;
     };
+
+    /**
+     * 进度事件走 1 秒窗口合并（契约 §4.5），上一个用例调度出去的事件会在
+     * 下一个用例的等待窗口里落地，造成「多收到一条」的串扰。每个用例开始前
+     * 先把上一轮的待发事件落掉（此时旧订阅已退订，不会污染断言）。
+     */
+    beforeEach(() => {
+      flushClassroomProgressEvents();
+    });
 
     /** 事件是 detached 发布的，HTTP 响应可能先返回：轮询等到或超时。 */
     const waitForEvents = async (events: unknown[], timeoutMs = 2000) => {

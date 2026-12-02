@@ -45,6 +45,7 @@ interface PluginContext {
     lessonOutline: ILessonOutlineService | null; // 课节标题（lesson:read）
     assignmentSubmission: IAssignmentSubmissionService | null; // 作业提交只读（assignment:read）
     xueanActivityProgress: IXueanActivityProgressService | null; // 学案进度只读（lesson:read）
+    progressRead: IProgressReadService | null; // 进度只读（list* 需 progress:read）
     lessonReport: ILessonReportService | null; // 课后报告摘要（lesson:read）
     classroomSelfMessage: IClassroomSelfMessageService | null; // 学生 self 消息（classroom:message:self）
   };
@@ -173,6 +174,7 @@ interface PluginContext {
 | `ILessonOutlineServiceToken`         | `ILessonOutlineService`         | `@openlearn/core:ILessonOutlineService`         |
 | `IAssignmentSubmissionServiceToken`  | `IAssignmentSubmissionService`  | `@openlearn/core:IAssignmentSubmissionService`  |
 | `IXueanActivityProgressServiceToken` | `IXueanActivityProgressService` | `@openlearn/core:IXueanActivityProgressService` |
+| `IProgressReadServiceToken`          | `IProgressReadService`          | `@openlearn/core:IProgressReadService`          |
 | `ILessonReportServiceToken`          | `ILessonReportService`          | `@openlearn/core:ILessonReportService`          |
 | `IFileStorageExtensionRegistryToken` | `IFileStorageExtensionRegistry` | `@openlearn/core:IFileStorageExtensionRegistry` |
 
@@ -196,6 +198,7 @@ interface PluginContext {
 >
 > - `ctx.services.assignmentSubmission`（`assignment:read`）—— 学生仅本人；教师仅自己班级；`canShareSubmission` 复用同一可见性判定。
 > - `ctx.services.xueanActivityProgress`（`lesson:read`）—— 当前学生只能读自己的进度与提交。
+> - `ctx.services.progressRead`（`list*` 需 `progress:read`；`getMyProgress` 学生免声明）—— 教师 / 管理员读逐生明细（同课节 + 班级归属双重校验），学生读本人汇总；`revision` 支持 `sinceRevision` 增量对账，见[进度扩展契约](../architecture/progress-plugin-extension-contract.md) §5。
 > - `ctx.services.lessonReport`（`lesson:read`）—— 仅教师 / 管理员；返回聚合摘要，不返回原始行。
 > - `ctx.services.classroomSelfMessage`（`classroom:message:self`）—— sender 由宿主派生为 `user:<studentId>:student`，校验 channel `rolesAllowed`、班级成员与定向目标同班，**不要求 `lesson:write`**。
 >

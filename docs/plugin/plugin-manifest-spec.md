@@ -136,7 +136,7 @@
 - 第三方插件只有在管理员把对应项写入 `plugin_capability_grants` 表后才会被授予；
 - 未获批准的项不会阻止激活，只会被跳过（`console.warn`），插件 actor 调用相关命令时会被内核拒绝（`COMMAND_CAPABILITY_DENIED`）。
 
-可用的字符串**只能**取自[能力权限矩阵](../reference/plugin-capability-matrix.md) 的 19 个真实值
+可用的字符串**只能**取自[能力权限矩阵](../reference/plugin-capability-matrix.md)的全集
 （代码侧唯一权威来源是 `packages/core/capability/catalog.ts`；构建期可用 SDK 的
 `assertValidManifestCapabilities(manifest.capabilitiesProposed)` 自检，未知串会直接抛错）。例如：
 
@@ -148,10 +148,44 @@
 - `"management:read"`, `"management:write"`：管理
 - `"plugin:read"`, `"plugin:write"`：插件生命周期
 - `"student:write"`：学生数据写入
+- `"progress:read"`：读取全班逐生进度（`ctx.services.progressRead.list*`）；学生读本人进度（`getMyProgress`）**不需要**声明它
 
 `storage:*`、`ai:chat`、`ai:completion`、`process:execute` 等**不存在**。注入的 `ctx.services.storage` / `ctx.services.ai` 不受 `capabilityRequired` 约束；真正的约束点在命令的 `ActionDescriptor.capabilityRequired`。
 
 > 第三方插件声明的 `capabilityRequired` 还必须落在**执行该命令的角色**已有能力集合内（教师 / 学生 / AI 代理各自的内置回退集合见矩阵 §5），否则命令一律 403。
+
+---
+
+### 2.3.1 事件订阅白名单 (`subscribes`)
+
+```json
+{
+  "id": "ext-progress-dashboard",
+  "capabilitiesProposed": ["progress:read"],
+  "subscribes": ["activity.progress_updated", "student.progress_updated"]
+}
+```
+
+字符串数组，列出插件要订阅的事件类型。**目前只对进度/成绩类事件生效**：
+
+- 受控事件：`activity.progress_updated`、`student.progress_updated`。
+- 订阅受控事件需要**同时**声明 `progress:read` 与对应事件名，否则
+  `ctx.services.eventBus.subscribe(...)` 直接拒绝：
+
+  ```ts
+  try {
+    await ctx.services.eventBus.subscribe('student.progress_updated', handler);
+  } catch (e) {
+    // e.code === 'PROGRESS_SUBSCRIPTION_DENIED'
+    // e.reason === 'missing-capability' | 'not-declared'
+  }
+  ```
+
+- 拒绝发生在注册进总线之前，不会出现「订阅成功但永远收不到」的静默失败。
+- 其它事件的订阅行为不变（不声明也能订阅），避免一次收紧打掉存量插件。
+- 配额：单条进度事件载荷 ≤ 8 KB（超出拒绝并告警）；单插件进度事件回调 ≤ 50 次/秒
+  （超出丢弃后续事件并按秒告警一次）。事件本身已按 `dedupeKey` 做 1 秒窗口合并，
+  回调频率通常远低于该上限。
 
 ---
 

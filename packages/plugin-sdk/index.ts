@@ -598,6 +598,12 @@ export type {
   IAssignmentSubmissionService,
   XueanActivityProgressView,
   IXueanActivityProgressService,
+  // ── P2 进度只读服务（逐生明细 + 本人汇总，`progress:read`）──────────────
+  LessonProgressView,
+  ActivityProgressView,
+  MyProgressView,
+  AttemptProgressView,
+  IProgressReadService,
   ClassroomReportSessionSummary,
   LessonReportSummary,
   ILessonReportService,
@@ -614,6 +620,7 @@ export type {
 export {
   IAssignmentSubmissionServiceToken,
   IXueanActivityProgressServiceToken,
+  IProgressReadServiceToken,
   ILessonReportServiceToken,
   IClassroomSelfMessageServiceToken,
   IAssessmentReadServiceToken,

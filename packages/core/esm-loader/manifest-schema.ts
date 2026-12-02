@@ -1223,6 +1223,14 @@ export const manifestSchema = z
     requires: z.array(requiresItemSchema).optional(),
     optional: z.array(requiresItemSchema).optional(),
     capabilitiesProposed: z.array(z.string()).optional(),
+    /**
+     * 事件订阅白名单（契约 §8）。
+     *
+     * 只对进度/成绩类事件生效：声明 `activity.progress_updated` /
+     * `student.progress_updated` 才能订阅，且还需同时声明 `progress:read`。
+     * 其它事件保持历史行为（不声明也能订阅），避免一次收紧打掉存量插件。
+     */
+    subscribes: z.array(z.string().min(1)).optional(),
     network: z
       .object({
         outbound: z.array(z.string().min(1)).optional(),
@@ -1299,6 +1307,7 @@ export const manifestSchemaV3 = z
     requires: z.array(requiresItemV3Schema).optional(),
     optional: z.array(requiresItemV3Schema).optional(),
     capabilitiesProposed: z.array(z.string()).optional(),
+    subscribes: z.array(z.string().min(1)).optional(),
     network: z
       .object({
         outbound: z.array(z.string().min(1)).optional(),

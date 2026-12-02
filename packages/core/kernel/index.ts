@@ -68,6 +68,7 @@ import {
   IClassroomMessageServiceToken,
   IAssignmentSubmissionServiceToken,
   IXueanActivityProgressServiceToken,
+  IProgressReadServiceToken,
   ILessonReportServiceToken,
   IClassroomSelfMessageServiceToken,
 } from '../di/interfaces.js';
@@ -86,6 +87,7 @@ import { CreditAwardService } from '../di/credit-award-service.js';
 import { ClassroomMessageService } from '../di/classroom-message-service.js';
 import { AssignmentSubmissionService } from '../di/assignment-submission-service.js';
 import { XueanActivityProgressService } from '../di/xuean-activity-progress-service.js';
+import { ProgressReadService } from '../di/progress-read-service.js';
 import { LessonReportService } from '../di/lesson-report-service.js';
 import { ClassroomSelfMessageService } from '../di/classroom-self-message-service.js';
 import { DbSideEffectEnqueuer } from '../di/pending-side-effect-enqueuer.js';
@@ -320,6 +322,8 @@ export class Kernel {
     // 从 plugin 换成宿主派生的学生 actor，避免学生为了发消息被迫拿到 lesson:write。
     this.serviceRegistry.register(IAssignmentSubmissionServiceToken, new AssignmentSubmissionService(flowDb));
     this.serviceRegistry.register(IXueanActivityProgressServiceToken, new XueanActivityProgressService(flowDb));
+    // P2：进度只读服务（逐生明细 + 本人汇总），门禁 `progress:read`。
+    this.serviceRegistry.register(IProgressReadServiceToken, new ProgressReadService(flowDb));
     this.serviceRegistry.register(ILessonReportServiceToken, new LessonReportService(flowDb));
     this.serviceRegistry.register(
       IClassroomSelfMessageServiceToken,

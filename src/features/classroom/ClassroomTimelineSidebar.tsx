@@ -20,6 +20,7 @@ import { isModePacksEnabled } from './mode-pack/flags';
 import { resolveOutlineContribution } from './mode-pack/outlineContribution';
 import { useModePackCatalog } from './mode-pack/useModePackCatalog';
 import { getLessonActivities } from '../../services/lessonActivitiesService.js';
+import type { StudentProgressType } from '../../types/app';
 
 /** 学案活动大纲行（只取渲染所需字段，避免把 config_json 等重字段传进插件指针） */
 type OutlineActivity = {
@@ -46,6 +47,8 @@ export interface ClassroomTimelineSidebarProps {
   expandedSegmentMap: Record<string, boolean>;
   elements: Array<{ id?: string; type?: string; data: string }>;
   selectedLesson: string | null;
+  /** 本课节逐生进度（教师视角）：用于给页行注入环节级完成度，学生端不传 */
+  liveClassStudentProgress?: StudentProgressType[];
   lang: string;
   onToggleAllSegments: () => void;
   onToggleSegmentExpand: (segId: string) => void;
@@ -76,6 +79,17 @@ export function stripHtml(html?: string): string {
     .trim();
 }
 
+/** `student_lesson_progress.completed_segments` 是环节 id 的 JSON 数组串；脏数据一律按空处理。 */
+export function parseCompletedSegments(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 export function ClassroomTimelineSidebar({
   timelineSegments,
   activeSegmentId,
@@ -84,6 +98,7 @@ export function ClassroomTimelineSidebar({
   expandedSegmentMap,
   elements,
   selectedLesson,
+  liveClassStudentProgress,
   lang,
   onToggleAllSegments,
   onToggleSegmentExpand,
@@ -137,6 +152,30 @@ export function ClassroomTimelineSidebar({
       cancelled = true;
     };
   }, [selectedLesson, needsOutlineActivities]);
+
+  // 环节级班级完成度：`completed_segments` 是各学生的已完成环节 id 数组（JSON 串）。
+  // 页行只关心自己所在环节的完成比例，先按环节汇总一次，避免逐页重复解析。
+  const segmentCompletion = useMemo(() => {
+    const totals = new Map<string, { completed: number; total: number }>();
+    for (const seg of timelineSegments) totals.set(seg.id, { completed: 0, total: 0 });
+    for (const row of liveClassStudentProgress ?? []) {
+      const done = parseCompletedSegments(row.completed_segments);
+      for (const seg of timelineSegments) {
+        const entry = totals.get(seg.id);
+        if (!entry) continue;
+        entry.total += 1;
+        if (done.includes(seg.id)) entry.completed += 1;
+      }
+    }
+    const result = new Map<string, { completed: number; total: number; percent: number }>();
+    for (const [segId, entry] of totals) {
+      result.set(segId, {
+        ...entry,
+        percent: entry.total > 0 ? Math.round((entry.completed / entry.total) * 100) : 0,
+      });
+    }
+    return result;
+  }, [timelineSegments, liveClassStudentProgress]);
 
   return (
     <div className="w-[280px] shrink-0 bg-surface border-r border-theme flex flex-col min-h-0 select-none shadow-xs">
@@ -199,6 +238,7 @@ export function ClassroomTimelineSidebar({
               const isOpen = expandedSegmentMap[seg.id] ?? seg.id === activeSegmentId;
               const segPages = getPagesForSegment(seg, idx);
               const cleanNotes = stripHtml(seg.notes);
+              const segProgress = segmentCompletion.get(seg.id) ?? null;
 
               return (
                 <div
@@ -558,6 +598,7 @@ export function ClassroomTimelineSidebar({
                                             isActive: isPageActive,
                                             segment: seg,
                                             lessonId: selectedLesson,
+                                            segmentProgress: segProgress ? { segmentId: seg.id, ...segProgress } : null,
                                             lang,
                                           }}
                                         />

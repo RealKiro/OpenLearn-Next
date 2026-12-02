@@ -45,6 +45,8 @@ interface Manifest {
   requires?: string[];
   optional?: string[];
   capabilitiesProposed?: string[];
+  /** 事件订阅白名单：进度类事件需同时声明 `progress:read`（见进度扩展契约 §8） */
+  subscribes?: string[];
   engines?: { openlearn: string };
   pluginDependencies?: string[];
   provides?: string[];
@@ -524,6 +526,12 @@ interface PluginContext {
      */
     xueanActivityProgress: IXueanActivityProgressService | null | undefined;
     /**
+     * 进度只读（`progress:read`）。`list*` 给教师/管理员逐生明细，
+     * `getMyProgress` 给学生本人（学生上下文不需要 `progress:read`）。
+     * 仅 inline 模式注入；worker / process 隔离模式下该键为 `undefined`。
+     */
+    progressRead: IProgressReadService | null | undefined;
+    /**
      * 课节课后报告聚合摘要（`lesson:read`；仅教师 / 管理员）。
      * 仅 inline 模式注入；worker / process 隔离模式下该键为 `undefined`。
      */
@@ -757,6 +765,98 @@ interface XueanActivityProgressView {
 interface IXueanActivityProgressService {
   getMyActivityProgress(activityId: string): Promise<XueanActivityProgressView | null>;
   listMyActivityProgress(lessonId: string): Promise<XueanActivityProgressView[]>;
+}
+
+/** 课节级进度只读视图（教师/管理员视角，逐生一行）。 */
+interface LessonProgressView {
+  studentId: string;
+  lessonId: string;
+  progressPercent: number;
+  completed: boolean;
+  verified: boolean;
+  verifiedProgressPercent: number | null;
+  lastActivityAt: number | null;
+  /** 行版本号：插件据此做 `sinceRevision` 增量对账 */
+  revision: number;
+}
+
+/** 学案活动进度只读视图（教师/管理员视角，逐生一行）。 */
+interface ActivityProgressView {
+  /** `xuean:<activityId>` */
+  activityId: string;
+  lessonId: string;
+  studentId: string;
+  status: string;
+  progressPercent: number;
+  verified: boolean;
+  score: number | null;
+  gradedAt: number | null;
+  lastActivityAt: number | null;
+  revision: number;
+}
+
+/** 学生本人的进度汇总视图。 */
+interface MyProgressView {
+  lessonId: string;
+  progressPercent: number;
+  completed: boolean;
+  activities: Array<{
+    activityId: string;
+    status: string;
+    progressPercent: number;
+    verified: boolean;
+    score: number | null;
+  }>;
+}
+
+/**
+ * attempt 聚合只读视图（逐生一行，不含逐次记录与作答正文）。
+ *
+ * `learning_surface_attempts` 是权威来源；已用 `courseware_attempt_id` 关联到 Surface
+ * 的课件作答不重复计数，也不参与「最新一次」竞选。
+ */
+interface AttemptProgressView {
+  lessonId: string;
+  studentId: string;
+  /** **legacy** 课件 attempt 次数：只算未关联到 Surface 的历史作答 */
+  coursewareAttempts: number;
+  /** Surface attempt 次数（权威计数，已排除教师预览） */
+  surfaceAttempts: number;
+  /** 两表合计（两集合互斥，不重复计同一次作答） */
+  totalAttempts: number;
+  latestSource: 'courseware' | 'learning_surface' | null;
+  latestAttemptId: string | null;
+  latestStatus: string | null;
+  /** Surface 侧为 `COALESCE(score, auto_score)`，legacy 课件侧通常为 `null` */
+  latestScore: number | null;
+  latestMaxScore: number | null;
+  latestAt: number | null;
+  /** 历史最高分（Surface 权威分 ∪ legacy 课件分） */
+  bestScore: number | null;
+}
+
+/**
+ * 进度只读服务。`list*` 需 `progress:read`（仅教师/管理员，逐生明细）；
+ * `getMyProgress` 学生读本人，不需要声明能力。
+ */
+interface IProgressReadService {
+  listLessonProgress(input: {
+    lessonId: string;
+    classId?: string | null;
+    sinceRevision?: number;
+  }): Promise<LessonProgressView[]>;
+  listActivityProgress(input: {
+    lessonId: string;
+    activityId: string;
+    classId?: string | null;
+    sinceRevision?: number;
+  }): Promise<ActivityProgressView[]>;
+  getMyProgress(input: { lessonId: string }): Promise<MyProgressView>;
+  /**
+   * attempt 粒度聚合（逐生一行）：次数 / 最高分 / 最新一次。
+   * 只给聚合量与最新一次，**不返回** `state_json` 与答题正文。
+   */
+  listLessonAttempts(input: { lessonId: string; classId?: string | null }): Promise<AttemptProgressView[]>;
 }
 
 /** 测评只读摘要。 */
@@ -1555,6 +1655,7 @@ declare const IClassRosterServiceToken: Token<IClassRosterService>;
 declare const ILessonOutlineServiceToken: Token<ILessonOutlineService>;
 declare const IAssignmentSubmissionServiceToken: Token<IAssignmentSubmissionService>;
 declare const IXueanActivityProgressServiceToken: Token<IXueanActivityProgressService>;
+declare const IProgressReadServiceToken: Token<IProgressReadService>;
 declare const ILessonReportServiceToken: Token<ILessonReportService>;
 declare const IClassroomSelfMessageServiceToken: Token<IClassroomSelfMessageService>;
 declare const ILessonEngineServiceToken: Token<ILessonEngineService>;
@@ -1941,6 +2042,11 @@ export type {
   IAssignmentSubmissionService,
   XueanActivityProgressView,
   IXueanActivityProgressService,
+  LessonProgressView,
+  ActivityProgressView,
+  MyProgressView,
+  AttemptProgressView,
+  IProgressReadService,
   ClassroomReportSessionSummary,
   LessonReportSummary,
   ILessonReportService,
@@ -2069,6 +2175,7 @@ export {
   ILessonOutlineServiceToken,
   IAssignmentSubmissionServiceToken,
   IXueanActivityProgressServiceToken,
+  IProgressReadServiceToken,
   ILessonReportServiceToken,
   IClassroomSelfMessageServiceToken,
   ILessonEngineServiceToken,

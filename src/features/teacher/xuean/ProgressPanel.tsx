@@ -13,6 +13,7 @@ import {
 } from '../../../services/lessonActivitiesService.js';
 import { useOptionalAppData } from '../../../context/AppDataContext.js';
 import { ExtensionPointRenderer } from '../../../plugin-host/extension-point-renderer';
+import type { ActivityProgressSlotView } from '../../../plugin-host/types';
 import { onSocketInstance } from '../../../services/socket-service';
 import { Loader2, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 
@@ -44,6 +45,8 @@ type PanelStudent = {
   submission_json?: string | null;
   nudged_at?: number | null;
   nudge_count?: number;
+  /** 迁移 087 起的持久化版本号；面板接口 `SELECT *` 透出，未上报的补空行没有该列 */
+  revision?: number | null;
 };
 
 type PanelData = {
@@ -302,6 +305,23 @@ export function ProgressPanel() {
         {data.activities.map((a, i) => {
           const doneRate = a.summary.total > 0 ? Math.round((a.summary.done / a.summary.total) * 100) : 0;
           const isOpen = expanded[a.id];
+          // 面板接口已经是「活动 × 学生」的行集，直接投影成契约 §5.2 的逐生视图，
+          // 免插件为同一份数据再拉一次 `progressRead.listActivityProgress`。
+          const progress: ActivityProgressSlotView[] = isOpen
+            ? a.students.map((s) => ({
+                activityId: `xuean:${a.id}`,
+                lessonId: a.lesson_id || lessonId,
+                studentId: s.student_id,
+                status: s.status,
+                progressPercent: s.progress_percent,
+                verified: s.verified === 1,
+                score: s.score ?? null,
+                gradedAt: s.graded_at ?? null,
+                lastActivityAt: s.last_activity_at ?? null,
+                revision: Number(s.revision) || 0,
+              }))
+            : [];
+          const revision = progress.reduce((max, row) => Math.max(max, row.revision), 0);
           return (
             <div key={a.id} className="rounded-xl border border-theme bg-surface overflow-hidden">
               {/* 活动摘要行（点击展开） */}
@@ -353,6 +373,8 @@ export function ProgressPanel() {
                         classId: appData?.liveClassSelectedClassId ?? null,
                         summary: a.summary,
                         expanded: true,
+                        progress,
+                        revision,
                       }}
                     />
                   </div>

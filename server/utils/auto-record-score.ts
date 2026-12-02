@@ -19,6 +19,7 @@ import { resolveScoreConfig, type CoursewareScoreConfig } from '../../packages/p
 import { normalizeCompletionForDisplay } from '../../packages/courseware-adapters/completion.js';
 import { deriveAcademicYear } from './academic-year.js';
 import { applyGradeChange } from '../../packages/core/db/assignment-grade-writer.js';
+import { nextProgressRevision } from '../services/progress-revision.js';
 
 /** 视为「已完成」的 attempt 终态。
  *  注意与前端 LiveClassroomView 的 FINISHED_STATUSES 保持一致 —— 曾因前端漏掉
@@ -50,6 +51,8 @@ export interface PromoteResult {
   coursewareName?: string;
   /** 本次录入后是否已满足「课节全部课件完成」，从而推进了课节进度 */
   lessonCompleted?: boolean;
+  /** 推进课节进度时写入的版本号，事件侧原样复用 */
+  lessonRevision?: number;
 }
 
 /**
@@ -228,7 +231,13 @@ export function promoteAttemptToGrade(db: SqliteLike, attemptId: string, options
   const source = options.source ?? 'manual';
   const strategy = options.strategy ?? 'latest';
 
-  type RunOutcome = { assignmentId?: string; skipReason?: PromoteResult['reason']; lessonCompleted?: boolean };
+  type RunOutcome = {
+    assignmentId?: string;
+    skipReason?: PromoteResult['reason'];
+    lessonCompleted?: boolean;
+    /** 课节进度行的版本号，供事件侧与快照共用（见迁移 087） */
+    lessonRevision?: number;
+  };
 
   const run = (): RunOutcome => {
     const existingAssignment = findCoursewareAssignment(db, classId, lessonId, coursewareName, attempt.courseware_uuid);
@@ -295,21 +304,25 @@ export function promoteAttemptToGrade(db: SqliteLike, attemptId: string, options
     // 只有该课节的全部课件都已完成，才把课节进度推进到 100%；
     // 多课件课节里录入单个课件不应提前判定课节完成。
     const lessonCompleted = isLessonCoursewareComplete(db, lessonId, attempt.student_id);
+    let lessonRevision: number | undefined;
     if (lessonCompleted) {
+      // 行版本号与事件版本号同源：一次写库只取一个 revision，事件原样复用
+      lessonRevision = nextProgressRevision(now);
       db.prepare(
         `INSERT INTO student_lesson_progress
-           (student_id, lesson_id, completed, progress_percent, completed_segments, assigned_at, verified, verified_progress_percent, academic_year)
-         VALUES (?, ?, 1, 100, '[]', ?, 1, 100, ?)
+           (student_id, lesson_id, completed, progress_percent, completed_segments, assigned_at, verified, verified_progress_percent, academic_year, revision)
+         VALUES (?, ?, 1, 100, '[]', ?, 1, 100, ?, ?)
          ON CONFLICT(student_id, lesson_id) DO UPDATE SET
            completed = 1,
            progress_percent = 100,
            verified = 1,
            verified_progress_percent = 100,
-           academic_year = COALESCE(excluded.academic_year, student_lesson_progress.academic_year)`,
-      ).run(attempt.student_id, lessonId, now, assignment.academicYear);
+           academic_year = COALESCE(excluded.academic_year, student_lesson_progress.academic_year),
+           revision = excluded.revision`,
+      ).run(attempt.student_id, lessonId, now, assignment.academicYear, lessonRevision);
     }
 
-    return { assignmentId: assignment.id, lessonCompleted };
+    return { assignmentId: assignment.id, lessonCompleted, lessonRevision };
   };
 
   // better-sqlite3 风格的 transaction；非事务环境（Worker RPC 代理）直接执行。
@@ -334,6 +347,7 @@ export function promoteAttemptToGrade(db: SqliteLike, attemptId: string, options
     studentId: attempt.student_id,
     coursewareName,
     lessonCompleted: outcome.lessonCompleted,
+    lessonRevision: outcome.lessonRevision,
   };
 }
 

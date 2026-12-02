@@ -66,6 +66,7 @@ import {
   IClassroomMessageServiceToken,
   IAssignmentSubmissionServiceToken,
   IXueanActivityProgressServiceToken,
+  IProgressReadServiceToken,
   ILessonReportServiceToken,
   IClassroomSelfMessageServiceToken,
 } from '../../../packages/core/di/interfaces.js';
@@ -84,6 +85,7 @@ import { CreditAwardService } from '../../../packages/core/di/credit-award-servi
 import { ClassroomMessageService } from '../../../packages/core/di/classroom-message-service.js';
 import { AssignmentSubmissionService } from '../../../packages/core/di/assignment-submission-service.js';
 import { XueanActivityProgressService } from '../../../packages/core/di/xuean-activity-progress-service.js';
+import { ProgressReadService } from '../../../packages/core/di/progress-read-service.js';
 import { AssessmentReadService } from '../../../packages/core/di/assessment-read-service.js';
 import { LessonReportService } from '../../../packages/core/di/lesson-report-service.js';
 import { ClassroomSelfMessageService } from '../../../packages/core/di/classroom-self-message-service.js';
@@ -381,6 +383,7 @@ describe('金丝雀插件双模式全链路测试（步骤 3）', () => {
       // P0 只读 / 受限扩展服务（金丝雀 token 探针逐项 resolve）
       [IAssignmentSubmissionServiceToken, new AssignmentSubmissionService(db as never)],
       [IXueanActivityProgressServiceToken, new XueanActivityProgressService(db as never)],
+      [IProgressReadServiceToken, new ProgressReadService(db as never)],
       [ILessonReportServiceToken, new LessonReportService(db as never)],
       [
         IClassroomSelfMessageServiceToken,

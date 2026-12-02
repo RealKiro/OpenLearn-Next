@@ -27,6 +27,11 @@
 `graded_at`。结构化答案写入 `submission_json`；讨论帖子单独存放在 `lesson_discussions`。
 字段级说明见 [平台数据表](../reference/platform-data-tables.md)。
 
+`activity_progress.revision`（迁移 `087`）是行版本号：上报 / 批阅时与 `activity.progress_updated`
+事件共用同一个 `nextProgressRevision()` 值，第三方插件丢事件后按
+[进度扩展契约](progress-plugin-extension-contract.md) §5 的 `sinceRevision` 拉增量对账。
+`student_lesson_progress.revision` 同理（教师设定进度 / 课件成绩自动录入推进课节完成时写入）。
+
 ## 2. 内置活动类型
 
 `XUEAN_ACTIVITY_TYPES` 是服务端白名单的唯一事实源（`packages/core/activity-contract/builtins.ts`）：

@@ -1466,6 +1466,7 @@ export function LiveClassroomView({
           currentWhiteboardPage,
           expandedSegmentMap,
           elements,
+          liveClassStudentProgress,
           onToggleAllSegments: handleToggleAllSegments,
           onToggleSegmentExpand: toggleSegmentExpand,
           onAddPage: () => whiteboardRef.current?.addPage?.(),

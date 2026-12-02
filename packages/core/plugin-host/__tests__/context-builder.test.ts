@@ -28,6 +28,7 @@ import {
   IPointsLedgerServiceToken,
   IClassRosterServiceToken,
   ILessonOutlineServiceToken,
+  IProgressReadServiceToken,
 } from '../../di/interfaces.js';
 import { Token } from '../../di/token.js';
 import type { ActionDescriptor } from '../../registry/index.js';
@@ -117,6 +118,14 @@ async function setupRegistry(): Promise<ServiceRegistry> {
   const mockLessonOutline = {
     getOutline: vi.fn().mockResolvedValue({ id: 'les-1', title: '牛顿定律', segments: [] }),
   };
+  const mockProgressRead = {
+    listLessonProgress: vi.fn().mockResolvedValue([]),
+    listActivityProgress: vi.fn().mockResolvedValue([]),
+    listLessonAttempts: vi.fn().mockResolvedValue([]),
+    getMyProgress: vi
+      .fn()
+      .mockResolvedValue({ lessonId: 'les-1', progressPercent: 0, completed: false, activities: [] }),
+  };
   const mockPointsLedger = {
     addPoints: vi.fn().mockResolvedValue({
       studentId: '',
@@ -142,6 +151,7 @@ async function setupRegistry(): Promise<ServiceRegistry> {
   await registry.register(IPointsLedgerServiceToken, mockPointsLedger as any);
   await registry.register(IClassRosterServiceToken, mockRoster);
   await registry.register(ILessonOutlineServiceToken, mockLessonOutline);
+  await registry.register(IProgressReadServiceToken, mockProgressRead);
 
   return registry;
 }
@@ -174,9 +184,9 @@ describe('buildContext', () => {
     expect(ctx.pluginId).toBe('plugin-id-123');
     expect(ctx.manifest).toBe(testManifest);
 
-    // 验证 services 键（7 个核心 + 2 个积分 + 受管名册 + 课节标题 + 4 个 P0 服务）
+    // 验证 services 键（7 个核心 + 2 个积分 + 受管名册 + 课节标题 + 4 个 P0 服务 + 进度只读）
     const keys = Object.keys(ctx.services);
-    expect(keys).toHaveLength(15);
+    expect(keys).toHaveLength(16);
     expect(keys).toContain('commandBus');
     expect(keys).toContain('eventBus');
     expect(keys).toContain('actionRegistry');
@@ -190,6 +200,7 @@ describe('buildContext', () => {
     expect(keys).toContain('lessonOutline');
     expect(keys).toContain('assignmentSubmission');
     expect(keys).toContain('xueanActivityProgress');
+    expect(keys).toContain('progressRead');
     expect(keys).toContain('lessonReport');
     expect(keys).toContain('classroomSelfMessage');
   });
@@ -239,6 +250,74 @@ describe('buildContext', () => {
       } finally {
         error.mockRestore();
       }
+    });
+  });
+
+  describe('services.progressRead', () => {
+    it('声明 progress:read 后可读逐生明细', async () => {
+      const manifest: Manifest = { ...testManifest, capabilitiesProposed: ['progress:read'] };
+      const ctx = await setupContext({ manifest });
+
+      await expect(ctx.services.progressRead!.listLessonProgress({ lessonId: 'les-1' })).resolves.toEqual([]);
+      await expect(
+        ctx.services.progressRead!.listActivityProgress({ lessonId: 'les-1', activityId: 'xuean:act-1' }),
+      ).resolves.toEqual([]);
+    });
+
+    it('未声明 progress:read 时 list* 拒绝，getMyProgress 不受门禁', async () => {
+      const ctx = await setupContext();
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await expect(ctx.services.progressRead!.listLessonProgress({ lessonId: 'les-1' })).rejects.toThrow(
+          /progress:read/,
+        );
+        expect(error.mock.calls.some((call) => String(call[0]).includes('listLessonProgress'))).toBe(true);
+        await expect(ctx.services.progressRead!.getMyProgress({ lessonId: 'les-1' })).resolves.toMatchObject({
+          lessonId: 'les-1',
+          activities: [],
+        });
+      } finally {
+        error.mockRestore();
+      }
+    });
+  });
+
+  describe('services.eventBus 进度订阅门禁', () => {
+    it('只声明能力、未在 subscribes 里列出事件时拒绝', async () => {
+      const ctx = await setupContext({
+        manifest: { ...testManifest, capabilitiesProposed: ['progress:read'] },
+      });
+      await expect(ctx.services.eventBus!.subscribe('activity.progress_updated', () => {})).rejects.toMatchObject({
+        code: 'PROGRESS_SUBSCRIPTION_DENIED',
+        reason: 'not-declared',
+      });
+    });
+
+    it('只声明 subscribes、没有 progress:read 能力时拒绝', async () => {
+      const ctx = await setupContext({
+        manifest: { ...testManifest, subscribes: ['student.progress_updated'] },
+      });
+      await expect(ctx.services.eventBus!.subscribe('student.progress_updated', () => {})).rejects.toMatchObject({
+        code: 'PROGRESS_SUBSCRIPTION_DENIED',
+        reason: 'missing-capability',
+      });
+    });
+
+    it('能力 + 白名单同时满足才放行，且不波及其它事件', async () => {
+      const ctx = await setupContext({
+        manifest: {
+          ...testManifest,
+          capabilitiesProposed: ['progress:read'],
+          subscribes: ['student.progress_updated'],
+        },
+      });
+      await expect(ctx.services.eventBus!.subscribe('student.progress_updated', () => {})).resolves.toBeUndefined();
+      // 非进度事件不受白名单约束（存量插件行为不变）
+      await expect(ctx.services.eventBus!.subscribe('lesson.created', () => {})).resolves.toBeUndefined();
+      // 未列进白名单的另一个进度事件仍拒绝
+      await expect(ctx.services.eventBus!.subscribe('activity.progress_updated', () => {})).rejects.toMatchObject({
+        reason: 'not-declared',
+      });
     });
   });
 

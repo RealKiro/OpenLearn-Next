@@ -892,6 +892,11 @@ export class CoursewareService {
           completed: true,
           completedSegments: [],
           verified: true,
+          // 统一信封（契约 §4.2）：revision 与写库同一版本号，插件据此增量对账
+          kind: 'lesson',
+          subjectId: lessonId,
+          revision: result.lessonRevision,
+          dedupeKey: `${lessonId}:${result.studentId}:lesson:${lessonId}`,
         },
         { correlationId: lessonId },
       );

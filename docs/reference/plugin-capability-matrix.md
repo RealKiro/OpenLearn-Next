@@ -26,7 +26,7 @@
 
 ## 1. 完整权限字符串全集（按模块）
 
-权限字符串的**唯一权威清单是 `packages/core/capability/catalog.ts` 的 `CAP` / `CAPABILITIES`**（Issue #368 收敛后的单点真源）：守卫、方法策略、SDK 校验与 manifest 校验全部从那里取值，`assertValidManifestCapabilities` 报错时列出的合法值就是 `CAPABILITIES`（**32** 条）。本页是它的可读镜像。
+权限字符串的**唯一权威清单是 `packages/core/capability/catalog.ts` 的 `CAP` / `CAPABILITIES`**（Issue #368 收敛后的单点真源）：守卫、方法策略、SDK 校验与 manifest 校验全部从那里取值，`assertValidManifestCapabilities` 报错时列出的合法值就是 `CAPABILITIES`（**33** 条）。本页是它的可读镜像。
 
 > ⚠️ 若你只查到其中一部分（只查 `ActionDescriptor.capabilityRequired`，或只查 `method-policy` 的常量），就会把另一部分的**真实权限**误判成「捏造串」并删掉——删掉后运行期是**静默 403 / `PluginCapabilityDeniedError`**，比误报更难排查。真实事故见 Issue #368：4 个插件的 `pointsLedger.addPoints` 因此全部失效。
 
@@ -35,7 +35,7 @@
 | 组         | 条数 | 闸门                                            | 写进 `capabilitiesProposed` |
 | ---------- | ---- | ----------------------------------------------- | --------------------------- |
 | 资源型     | 19   | `ActionDescriptor.capabilityRequired`           | ✅                          |
-| 方法级     | 8    | `method-policy` 的服务代理 / Security Barrier 3 | ✅                          |
+| 方法级     | 9    | `method-policy` 的服务代理 / Security Barrier 3 | ✅                          |
 | 仅可声明项 | 4    | 无闸门（声明无害，也不构成约束）                | ✅                          |
 | 平台内部   | 1    | 片段命令 gate                                   | ✅（插件片段可声明）        |
 
@@ -96,7 +96,7 @@
 
 `packages/plugins/ai-submit-injector.ts` 的 `capabilitiesProposed` 是**空数组** `[]`——该插件不声明任何权限。
 
-#### 1.2.1 方法级能力字符串（9 条 · `method-policy` 闸门）
+#### 1.2.1 方法级能力字符串（11 条 · `method-policy` 闸门）
 
 这 11 条**不是** `ActionDescriptor.capabilityRequired`，而是 `packages/core/plugin-host/method-policy.ts` 的方法级常量（Security Barrier 3）。它们**同样可以写进 `capabilitiesProposed`**，否则调用对应 `ctx` 方法会被拒：
 
@@ -112,6 +112,7 @@
 | `student-data:read`  | `CAP_STUDENT_DATA_READ`  | 授予读取学生个人敏感数据（积分流水、维度汇总等）所需（§5.3）                            |
 | `student-data:write` | `CAP_STUDENT_DATA_WRITE` | 授予写入 / 变更学生个人敏感数据（积分变动等）所需（§5.3）                               |
 | `assessment:read`    | `CAP_ASSESSMENT_READ`    | 授予通过 `IAssessmentReadService` 读取测评/题库摘要所需（不含标准答案）                 |
+| `progress:read`      | `CAP_PROGRESS_READ`      | 授予通过 `IProgressReadService.list*` 读取全班逐生进度所需；学生读本人进度不要求它      |
 | `skill:script`       | `CAP.SKILL_SCRIPT`       | 授予「为 `ai.skill.provider` 提供沙箱脚本」所需；未获批时脚本被剥离，技能退化为普通技能 |
 
 > ⚠️ `ai:invoke` **同时**也是第 2 套 `RuntimePermission` 的成员（§1.3）。两个登记互不相干、但字符串同名：写进 `capabilitiesProposed` 是声明「插件可驱动 AI 生成」（方法级闸门）；活动生态的 `permissions: ['ai:invoke']` 是运行时开关。**两处都要写才都有权限**。
@@ -364,7 +365,7 @@ const hasPermission = PermissionChecker.validatePermission(desc, request.context
 
 ## 6. 统计口径
 
-- **可声明权限全集（`CAPABILITIES`）**：**32** 条 = 资源型 19 + 方法级 9 + 仅可声明 3 + 平台内部 1（`python3 audit-tools/agent_facts.py --check` 可校验）。
+- **可声明权限全集（`CAPABILITIES`）**：**33** 条 = 资源型 19 + 方法级 10 + 仅可声明 3 + 平台内部 1（`python3 audit-tools/agent_facts.py --check` 可校验）。
 - 其中用作 `capabilityRequired` 的：**19** 条（⚠️ 旧版本文档写「20」是错的——多出来的那条来自 SDK `.d.ts` 的 JSDoc 注释 `capabilityRequired: 'segment:gate_eval'`，不是真声明；见 `audit-tools/agent_facts.py` 里的排除规则）。
 - 方法级（`method-policy` 闸门）：**9** 条（§1.2.1）。
 - 专有学生数据能力声明（隐私审计）：**2** 个（`student-data:read` / `student-data:write`）。

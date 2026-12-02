@@ -27,6 +27,7 @@
     "plugin:write",
     "process:read",
     "process:write",
+    "progress:read",
     "segment:gate_eval",
     "skill:script",
     "student-data:read",
@@ -71,6 +72,7 @@
     "CAP_TASK_REGISTER": "task:register",
     "CAP_STUDENT_DATA_READ": "student-data:read",
     "CAP_ASSESSMENT_READ": "assessment:read",
+    "CAP_PROGRESS_READ": "progress:read",
     "CAP_STUDENT_DATA_WRITE": "student-data:write"
   },
   "runtime_permission": [

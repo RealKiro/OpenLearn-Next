@@ -200,7 +200,7 @@ describe('createRouteDispatcher', () => {
     });
   });
 
-  it('delivers student.progress_updated to the lesson + class + student user room', () => {
+  it('delivers student.progress_updated to the student user room + lesson staff room only', () => {
     const { emitted, deps } = buildDeps((sql) =>
       sql.includes('classroom_sessions') ? { class_id: 'C1', stage: 'IN_CLASS_TEACHING' } : undefined,
     );
@@ -211,7 +211,8 @@ describe('createRouteDispatcher', () => {
 
     expect(emitted[0]).toMatchObject({
       scope: 'room',
-      rooms: ['L1', 'class-C1', userRoom('s1')],
+      // 收敛后不再投课节 / 班级房间：同班学生不得收到他人进度
+      rooms: [`lesson-staff-L1`, userRoom('s1')],
       event: 'student-progress-updated',
     });
   });

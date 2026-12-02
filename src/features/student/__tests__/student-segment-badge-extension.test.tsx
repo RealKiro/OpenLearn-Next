@@ -85,6 +85,8 @@ describe('student.segment.badge extension slot', () => {
     expect(capturedProps.lessonId).toBe('lesson_101');
     expect(capturedProps.lang).toBe('zh');
     expect(capturedProps.isLocked).toBe(false);
+    // 契约 §7：学生端环节徽标拿到本人课节进度，插件无需再拉一次
+    expect(capturedProps.progressPercent).toBe(40);
   });
 
   it('passes isLocked true when active segment is locked by gate', async () => {

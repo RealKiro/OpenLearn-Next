@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { getPresentStudentIds, PRESENCE_STAFF_ROOM, setupPresence } from '../presence.js';
+import { getPresentStudentIds, joinStaffSocketRooms, PRESENCE_STAFF_ROOM, setupPresence } from '../presence.js';
 import { lessonActiveSegments } from '../shared-state.js';
 import { kernelContainer } from '../../packages/core/kernel/index.js';
 
@@ -30,6 +30,8 @@ function buildMocks(
 ) {
   const globalEmitted: Emitted[] = [];
   const connectionHandlers: ((socket: any) => void)[] = [];
+  /** `io.in(room).socketsJoin(...)` 的调用记录（joinStaffSocketRooms 的补挂路径） */
+  const roomJoins: { room: string; rooms: string[] }[] = [];
 
   const io = {
     on: (event: string, cb: (socket: any) => void) => {
@@ -38,6 +40,11 @@ function buildMocks(
     emit: (event: string, payload: unknown) => {
       globalEmitted.push({ scope: 'global', event, payload });
     },
+    in: (room: string) => ({
+      socketsJoin: (rooms: string | string[]) => {
+        roomJoins.push({ room, rooms: Array.isArray(rooms) ? rooms : [rooms] });
+      },
+    }),
     to: (rooms: string | string[]) => ({
       emit: (event: string, payload: unknown) => {
         for (const room of Array.isArray(rooms) ? rooms : [rooms]) {
@@ -102,7 +109,7 @@ function buildMocks(
     return socket;
   }
 
-  return { globalEmitted, io, eventBus, deps, connect };
+  return { globalEmitted, roomJoins, io, eventBus, deps, connect };
 }
 
 describe('setupPresence', () => {
@@ -384,6 +391,26 @@ describe('setupPresence', () => {
         'lesson-staff-les-live-1',
         'user-usr-t1',
       ]);
+    });
+
+    it('开课前已连接的协同教师不在 lesson-staff 房间，开课/切课时由 joinStaffSocketRooms 补挂', () => {
+      // 「只开监控页、没切课节」的典型时序：socket 先连上（那时课节还没开，查询返回空），
+      // 之后由别人开课。教师自己没有触发 stage transition，房间只能靠服务端补挂
+      // （routes/classroom.ts 的 stage 变更）或教师面板显式 `join-room` 拿到。
+      const m = buildMocks({ teacherLessonIds: { 'usr-t2': [] } });
+      const socket = m.connect('sock-t2', { userId: 'usr-t2', role: 'teacher', username: 't2', name: 't2' });
+      expect(socket._joinedRooms).not.toContain('lesson-staff-les-live-1');
+
+      joinStaffSocketRooms(m.io, 'usr-t2', 'les-live-1', 'cls-1');
+      expect(m.roomJoins).toEqual([
+        { room: 'user-usr-t2', rooms: ['lesson-staff-les-live-1', 'les-live-1', 'class-cls-1'] },
+      ]);
+    });
+
+    it('开课之后才连接的教师在连接时就能拿到 lesson-staff 房间（无需切课节）', () => {
+      const m = buildMocks({ teacherLessonIds: { 'usr-t3': ['les-live-1'] } });
+      const socket = m.connect('sock-t3', { userId: 'usr-t3', role: 'teacher', username: 't3', name: 't3' });
+      expect(socket._joinedRooms).toContain('lesson-staff-les-live-1');
     });
 
     it('作业工作区伪课节房间不参与教师自动加入', () => {

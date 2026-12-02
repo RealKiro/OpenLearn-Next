@@ -108,6 +108,7 @@ export default {
           'pointsDimension',
           'pointsLedger',
           'processManager',
+          'progressRead',
           'roster',
           'storage',
           'xueanActivityProgress',
