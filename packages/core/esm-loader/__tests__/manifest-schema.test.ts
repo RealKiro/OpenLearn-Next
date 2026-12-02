@@ -377,3 +377,38 @@ describe('manifestSchema — 声明式可视沙箱视图 view 不被 strip', () 
     ).toThrow();
   });
 });
+
+/**
+ * learning.surface 渲染器：宿主只消费 view，因此安装期就要求 view 必填，
+ * 且第三方渲染器一律 sandbox —— 避免「安装通过但运行时缺 view / 被降级」的静默失效。
+ */
+describe('manifestSchema — learning.surface 渲染器声明', () => {
+  const base = { id: 'ext-surface', name: 'Surface', version: '1.0.0', main: 'index.js' };
+  const renderer = { id: 'quiz_surface', label: '测验', sourceKinds: ['resource'] };
+
+  it('accepts a sandbox renderer with view', () => {
+    const parsed = manifestSchema.parse({
+      ...base,
+      contributes: { 'learning.surface': [{ ...renderer, view: 'surface.html' }] },
+    }) as { contributes: Record<string, Array<Record<string, unknown>>> };
+    expect(parsed.contributes['learning.surface'][0].view).toBe('surface.html');
+  });
+
+  it('rejects a renderer that only declares entry', () => {
+    expect(() =>
+      manifestSchema.parse({
+        ...base,
+        contributes: { 'learning.surface': [{ ...renderer, entry: 'surface.html' }] },
+      }),
+    ).toThrow();
+  });
+
+  it('rejects an inline renderer', () => {
+    expect(() =>
+      manifestSchema.parse({
+        ...base,
+        contributes: { 'learning.surface': [{ ...renderer, view: 'surface.html', execution: 'inline' }] },
+      }),
+    ).toThrow(/sandbox/);
+  });
+});

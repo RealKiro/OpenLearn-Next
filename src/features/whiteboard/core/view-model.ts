@@ -295,12 +295,15 @@ export interface FullscreenReadOnlyPolicy {
 export function resolveFullscreenReadOnlyPolicy({
   readOnly,
   elementType,
+  interactiveOverride,
 }: {
   readOnly: boolean;
   elementType?: string | null;
+  /** 按内容能力显式放行（如可提交的学习面）；未声明时沿用元素类型白名单。 */
+  interactiveOverride?: boolean;
 }): FullscreenReadOnlyPolicy {
-  const contentInteractive =
-    !readOnly || (typeof elementType === 'string' && FULLSCREEN_READONLY_INTERACTIVE_TYPES.has(elementType));
+  const typeInteractive = typeof elementType === 'string' && FULLSCREEN_READONLY_INTERACTIVE_TYPES.has(elementType);
+  const contentInteractive = !readOnly || interactiveOverride === true || typeInteractive;
   return {
     contentInteractive,
     pointerEvents: contentInteractive ? 'auto' : 'none',

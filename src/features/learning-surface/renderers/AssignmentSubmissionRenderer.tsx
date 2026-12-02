@@ -91,7 +91,7 @@ export function AssignmentSubmissionRenderer({ contentRef, lessonId, preview }: 
         aria-live="polite"
         className="w-full h-full flex items-center justify-center gap-2 text-xs text-gray-400 bg-slate-50 rounded-xl"
       >
-        <Loader2 size={14} className="animate-spin" />
+        <Loader2 size={14} className="animate-spin motion-reduce:animate-none" />
         作业加载中…
       </div>
     );
@@ -111,7 +111,7 @@ export function AssignmentSubmissionRenderer({ contentRef, lessonId, preview }: 
             className="p-1.5 rounded-lg border border-theme text-muted hover:bg-white"
             aria-label="刷新作业"
           >
-            <RefreshCw size={12} className={loading ? 'animate-spin' : ''} />
+            <RefreshCw size={12} className={loading ? 'animate-spin motion-reduce:animate-none' : ''} />
           </button>
         </div>
 

@@ -4,6 +4,7 @@ import { BookOpen, Minimize2 } from 'lucide-react';
 import Markdown from 'react-markdown';
 import { sanitizeHref } from '../../../../packages/core/security/url-safety.js';
 import { resolveFullscreenReadOnlyPolicy } from '../core/view-model';
+import { useSurfaceInteractiveInFullscreen } from './useSurfaceInteractive';
 
 export type FullscreenRendererProps = {
   elementType: string;
@@ -133,6 +134,10 @@ export const FullscreenOverlay: React.FC<{
   renderContent,
   bounds,
 }) => {
+  // 学习面在专注锁定下是否可作答，取决于绑定渲染器的能力，而非元素类型本身。
+  const surfaceId = type === 'learning_surface' && typeof data?.surfaceId === 'string' ? data.surfaceId : undefined;
+  const surfaceInteractive = useSurfaceInteractiveInFullscreen(surfaceId, readOnly && !!surfaceId);
+
   React.useEffect(() => {
     if (!dismissible) return;
     const handleEsc = (e: KeyboardEvent) => {
@@ -260,7 +265,11 @@ export const FullscreenOverlay: React.FC<{
         {/* 原先此处还有一个右上角悬浮 X 关闭按钮，与标题栏的「退出全屏」功能完全
             重复（两者都调用同一个 onClose），已移除。ESC 退出仍然有效。 */}
         {(() => {
-          const readOnlyPolicy = resolveFullscreenReadOnlyPolicy({ readOnly, elementType: type });
+          const readOnlyPolicy = resolveFullscreenReadOnlyPolicy({
+            readOnly,
+            elementType: type,
+            interactiveOverride: surfaceInteractive,
+          });
           return (
             <div
               ref={attachContent}
@@ -415,7 +424,9 @@ function DefaultFullscreenRenderer({ data, lessonId }: FullscreenRendererProps) 
 
   if (field === 'coursewareUuid') {
     return (
-      <div className="flex items-center justify-center h-full text-sm text-gray-500">课件内容请在学习面中全屏查看</div>
+      <div className="flex items-center justify-center h-full text-sm text-gray-500">
+        课件内容请在互动组件中全屏查看
+      </div>
     );
   }
 

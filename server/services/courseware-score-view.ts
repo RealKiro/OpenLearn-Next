@@ -202,7 +202,47 @@ export function buildCoursewareScoreView(
     });
   }
 
-  for (const row of loadSurfaceAttempts(db, options, allowedStudentIds)) {
+  const surfaceRows = loadSurfaceAttempts(db, options, allowedStudentIds);
+  // courseware_attempt 列表可能被 limit / uuid 条件截断；对带显式关联的行按 id 补查，
+  // 保证 085 的 attemptId 关联在分页/过滤下仍然生效。
+  const unresolvedIds = [
+    ...new Set(
+      surfaceRows
+        .filter((row) => row.courseware_attempt_id && !attemptIdKey.has(row.courseware_attempt_id))
+        .map((row) => row.courseware_attempt_id as string),
+    ),
+  ];
+  if (unresolvedIds.length > 0) {
+    try {
+      const placeholders = unresolvedIds.map(() => '?').join(',');
+      const resolved = db
+        .prepare(
+          `SELECT a.id AS attempt_id, cw.uuid AS courseware_uuid, a.student_id
+             FROM courseware_attempt a
+             JOIN courseware cw ON a.courseware_id = cw.id
+            WHERE a.id IN (${placeholders})`,
+        )
+        .all(...unresolvedIds) as Array<{ attempt_id: string; courseware_uuid: string; student_id: string }>;
+      const surfaceStudentByAttempt = new Map(
+        surfaceRows
+          .filter((row) => row.courseware_attempt_id)
+          .map((row) => [row.courseware_attempt_id as string, row.student_id]),
+      );
+      for (const row of resolved) {
+        // 学生不匹配或不在班级范围内时不建立关联，维持原有 (课件, 学生) 回退。
+        if (surfaceStudentByAttempt.get(row.attempt_id) !== row.student_id) continue;
+        if (allowedStudentIds && !allowedStudentIds.has(row.student_id)) continue;
+        attemptIdKey.set(row.attempt_id, {
+          key: keyOf(row.courseware_uuid, row.student_id),
+          coursewareUuid: row.courseware_uuid,
+        });
+      }
+    } catch {
+      // 补查失败：维持现有回退逻辑
+    }
+  }
+
+  for (const row of surfaceRows) {
     const coursewareUuid = parseCoursewareRef(row.content_ref_json);
     if (!coursewareUuid) continue;
     // 有显式关联时优先按 attemptId 命中同一条作答；否则回退到 (课件, 学生)。

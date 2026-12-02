@@ -146,7 +146,8 @@ describe('unified courseware score view (Issue IKYP8P)', () => {
     ).run(linkedCoursewareId, linkedCoursewareUuid, '关联课件', 'html', 'index.html', now);
     db.prepare(
       'INSERT OR REPLACE INTO courseware_attempt (id, courseware_id, student_id, started_at, status) VALUES (?, ?, ?, ?, ?)',
-    ).run(linkedAttempt, linkedCoursewareId, stuA, now, 'completed');
+      // 让它排在其他 attempt 之后：limit=2 时会被截断，用于验证补查链路
+    ).run(linkedAttempt, linkedCoursewareId, stuA, now - 1000, 'completed');
     db.prepare(
       'INSERT OR REPLACE INTO learning_surfaces (id, lesson_id, kind, owner_id, content_ref_json, deleted_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(
@@ -226,6 +227,18 @@ describe('unified courseware score view (Issue IKYP8P)', () => {
     expect(rows[0].score).toBe(88);
     expect(rows[0].source).toBe('learning-surface');
     expect(rows[0].hasSurfaceAttempt).toBe(true);
+  });
+
+  it('courseware_attempt 被 limit 截断时，显式关联仍按 attemptId 归到正确课件', () => {
+    // limit=2 时 linkedAttempt（started_at 更早）不在 courseware_attempt 列表里；
+    // 补查后 Surface 行仍应归到 linkedCoursewareUuid，而不是回退到过期引用 staleUuid。
+    const rows = buildCoursewareScoreView(kernelContainer.db, { classId, limit: 2 });
+    expect(rows.some((row) => row.coursewareUuid === staleUuid)).toBe(false);
+    const linked = rows.find((row) => row.coursewareUuid === linkedCoursewareUuid);
+    expect(linked).toBeDefined();
+    expect(linked?.studentId).toBe(stuA);
+    expect(linked?.score).toBe(88);
+    expect(linked?.source).toBe('learning-surface');
   });
 
   it('班级过滤生效：外班学生不出现', () => {

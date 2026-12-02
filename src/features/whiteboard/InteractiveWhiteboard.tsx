@@ -3109,7 +3109,11 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
                   }}
                 >
                   <WidgetFrame
-                    {...getWidgetTitleBarProps('学习面', <Layers size={13} className="text-primary-theme" />, 'indigo')}
+                    {...getWidgetTitleBarProps(
+                      typeof data.title === 'string' && data.title.trim() ? data.title : '互动组件',
+                      <Layers size={13} className="text-primary-theme" />,
+                      'indigo',
+                    )}
                     contentClassName="wb-widget-container flex-1 bg-white overflow-hidden relative min-h-0"
                   >
                     {surfaceId ? (
@@ -3124,7 +3128,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
                       />
                     ) : (
                       <div className="w-full h-full flex flex-col items-center justify-center gap-1 p-4 text-center bg-slate-50">
-                        <p className="text-sm font-semibold text-gray-700">学习面未绑定内容</p>
+                        <p className="text-sm font-semibold text-gray-700">互动组件未绑定内容</p>
                         <p className="text-xs text-gray-400">在属性栏选择渲染器与资源后即可显示</p>
                       </div>
                     )}

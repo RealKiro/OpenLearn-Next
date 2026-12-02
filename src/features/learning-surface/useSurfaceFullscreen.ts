@@ -46,7 +46,13 @@ export function useSurfaceFullscreen(ref: SurfaceFullscreenTarget): UseSurfaceFu
       const target = ref.current;
       const active = Boolean(target) && activeFullscreenElement() === target;
       setNativeActive(active);
-      if (!active && !degradedRef.current) setIsFullscreen(false);
+      if (!active && !degradedRef.current) {
+        setIsFullscreen(false);
+        // 系统 Esc 退出原生全屏不经过 exit()，这里补回触发按钮的焦点。
+        const previous = previousFocusRef.current;
+        previousFocusRef.current = null;
+        previous?.focus?.();
+      }
     };
     document.addEventListener('fullscreenchange', onChange);
     document.addEventListener('webkitfullscreenchange', onChange as EventListener);

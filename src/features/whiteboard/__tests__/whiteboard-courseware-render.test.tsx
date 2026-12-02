@@ -214,13 +214,13 @@ describe('存量 html-applet 渲染', () => {
 
 describe('learning_surface 渲染', () => {
   it('透传 surfaceId / hostId / title / lessonId，并以教师预览模式加载', async () => {
-    renderBoard([surfaceElement({ title: '学习面', surfaceId: 'surface-1' })]);
+    renderBoard([surfaceElement({ title: '互动组件', surfaceId: 'surface-1' })]);
     await act(async () => {});
 
     const host = screen.getByTestId('mock-learning-surface');
     expect(host.getAttribute('data-surface-id')).toBe('surface-1');
     expect(host.getAttribute('data-host-id')).toBe('el-surface');
-    expect(host.getAttribute('data-title')).toBe('学习面');
+    expect(host.getAttribute('data-title')).toBe('互动组件');
     expect(host.getAttribute('data-lesson-id')).toBe('lesson-courseware');
     expect(host.getAttribute('data-preview')).toBe('true');
     // 白板画布内不做懒挂载，进入页面就应渲染内容
@@ -238,7 +238,7 @@ describe('learning_surface 渲染', () => {
     renderBoard([surfaceElement({ title: { not: 'a string' }, surfaceId: 'surface-3' })]);
     await act(async () => {});
 
-    expect(screen.getByText('学习面')).toBeTruthy();
+    expect(screen.getByText('互动组件')).toBeTruthy();
     const host = screen.getByTestId('mock-learning-surface');
     expect(host.getAttribute('data-title')).toBe('');
     expect(host.getAttribute('data-surface-id')).toBe('surface-3');
@@ -253,7 +253,7 @@ describe('learning_surface 渲染', () => {
     await act(async () => {});
 
     expect(screen.queryByTestId('mock-learning-surface')).toBeNull();
-    expect(screen.getByText('学习面未绑定内容')).toBeTruthy();
+    expect(screen.getByText('互动组件未绑定内容')).toBeTruthy();
     expect(screen.getByText('在属性栏选择渲染器与资源后即可显示')).toBeTruthy();
   });
 });

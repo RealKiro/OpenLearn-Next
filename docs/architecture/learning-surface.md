@@ -175,8 +175,8 @@ interface LearningContentRef {
 }
 ```
 
-- `execution: 'inline'` 仅允许宿主内置渲染器；插件声明为 `inline` 时安装期拒绝或强制降级为 `sandbox`。
-- `view` 与 `entry` 二选一；`view` 为插件静态目录下的相对路径。
+- `execution: 'inline'` 仅允许宿主内置渲染器；插件声明为 `inline` 在安装期即被拒绝。
+- `view` 必填且为插件静态目录下的相对路径；`entry` 仅作为旧 manifest 的兼容字段保留，运行时忽略。
 - 安装期通过 zod schema 校验，SDK 自动生成类型。
 
 ### 6.2 运行时事件
@@ -222,7 +222,7 @@ host → iframe: { channel: 'ol-plugin-view', type: 'state.patch', payload }
 
 - 首次收到 `progress` / `submit` 时才创建 attempt；不产生空记录。
 - 再次进入优先续用最近一条未提交 attempt；已提交时按 `maxAttempts` 决定新建或只读。
-- `submit` / `finish` 必须在线确认；断网时允许本地草稿，禁止假提交。
+- `submit` / `finish` 必须在线确认；断网时禁止假提交（本地草稿尚未实现）。
 - 教师预览写入 `is_preview = 1`，不计入学生统计、榜单和完成率。
 
 ### 7.2 权限
@@ -351,8 +351,8 @@ host → iframe: { channel: 'ol-plugin-view', type: 'state.patch', payload }
 - `presentation` 复用 `RevealPresentationWrapper`：支持资源库 `.md/.pdf/.pptx` 与内联 Markdown（`config.markdown`，纯文本上限 64KB），翻页只通过 `onSlideChange` 上报，不写回元素。
 - `assignment_submission` 覆盖 `source.kind='assignment'`（作业定义）与 `'activity'`（课时级随堂提交），学生侧复用作业提交弹窗与随堂提交面板，教师侧显示统计概览；attempt 由作业域桥接维护（`attemptMode='bridge'`），不重复创建。
 - attempt 生命周期抽成 `useLearningSurfaceAttempt`：进入时恢复最近 attempt，`progress` 1 秒防抖，`submit` 幂等；只读态由宿主统一注入。
-- 插件事件通道（方案 A）：沙箱脚本新增 `bridge.surface.progress / submit / onStatePatch`，宿主只接受来源匹配、事件名合法、payload ≤ 64KB 的消息；`init` 携带 `surfaceId / rendererId / state`，并通过 `state.patch` 回灌恢复进度。
-- 安装期校验（`manifest-schema.ts`）：`contributes['learning.surface']` 使用 strict schema 校验 `id/label/sourceKinds/capabilities/defaultSize/minSize/aspectRatio`，`view` 必须是插件目录下的相对路径（拒绝穿越、协议与绝对路径），`view` 与 `entry` 至少声明一个。
+- 插件事件通道（方案 A）：沙箱脚本新增 `bridge.surface.ready / progress / submit / finish / error / onStatePatch`，宿主只接受来源匹配、事件名合法、payload ≤ 64KB 的消息；`init` 携带 `surfaceId / rendererId / state`，并通过 `state.patch` 回灌恢复进度。`finish` 与 `submit` 走同一提交路径（宿主按 attempt 幂等），`error` 只展示可读提示、不暴露内部码。
+- 安装期校验（`manifest-schema.ts`）：`contributes['learning.surface']` 使用 strict schema 校验 `id/label/sourceKinds/capabilities/defaultSize/minSize/aspectRatio`，`view` 必填且必须是插件目录下的相对路径（拒绝穿越、协议与绝对路径），`entry` 仅为兼容旧 manifest 的被忽略字段；`execution: 'inline'` 在安装期拒绝。
 
 ### 阶段 5：存量内容迁移
 
@@ -370,7 +370,7 @@ host → iframe: { channel: 'ol-plugin-view', type: 'state.patch', payload }
 - `whiteboard.draw` 收到 `html-applet` 时由服务端自动转成 `learning_surface`（手写 HTML 幂等落到 `system_resources`），对 AI / 旧插件透明；无来源时返回 400。
 - 保留：`CoursewareHost`（Surface 渲染器依赖）、课程包 v1 导入兼容（`html-applet` 自动转换）、迁移 DOWN（回滚）。课程包 v2 原生导出 Surface。
 - 作品展示改为从 Surface 读取课件引用，并保留旧 `html-applet` 兼容分支。
-- 验收：白板一页多 Surface、学案活动与首页块、作业提交 / 评分 / 互评、断网草稿、教师预览、快照恢复、课程包往返；全量门禁、docs 构建与 audit 通过。
+- 验收：白板一页多 Surface、学案活动与首页块、作业提交 / 评分 / 互评、教师预览、快照恢复、课程包往返；全量门禁、docs 构建与 audit 通过。（断网草稿尚未实现，不列入验收。）
 
 ### 阶段 7：运行时统一与读路径收口
 

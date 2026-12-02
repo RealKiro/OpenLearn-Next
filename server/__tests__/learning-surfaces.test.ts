@@ -269,6 +269,36 @@ describe('learning-surface 路由（阶段 1 状态底座）', () => {
     expect(otherTeacherView.status).toBe(403);
   });
 
+  it('/mine 按 surfaceId 精确过滤，不串到同课时的其他 Surface', async () => {
+    const first = await createSurface(teacherToken, { ownerId: 'wb-el-mine-first', title: '第一个 Surface' });
+    const second = await createSurface(teacherToken, { ownerId: 'wb-el-mine-second', title: '第二个 Surface' });
+    const firstId = first.body.id as string;
+    const secondId = second.body.id as string;
+
+    const firstAttempt = await api('/api/learning-surface-attempts', {
+      method: 'POST',
+      headers: cookie(tokenB),
+      body: JSON.stringify({ surfaceId: firstId, lessonId }),
+    });
+    expect(firstAttempt.status).toBe(201);
+    const secondAttempt = await api('/api/learning-surface-attempts', {
+      method: 'POST',
+      headers: cookie(tokenB),
+      body: JSON.stringify({ surfaceId: secondId, lessonId }),
+    });
+    expect(secondAttempt.status).toBe(201);
+
+    const scoped = await api(`/api/learning-surface-attempts/mine?lessonId=${lessonId}&surfaceId=${secondId}`, {
+      headers: cookie(tokenB),
+    });
+    expect(scoped.status).toBe(200);
+    const rows = scoped.body as Array<{ id: string; surface_id: string }>;
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((row) => row.surface_id === secondId)).toBe(true);
+    expect(rows.some((row) => row.id === secondAttempt.body.id)).toBe(true);
+    expect(rows.some((row) => row.id === firstAttempt.body.id)).toBe(false);
+  });
+
   it('提交透传 completion，缺省仍为 1，越界返回 400', async () => {
     const surface = await createSurface(teacherToken, { ownerId: 'wb-el-completion', title: '完成度透传' });
     const surfaceId = surface.body.id as string;

@@ -15,6 +15,7 @@ import './renderers/builtins';
 import { getSurfaceRenderer, loadSurfaceRendererDirectory, sandboxRendererFromDescriptor } from './renderers/registry';
 import { SandboxSurfaceRenderer } from './renderers/SandboxSurfaceRenderer';
 import { useLearningSurfaceAttempt } from './useLearningSurfaceAttempt';
+import { useWhiteboardViewStore } from '../../store/whiteboardViewStore';
 import { useSurfaceFullscreen } from './useSurfaceFullscreen';
 import type {
   LearningContentRef,
@@ -58,6 +59,26 @@ function parseContentRef(json: string): LearningContentRef | null {
   }
 }
 
+/** 未配置标题时的可读回落：用内容来源代替内部 rendererId，便于同页多实例区分。 */
+export function surfaceFallbackTitle(ref: LearningContentRef): string {
+  const shortId = ref.source.id ? ref.source.id.slice(0, 8) : '';
+  const withId = (label: string) => (shortId ? `${label} · ${shortId}` : label);
+  switch (ref.source.kind) {
+    case 'courseware':
+      return withId('互动课件');
+    case 'resource':
+      return withId('资源');
+    case 'inline':
+      return '内联内容';
+    case 'assignment':
+      return withId('作业');
+    case 'activity':
+      return withId('活动');
+    default:
+      return '互动组件';
+  }
+}
+
 export function LearningSurfaceHost({
   surfaceId,
   lessonId,
@@ -70,6 +91,14 @@ export function LearningSurfaceHost({
   const [state, setState] = useState<HostState>({ status: 'loading' });
   const surfaceRef = useRef<HTMLDivElement>(null);
   const fullscreen = useSurfaceFullscreen(surfaceRef);
+  const remoteFullscreenActive = useWhiteboardViewStore(
+    (s) => !!s.remoteFullscreenElementId || !!s.remoteBrowserFullscreenElementId || !!s.remoteFillElementId,
+  );
+
+  // 教师广播全屏进入时退出学生自身 Surface 全屏，避免两层遮罩叠加、Esc 归属不清。
+  useEffect(() => {
+    if (remoteFullscreenActive && fullscreen.isFullscreen) void fullscreen.exit();
+  }, [remoteFullscreenActive, fullscreen.isFullscreen, fullscreen.exit]);
 
   useEffect(() => {
     let cancelled = false;
@@ -77,7 +106,7 @@ export function LearningSurfaceHost({
 
     fetch(`/api/learning-surfaces/${encodeURIComponent(surfaceId)}`)
       .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw new Error('内容加载失败');
         return (await res.json()) as LearningSurfaceRow;
       })
       .then((surface) => {
@@ -89,9 +118,10 @@ export function LearningSurfaceHost({
         }
         setState({ status: 'ready', surface, contentRef });
       })
-      .catch((err: unknown) => {
+      .catch(() => {
         if (cancelled) return;
-        setState({ status: 'error', message: err instanceof Error ? err.message : '内容暂不可用' });
+        // 不向用户暴露内部错误细节（HTTP 状态、后端 message 等）。
+        setState({ status: 'error', message: '内容暂不可用，请稍后重试' });
       });
 
     return () => {
@@ -126,9 +156,18 @@ export function LearningSurfaceHost({
     <div
       ref={surfaceRef}
       data-surface-fullscreen={fullscreen.isFullscreen || undefined}
-      className={`${wrapClass(className)} ${fullscreen.isFullscreen ? 'fixed inset-0 z-[120] bg-surface p-4' : ''}`}
+      data-surface-scope={hostId ?? surfaceId}
+      tabIndex={0}
+      style={
+        !fullscreen.isFullscreen && state.contentRef.config?.aspectRatio
+          ? { aspectRatio: state.contentRef.config.aspectRatio.replace(':', ' / ') }
+          : undefined
+      }
+      className={`${wrapClass(className)} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-theme/50 ${
+        fullscreen.isFullscreen ? 'fixed inset-0 z-[120] bg-surface p-4' : ''
+      }`}
       role="region"
-      aria-label={title ?? state.contentRef.config?.title ?? state.contentRef.rendererId}
+      aria-label={title ?? state.contentRef.config?.title ?? surfaceFallbackTitle(state.contentRef)}
     >
       <button
         type="button"
@@ -136,7 +175,7 @@ export function LearningSurfaceHost({
         aria-pressed={fullscreen.isFullscreen}
         aria-label={fullscreen.isFullscreen ? '退出全屏' : '全屏查看'}
         title={fullscreen.isFullscreen ? '退出全屏' : '全屏查看'}
-        className="absolute right-2 top-2 z-10 inline-flex items-center justify-center rounded-lg border border-theme bg-surface/90 p-1.5 text-muted shadow-xs transition-colors hover:text-main focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-theme/50"
+        className="absolute right-2 top-2 z-10 inline-flex items-center justify-center rounded-lg border border-theme bg-surface/90 p-1.5 text-muted shadow-xs transition-colors motion-reduce:transition-none hover:text-main focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-theme/50"
       >
         {fullscreen.isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
       </button>
@@ -194,7 +233,7 @@ function SurfaceBody({
   if (!renderer) {
     return (
       <SurfacePlaceholder
-        title={title ?? contentRef.config?.title ?? contentRef.rendererId}
+        title={title ?? contentRef.config?.title ?? surfaceFallbackTitle(contentRef)}
         message={directoryFailed ? '渲染器目录加载失败' : '该内容类型的渲染器尚未注册'}
         rendererId={contentRef.rendererId}
       />
@@ -244,6 +283,7 @@ function RendererMount({
     lessonId,
     hostId: hostId ?? surface.id,
     preview,
+    capabilities: renderer.capabilities,
     attempt,
     readOnly,
     onProgress,

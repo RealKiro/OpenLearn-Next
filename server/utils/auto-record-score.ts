@@ -912,6 +912,10 @@ export function autoRecordForLesson(
 
   for (const row of dedupedRows) {
     const attemptId = String(row.attempt_id);
+    // 报表展示与写入路径保持同一口径：写入侧 loadAttempt 已应用 Surface override，
+    // 报表回退展示也必须读权威分，不能退回 submission_result 原值。
+    const scoreOverride = loadSurfaceScoreOverride(db, attemptId);
+    const effectiveScore = scoreOverride?.score ?? row.score;
     const studentId = String(row.student_id);
     const coursewareName = String(row.courseware_name ?? '互动课件');
 
@@ -932,7 +936,7 @@ export function autoRecordForLesson(
         studentId,
         studentName: studentNames.get(studentId) ?? studentId,
         coursewareName,
-        score: normalizePercentScore(row.score),
+        score: normalizePercentScore(effectiveScore),
         recorded: false,
         reason: 'absent-protected',
       });
@@ -945,7 +949,7 @@ export function autoRecordForLesson(
         studentId,
         studentName: studentNames.get(studentId) ?? studentId,
         coursewareName,
-        score: normalizePercentScore(row.score),
+        score: normalizePercentScore(effectiveScore),
         recorded: false,
         reason: 'manual-protected',
       });
@@ -963,7 +967,7 @@ export function autoRecordForLesson(
       studentId,
       studentName: studentNames.get(studentId) ?? studentId,
       coursewareName,
-      score: result.score ?? normalizePercentScore(row.score),
+      score: result.score ?? normalizePercentScore(effectiveScore),
       recorded: result.ok,
       reason: result.reason,
     });

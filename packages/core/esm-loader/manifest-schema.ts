@@ -901,8 +901,8 @@ export const pluginLocalesSchema = z
 /**
  * LearningSurface 插件渲染器（设计见 docs/architecture/learning-surface.md §6.1）。
  *
- * 第三方渲染器一律 sandbox：即使声明 inline 也由宿主降级，这里只校验结构。
- * `view` 必须是插件静态目录下的相对路径，安装期就拒绝穿越与协议注入。
+ * 第三方渲染器一律 sandbox：声明 inline 在安装期就被拒绝。
+ * `view` 必填且必须是插件静态目录下的相对路径，安装期就拒绝穿越与协议注入。
  */
 const learningSurfaceRendererSchema = z
   .object({
@@ -922,8 +922,8 @@ const learningSurfaceRendererSchema = z
           !trimmed.startsWith('\\') &&
           /^[a-zA-Z0-9_\-./]+$/.test(trimmed)
         );
-      }, 'view 必须是插件目录下的相对路径')
-      .optional(),
+      }, 'view 必须是插件目录下的相对路径'),
+    // 兼容旧 manifest 的被忽略字段：运行时只认 view，安装期要求 view 必填。
     entry: z.string().min(1).max(256).optional(),
     capabilities: z.array(z.string().min(1).max(40)).max(20).optional(),
     sourceKinds: z.array(z.enum(['courseware', 'resource', 'assignment', 'activity', 'inline'])).min(1),
@@ -937,7 +937,7 @@ const learningSurfaceRendererSchema = z
       .optional(),
   })
   .strict()
-  .refine((value) => !!value.view || !!value.entry, 'view 与 entry 至少声明一个');
+  .refine((value) => value.execution !== 'inline', '第三方 learning.surface 渲染器只能声明 sandbox 执行');
 
 /**
  * 敏感字段声明的安装期校验。

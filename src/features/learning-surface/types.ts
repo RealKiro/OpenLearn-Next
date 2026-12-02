@@ -65,6 +65,8 @@ export interface SurfaceRendererProps {
   lessonId: string;
   hostId: string;
   preview: boolean;
+  /** 当前渲染器声明的能力（如 submittable / resizable），供宿主与渲染器收敛 UI。 */
+  capabilities?: string[];
   attempt: SurfaceAttempt | null;
   /** 已提交 / 已评分 / 达到尝试上限时为 true，渲染器应禁用交互。 */
   readOnly: boolean;

@@ -335,7 +335,7 @@ describe('边界：脏数据', () => {
       expect(screen.getByTestId('assignment-submit-button')).toBeTruthy();
       expect(screen.getByTestId('smoke-plugin')).toBeTruthy();
       expect(screen.getByTestId('smoke-courseware-host')).toBeTruthy();
-      expect(screen.getByText('学习面未绑定内容')).toBeTruthy();
+      expect(screen.getByText('互动组件未绑定内容')).toBeTruthy();
     } finally {
       warn.mockRestore();
     }

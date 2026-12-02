@@ -186,11 +186,24 @@ export const PLUGIN_VIEW_BRIDGE_JS = `(function () {
      * 渲染器归属与 payload 大小后写成统一 attempt。
      */
     surface: {
+      ready: function () {
+        post({ type: 'surface-event', event: 'ready', payload: {} });
+      },
       progress: function (data) {
         post({ type: 'surface-event', event: 'progress', payload: data || {} });
       },
       submit: function (data) {
         post({ type: 'surface-event', event: 'submit', payload: data || {} });
+      },
+      finish: function (data) {
+        post({ type: 'surface-event', event: 'finish', payload: data || {} });
+      },
+      error: function (code, message) {
+        post({
+          type: 'surface-event',
+          event: 'error',
+          payload: { code: typeof code === 'string' ? code : '', message: typeof message === 'string' ? message : '' },
+        });
       },
       onStatePatch: function (callback) {
         if (typeof callback === 'function') {

@@ -578,6 +578,21 @@ describe('resolveFullscreenReadOnlyPolicy：全屏只读交互矩阵', () => {
     expect(policy.pointerEvents).toBe(interactive ? 'auto' : 'none');
     expect(policy.showLockCover).toBe(!interactive);
   });
+
+  it('learning_surface 只有按渲染器能力显式放行时才能在只读下交互', () => {
+    const locked = resolveFullscreenReadOnlyPolicy({ readOnly: true, elementType: 'learning_surface' });
+    expect(locked.contentInteractive).toBe(false);
+    expect(locked.showLockCover).toBe(true);
+
+    const interactive = resolveFullscreenReadOnlyPolicy({
+      readOnly: true,
+      elementType: 'learning_surface',
+      interactiveOverride: true,
+    });
+    expect(interactive.contentInteractive).toBe(true);
+    expect(interactive.pointerEvents).toBe('auto');
+    expect(interactive.showLockCover).toBe(false);
+  });
 });
 
 // ── 主题声明式白板布局 ────────────────────────────────────────────────────

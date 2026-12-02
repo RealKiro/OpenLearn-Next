@@ -281,7 +281,7 @@ function summarizeActivity(activity: Activity): string[] {
   if (activity.type === 'discussion') {
     summary.push(typeof config.prompt === 'string' && config.prompt.trim() ? '已设置讨论话题' : '未设置讨论话题');
   }
-  if (activity.surface_id) summary.push('已绑定学习面');
+  if (activity.surface_id) summary.push('已绑定互动组件');
   if (activity.rubric_json) summary.push('含评价量规');
   if (activity.due_at) summary.push(`截止 ${new Date(activity.due_at).toLocaleString()}`);
   return summary;
@@ -788,7 +788,7 @@ function ActivityEditor({
           </div>
 
           <div className="space-y-2 rounded-lg border border-theme p-3">
-            <p className="text-xs font-bold text-main">学习面内容（可选）</p>
+            <p className="text-xs font-bold text-main">互动组件内容（可选）</p>
             <p className="text-[10px] text-muted">绑定后学生端由统一宿主渲染；留空表示不绑定。</p>
             <select
               value={surfaceRendererId}

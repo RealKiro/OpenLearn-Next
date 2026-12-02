@@ -143,7 +143,7 @@ export const ELEMENT_CAPABILITIES: readonly ElementCapability[] = [
   },
   {
     type: 'learning_surface',
-    label: '📚 学习面',
+    label: '📚 互动组件',
     kind: 'widget',
     defaultSize: { width: 640, height: 400 },
     tileable: true,

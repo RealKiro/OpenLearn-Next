@@ -216,7 +216,7 @@ export const PALETTE_ITEMS: PaletteItemConfig[] = [
   },
   {
     type: 'learning_surface',
-    labelZh: '学习面',
+    labelZh: '互动组件',
     labelEn: 'Learning Surface',
     descriptionZh: '统一内容 / 活动容器',
     descriptionEn: 'Unified content surface',

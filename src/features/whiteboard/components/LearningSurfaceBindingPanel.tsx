@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { CoursewarePicker } from '../../teacher/xuean/CoursewarePicker';
 
 interface RendererDescriptor {
   id: string;
@@ -47,6 +48,7 @@ export function LearningSurfaceBindingPanel({
   onUnbound,
 }: LearningSurfaceBindingPanelProps) {
   const [renderers, setRenderers] = useState<RendererDescriptor[]>([]);
+  const [resources, setResources] = useState<Array<{ id: string; title: string }>>([]);
   const [rendererId, setRendererId] = useState('');
   const [sourceKind, setSourceKind] = useState('courseware');
   const [sourceId, setSourceId] = useState('');
@@ -58,8 +60,11 @@ export function LearningSurfaceBindingPanel({
   useEffect(() => {
     let cancelled = false;
     fetch('/api/learning-surface-renderers')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((body: { data?: RendererDescriptor[] } | null) => {
+      .then((r) => {
+        if (!r.ok) throw new Error('renderer directory failed');
+        return r.json();
+      })
+      .then((body: { data?: RendererDescriptor[] }) => {
         if (cancelled || !body?.data) return;
         const list = body.data.filter((item) => item.sourceKinds.length > 0);
         setRenderers(list);
@@ -73,13 +78,41 @@ export function LearningSurfaceBindingPanel({
     };
   }, []);
 
+  // 资源型内容的下拉候选；加载失败与渲染器目录一样在面板内可见。
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/resources')
+      .then((r) => {
+        if (!r.ok) throw new Error('resource list failed');
+        return r.json();
+      })
+      .then((rows: unknown) => {
+        if (cancelled || !Array.isArray(rows)) return;
+        const list = rows as Array<{ id?: unknown; title?: unknown }>;
+        setResources(
+          list
+            .filter((row) => typeof row?.id === 'string')
+            .map((row) => ({ id: String(row.id), title: String(row.title ?? row.id) })),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setError('资源列表加载失败');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // 已绑定的 Surface：回填当前内容引用。
   useEffect(() => {
     if (!surfaceId) return;
     let cancelled = false;
     fetch(`/api/learning-surfaces/${encodeURIComponent(surfaceId)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((row: { content_ref_json?: string } | null) => {
+      .then((r) => {
+        if (!r.ok) throw new Error('surface load failed');
+        return r.json();
+      })
+      .then((row: { content_ref_json?: string }) => {
         if (cancelled || !row?.content_ref_json) return;
         try {
           const ref = JSON.parse(row.content_ref_json) as LearningContentRef;
@@ -92,7 +125,9 @@ export function LearningSurfaceBindingPanel({
           // 内容引用损坏时保留空白表单，由教师重新绑定
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setError('已绑定内容读取失败，请重新选择资源');
+      });
     return () => {
       cancelled = true;
     };
@@ -185,7 +220,7 @@ export function LearningSurfaceBindingPanel({
   return (
     <div className="bg-surface p-3 rounded-xl border border-theme shadow-sm space-y-3">
       <h4 className="font-bold text-main text-xs border-b border-theme pb-1.5 flex items-center justify-between">
-        <span>学习面内容绑定</span>
+        <span>互动组件内容绑定</span>
         <span className="text-[10px] bg-indigo-500/10 text-indigo-600 px-1.5 py-0.5 rounded-full font-bold">
           {surfaceId ? '已绑定' : '未绑定'}
         </span>
@@ -234,14 +269,29 @@ export function LearningSurfaceBindingPanel({
             className="w-full px-2 py-1.5 border border-theme rounded-lg text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary-theme bg-surface text-main resize-y"
             placeholder={'# 第一页\n---\n## 第二页'}
           />
+        ) : sourceKind === 'courseware' ? (
+          <CoursewarePicker
+            value={sourceId}
+            onChange={(uuid) => setSourceId(uuid)}
+            placeholder="请选择互动课件"
+            allowUpload={false}
+          />
         ) : (
-          <input
-            type="text"
+          <select
             value={sourceId}
             onChange={(e) => setSourceId(e.target.value)}
-            className="w-full px-2 py-1.5 border border-theme rounded-lg text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary-theme bg-surface text-main"
-            placeholder={sourceKind === 'courseware' ? 'courseware uuid' : 'resource id'}
-          />
+            className="w-full px-2 py-1.5 border border-theme rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-primary-theme bg-surface text-main"
+          >
+            <option value="">请选择资源</option>
+            {sourceId && !resources.some((row) => row.id === sourceId) ? (
+              <option value={sourceId}>{sourceId}（历史绑定）</option>
+            ) : null}
+            {resources.map((row) => (
+              <option key={row.id} value={row.id}>
+                {row.title}
+              </option>
+            ))}
+          </select>
         )}
       </div>
 

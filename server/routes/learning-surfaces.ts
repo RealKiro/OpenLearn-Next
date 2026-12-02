@@ -293,8 +293,11 @@ export function registerLearningSurfaceRoutes(ctx: ServerContext): void {
 
       const lessonId = typeof req.query.lessonId === 'string' ? req.query.lessonId : undefined;
       const assignmentId = typeof req.query.assignmentId === 'string' ? req.query.assignmentId : undefined;
+      const requestedSurfaceId = typeof req.query.surfaceId === 'string' ? req.query.surfaceId : undefined;
       let surfaceId: string | undefined;
-      if (assignmentId) {
+      if (requestedSurfaceId) {
+        surfaceId = requestedSurfaceId;
+      } else if (assignmentId) {
         const surface = findAssignmentSurface(db, assignmentId);
         if (!surface) return res.json([]);
         surfaceId = surface.id;

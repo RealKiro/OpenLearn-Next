@@ -71,6 +71,8 @@ describe('useSurfaceFullscreen', () => {
       document.dispatchEvent(new Event('fullscreenchange'));
     });
     await waitFor(() => expect(screen.getByTestId('fullscreen-state').textContent).toBe('off'));
+    // 系统 Esc 退出原生全屏不经过 exit()，也要把焦点还给触发按钮。
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '全屏' }));
   });
 
   it('原生被拒时降级占满视口，Esc 可退出并恢复焦点', async () => {

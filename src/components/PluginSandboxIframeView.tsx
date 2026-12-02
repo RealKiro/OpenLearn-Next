@@ -70,7 +70,10 @@ export interface PluginSandboxIframeViewProps {
   /** 恢复进度时下发给插件的 state_json（JSON 字符串，用于稳定依赖）。 */
   surfaceStateJson?: string;
   /** 插件上报的 surface 事件（已做来源 / 体积 / 形状校验）。 */
-  onSurfaceEvent?: (event: { event: 'progress' | 'submit'; payload: Record<string, unknown> }) => void;
+  onSurfaceEvent?: (event: {
+    event: 'ready' | 'progress' | 'submit' | 'finish' | 'error';
+    payload: Record<string, unknown>;
+  }) => void;
 }
 
 export type PluginViewVariant = 'panel' | 'floating';
@@ -309,10 +312,18 @@ export function PluginSandboxIframeView({
         return;
       }
 
-      // LearningSurface 渲染器事件：只接受 progress / submit，payload 必须是对象且 ≤ 64KB。
+      // LearningSurface 渲染器事件：只接受协议声明的五种事件，payload 必须是对象且 ≤ 64KB。
       if (data.type === 'surface-event') {
         const eventName = data.event;
-        if (eventName !== 'progress' && eventName !== 'submit') return;
+        if (
+          eventName !== 'ready' &&
+          eventName !== 'progress' &&
+          eventName !== 'submit' &&
+          eventName !== 'finish' &&
+          eventName !== 'error'
+        ) {
+          return;
+        }
         const payload = data.payload;
         if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
         try {

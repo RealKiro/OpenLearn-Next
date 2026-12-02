@@ -890,6 +890,60 @@ describe('autoRecordForLesson 批量补录', () => {
     expect(progress.progress_percent).toBe(40);
   });
 
+  it('批量补录报表以 Surface 权威分为准，manual 成绩不被冲掉', () => {
+    seedAttempt({ attemptId: 'att_report_override', studentId: 's1', score: 20 });
+    enableRule();
+    // 先建 manual 成绩行，模拟教师改判（85）；autoRecordForLesson 必须跳过它。
+    promoteAttemptToGrade(db as any, 'att_report_override', {
+      lessonId: LESSON,
+      classId: CLASS_ID,
+      source: 'manual',
+      ignoreMinCompletion: true,
+      ignoreNotFinished: true,
+    });
+    db.prepare(`UPDATE assignment_submissions SET score = 85, source = 'manual' WHERE student_id = 's1'`).run();
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS learning_surface_attempts (
+        id TEXT PRIMARY KEY, lesson_id TEXT, surface_id TEXT, student_id TEXT,
+        attempt_no INTEGER, renderer_id TEXT, status TEXT,
+        auto_score REAL, score REAL, completion REAL, state_json TEXT,
+        courseware_attempt_id TEXT, is_preview INTEGER DEFAULT 0,
+        submitted_at INTEGER, graded_at INTEGER, graded_by TEXT,
+        created_at INTEGER, updated_at INTEGER
+      );
+    `);
+    db.prepare(
+      `INSERT INTO learning_surface_attempts
+         (id, lesson_id, surface_id, student_id, attempt_no, renderer_id, status,
+          auto_score, score, completion, state_json, courseware_attempt_id, is_preview, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      'lsa-report-override',
+      LESSON,
+      'surf-report',
+      's1',
+      1,
+      'html_courseware',
+      'graded',
+      null,
+      90,
+      1,
+      null,
+      'att_report_override',
+      0,
+      Date.now(),
+      Date.now(),
+    );
+
+    const report = autoRecordForLesson(db as any, { lessonId: LESSON, classId: CLASS_ID });
+    const entry = report.details.find((d) => d.attemptId === 'att_report_override');
+    expect(entry?.reason).toBe('manual-protected');
+    expect(submissionRow('分数乐园', 's1').score).toBe(85);
+    // 报表展示的分数也要读 Surface 权威分，不能退回旧链路的 20。
+    expect(entry?.score).toBe(90);
+  });
+
   it('报告里带出学生姓名，便于教师核对', () => {
     seedAttempt({ attemptId: 'att_a', studentId: 's2', score: 77 });
     enableRule();
