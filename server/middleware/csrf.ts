@@ -27,6 +27,7 @@ const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const EXEMPT_PREFIXES = [
   '/api/courseware/attempts/', // log / submit / adopt（courseware.ts，沙箱直连）
   '/api/auth/login', // 登录前无会话
+  '/api/auth/register', // 注册前无会话
 ];
 
 export function csrfGuard(req: Request, res: Response, next: NextFunction): void {

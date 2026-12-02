@@ -26,6 +26,7 @@ import {
   Copy,
   Sparkles,
   ChevronDown,
+  UserPlus,
 } from 'lucide-react';
 import { AiProvidersPanel, type AIProvider } from '../features/admin/AiProvidersPanel';
 import { DemoDataPanel } from '../features/admin/DemoDataPanel';
@@ -49,7 +50,17 @@ interface TeacherUser {
   role: 'administrator' | 'teacher';
   name: string;
   created_at: number;
-  status?: 'active' | 'disabled';
+  status?: 'active' | 'disabled' | 'pending';
+}
+
+/** 教师自助注册申请（status='pending' 的 users 行） */
+interface PendingRegistration {
+  id: string;
+  username: string;
+  name: string;
+  email: string | null;
+  registration_note: string | null;
+  created_at: number;
 }
 
 export interface SiteInfo {
@@ -64,6 +75,8 @@ export interface SiteInfo {
   academicStartMonth?: number;
   logoutClearSiteData?: boolean;
   allowPublicStudentLookup?: boolean;
+  /** 教师自助注册开关（默认关闭） */
+  allowTeacherRegistration?: boolean;
   defaultThemeId?: string | null;
 }
 
@@ -95,6 +108,10 @@ export function AdminPanel({
   initialModule,
 }: AdminPanelProps) {
   const [users, setUsers] = useState<TeacherUser[]>([]);
+  // 教师自助注册待审核申请（独立于 /api/users，仅管理员可读）
+  const [registrations, setRegistrations] = useState<PendingRegistration[]>([]);
+  const [registrationsLoading, setRegistrationsLoading] = useState(false);
+  const [pendingOnly, setPendingOnly] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -111,6 +128,9 @@ export function AdminPanel({
   const [logoutClearSiteData, setLogoutClearSiteData] = useState<boolean>(Boolean(siteInfo?.logoutClearSiteData));
   const [allowPublicStudentLookup, setAllowPublicStudentLookup] = useState<boolean>(
     siteInfo?.allowPublicStudentLookup ?? true,
+  );
+  const [allowTeacherRegistration, setAllowTeacherRegistration] = useState<boolean>(
+    siteInfo?.allowTeacherRegistration ?? false,
   );
   const [defaultThemeId, setDefaultThemeId] = useState<string>(siteInfo?.defaultThemeId || 'light');
   const [isThemeCenterOpen, setIsThemeCenterOpen] = useState(false);
@@ -294,6 +314,7 @@ export function AdminPanel({
         }
         setLogoutClearSiteData(Boolean(data.logoutClearSiteData));
         setAllowPublicStudentLookup(data.allowPublicStudentLookup !== false);
+        setAllowTeacherRegistration(data.allowTeacherRegistration === true);
         if (typeof data.defaultThemeId === 'string' && data.defaultThemeId) {
           setDefaultThemeId(data.defaultThemeId);
         }
@@ -333,6 +354,7 @@ export function AdminPanel({
           academicStartMonth: Math.round(Number(academicStartMonth)),
           logoutClearSiteData,
           allowPublicStudentLookup,
+          allowTeacherRegistration,
           defaultThemeId,
         }),
       });
@@ -391,6 +413,7 @@ export function AdminPanel({
 
   useEffect(() => {
     fetchUsers();
+    fetchRegistrations();
     fetchSqliteStats();
     fetchUpgradeInfo();
     onAIProvidersChanged();
@@ -430,7 +453,7 @@ export function AdminPanel({
     setPassword(''); // leave blank for no change
     setName(user.name);
     setRole(user.role);
-    setStatus(user.status || 'active');
+    setStatus(user.status === 'disabled' ? 'disabled' : 'active');
     setFormError('');
     setIsFormOpen(true);
   };
@@ -508,7 +531,60 @@ export function AdminPanel({
     }
   };
 
+  const fetchRegistrations = async () => {
+    try {
+      setRegistrationsLoading(true);
+      const res = await fetch('/api/admin/registrations');
+      if (res.ok) {
+        const data = await res.json();
+        setRegistrations(Array.isArray(data?.items) ? data.items : []);
+      }
+    } catch (err) {
+      console.error('Failed to fetch pending registrations', err);
+    } finally {
+      setRegistrationsLoading(false);
+    }
+  };
+
+  const handleReviewRegistration = async (id: string, action: 'approve' | 'reject', name: string) => {
+    if (action === 'reject') {
+      const confirmMsg =
+        lang === 'zh'
+          ? `确定拒绝 "${name}" 的注册申请吗？该申请记录将被删除，用户名可被重新申请。`
+          : `Reject the registration from "${name}"? The request will be deleted and the username freed.`;
+      if (!confirm(confirmMsg)) return;
+    }
+    try {
+      const res = await fetch(`/api/admin/registrations/${id}/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      if (res.ok) {
+        setSuccess(
+          action === 'approve'
+            ? lang === 'zh'
+              ? '注册申请已通过，该教师现在可以登录'
+              : 'Registration approved — the teacher can sign in now'
+            : lang === 'zh'
+              ? '注册申请已拒绝'
+              : 'Registration rejected',
+        );
+        setTimeout(() => setSuccess(''), 4000);
+        fetchRegistrations();
+        fetchUsers();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || 'Failed to review registration');
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
   const filteredUsers = users.filter((user) => {
+    // 待审核申请在「待审核」视图单独展示，不混入教工名册
+    if (user.status === 'pending') return false;
     const matchesSearch =
       user.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       user.username.toLowerCase().includes(searchQuery.toLowerCase());
@@ -631,6 +707,11 @@ export function AdminPanel({
                       <ModuleIcon size={14} />
                     )}
                     <span>{module.label[lang]}</span>
+                    {module.id === 'directory' && registrations.length > 0 && (
+                      <span className="ml-0.5 inline-flex min-w-4 h-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
+                        {registrations.length}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1701,6 +1782,33 @@ export function AdminPanel({
                     </div>
                   </div>
 
+                  <div className="pt-2 border-t border-gray-100">
+                    <div className="flex items-start gap-3">
+                      <input
+                        id="site_allow_teacher_registration"
+                        type="checkbox"
+                        checked={allowTeacherRegistration}
+                        onChange={(e) => setAllowTeacherRegistration(e.target.checked)}
+                        className="mt-1 h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                      />
+                      <div className="space-y-0.5">
+                        <label
+                          htmlFor="site_allow_teacher_registration"
+                          className="text-xs font-bold text-gray-700 cursor-pointer block"
+                        >
+                          {lang === 'zh'
+                            ? '开放教师自助注册（管理员审核）'
+                            : 'Allow teacher self-registration (admin review)'}
+                        </label>
+                        <p className="text-xs text-gray-500 leading-relaxed">
+                          {lang === 'zh'
+                            ? '开启后，登录页教师页签显示「申请教师账号」入口。申请提交后进入待审核状态，必须在本页「用户管理 → 待审核」中通过后才能登录（默认关闭）。'
+                            : 'When enabled, the teacher sign-in tab shows an "Apply for a teacher account" link. Requests stay pending until approved in User Management → Pending (disabled by default).'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="flex items-center justify-end gap-3 pt-2 border-t border-gray-100">
                     <button
                       type="submit"
@@ -1787,6 +1895,19 @@ export function AdminPanel({
                     </select>
                   </div>
 
+                  <button
+                    type="button"
+                    onClick={() => setPendingOnly((value) => !value)}
+                    aria-pressed={pendingOnly}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                      pendingOnly
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                        : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                    }`}
+                  >
+                    {lang === 'zh' ? `待审核 ${registrations.length}` : `Pending ${registrations.length}`}
+                  </button>
+
                   <span className="text-xs text-gray-400">
                     {lang === 'zh' ? `共 ${filteredUsers.length} 位教工` : `${filteredUsers.length} total staff`}
                   </span>
@@ -1819,6 +1940,66 @@ export function AdminPanel({
                     <RefreshCw size={20} className="animate-spin mr-1.5" />
                     {lang === 'zh' ? '加载教职工账户中...' : 'Reading accounts...'}
                   </div>
+                ) : pendingOnly ? (
+                  registrationsLoading ? (
+                    <div className="flex justify-center items-center h-48 text-gray-400 text-xs">
+                      <RefreshCw size={20} className="animate-spin mr-1.5" />
+                      {lang === 'zh' ? '加载注册申请中...' : 'Reading registrations...'}
+                    </div>
+                  ) : registrations.length === 0 ? (
+                    <div className="text-center p-8 text-gray-400 flex flex-col items-center justify-center h-full">
+                      <UserPlus size={36} className="opacity-20 mb-2" />
+                      <p className="text-xs font-semibold">
+                        {lang === 'zh' ? '没有待审核的注册申请' : 'No pending registrations.'}
+                      </p>
+                    </div>
+                  ) : (
+                    registrations.map((reg) => (
+                      <div
+                        key={reg.id}
+                        className="p-3.5 bg-white border border-amber-200/90 rounded-xl shadow-3xs flex items-start justify-between gap-3"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-bold text-gray-800">{reg.name}</span>
+                            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-100">
+                              {lang === 'zh' ? '待审核' : 'Pending'}
+                            </span>
+                          </div>
+                          <div className="text-xs text-gray-400 font-mono flex items-center gap-1.5 flex-wrap">
+                            <span>@{reg.username}</span>
+                            {reg.email && (
+                              <>
+                                <span>•</span>
+                                <span>{reg.email}</span>
+                              </>
+                            )}
+                            <span>•</span>
+                            <span>{new Date(reg.created_at).toLocaleDateString()}</span>
+                          </div>
+                          {reg.registration_note && (
+                            <p className="text-xs text-gray-500 leading-relaxed break-words">{reg.registration_note}</p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            onClick={() => handleReviewRegistration(reg.id, 'approve', reg.name)}
+                            className="px-2.5 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-100 flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check size={12} />
+                            <span>{lang === 'zh' ? '通过' : 'Approve'}</span>
+                          </button>
+                          <button
+                            onClick={() => handleReviewRegistration(reg.id, 'reject', reg.name)}
+                            className="px-2 py-1 text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg border border-rose-100 flex items-center gap-1 cursor-pointer"
+                          >
+                            <X size={12} />
+                            <span>{lang === 'zh' ? '拒绝' : 'Reject'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )
                 ) : filteredUsers.length === 0 ? (
                   <div className="text-center p-8 text-gray-400 flex flex-col items-center justify-center h-full">
                     <Users size={36} className="opacity-20 mb-2" />

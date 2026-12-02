@@ -116,6 +116,23 @@ export function createSessionWriteLimiter(max: number) {
 }
 
 /**
+ * 教师自助注册专用限流（按客户端 IP 分桶，窗口 1 小时）。
+ * 注册发生在未登录状态，没有账号维度可用；审核制本身挡住垃圾账号进入系统，
+ * 这里只负责压住脚本化批量提交。
+ */
+export function createRegistrationLimiter(max: number) {
+  return rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max,
+    keyGenerator: writeRateLimitKey,
+    message: { error: '注册提交过于频繁，请稍后再试。Too many registration attempts, please try again later.' },
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: limiterValidation,
+  });
+}
+
+/**
  * 登录页公开学号查询专用限流（按客户端 IP 分桶）。
  * 防止未登录访客通过高频遍历枚举全校学生姓名与学号。
  */

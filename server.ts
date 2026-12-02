@@ -42,6 +42,7 @@ import helmet from 'helmet';
 import {
   createAiLimiter,
   createLoginLimiter,
+  createRegistrationLimiter,
   createSessionWriteLimiter,
   createStudentLookupLimiter,
   createWriteLimiter,
@@ -132,6 +133,7 @@ import { registerProcessesRoutes } from './server/routes/processes.js';
 import { registerAdminRoutes } from './server/routes/admin.js';
 import { registerDemoDataRoutes } from './server/routes/demo-data.js';
 import { registerRosterRoutes } from './server/routes/roster.js';
+import { registerRegistrationRoutes } from './server/routes/registration.js';
 import { registerAssignmentsRoutes } from './server/routes/assignments.js';
 import { registerAssignmentHubRoutes } from './server/routes/assignment-hub.js';
 import { registerSchedulesRoutes } from './server/routes/schedules.js';
@@ -260,6 +262,8 @@ async function startServer() {
   const loginLimiter = createLoginLimiter(process.env.PLAYWRIGHT_TEST ? 1000 : 5);
   const isDev = process.env.NODE_ENV !== 'production';
   const studentLookupLimiter = createStudentLookupLimiter(process.env.PLAYWRIGHT_TEST ? 1000 : isDev ? 60 : 20);
+  // 教师自助注册：未登录、无账号维度，按 IP 1 小时窗口限流（审核制本身挡垃圾账号）
+  const registrationLimiter = createRegistrationLimiter(process.env.PLAYWRIGHT_TEST ? 1000 : 5);
   // 生产环境基础写限流放宽至 180 次/分（3 req/s），开发环境放宽至 600 次/分，避免课堂高频协作（白板/课件提交/互动）误撞 429
   const defaultWriteLimit = process.env.PLAYWRIGHT_TEST ? 10000 : isDev ? 600 : 180;
   const writeLimiter = createWriteLimiter(defaultWriteLimit);
@@ -413,6 +417,7 @@ async function startServer() {
     app,
     loginLimiter,
     studentLookupLimiter,
+    registrationLimiter,
     aiLimiter,
     lessonActiveSegments,
     buildAgentSystemInstruction,
@@ -469,6 +474,7 @@ async function startServer() {
   registerAdminRoutes(ctx);
   registerDemoDataRoutes(ctx);
   registerRosterRoutes(ctx);
+  registerRegistrationRoutes(ctx);
   registerAssignmentsRoutes(ctx);
   registerAssignmentHubRoutes(ctx);
   registerSchedulesRoutes(ctx);

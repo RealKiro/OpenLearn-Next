@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Features
 
+- **教师账号自助注册（管理员审核制）**：登录页教师页签新增「申请教师账号」入口，仅当站点设置「开放教师自助注册」开启时渲染；表单收集用户名、显示名、可选邮箱、密码与申请说明，提交后写入 `users` 表并置 `status='pending'`（bcrypt 口令、不强制改密）。待审核账号即使密码正确也返回 403 `ACCOUNT_PENDING_APPROVAL`；管理员在「用户管理 → 待审核 N」中通过（置 `active` 并记录审核人/时间）或拒绝（删除申请行、释放用户名）。注册接口按 IP 每小时限流 5 次、豁免 CSRF，用户名重复与保留名统一 409 防枚举，审计事件 `auth.registration_*` 与事件 `user.registration_*` 留痕。新增迁移 `084_user_registration.sql`。
+
 - **学案活动进度实时同步（IKZHVA · P1）**：学生上报 / 教师批阅活动进度后，服务端发布 `activity.progress_updated`，由声明式路由投递到 socket `activity-progress-updated`——目标房间是新增的**课节教师房间** `lesson-staff-<lessonId>` 与班主任个人房间，**不下发学生端**（同课节/同班学生在 WebSocket 帧里读不到同学的进度）。教师端 `ProgressPanel` 挂载即显式订阅该房间，收到信号后 300ms 防抖静默刷新（不切 loading 态）；另加 15 秒一次整表对账（页面隐藏暂停、回到前台补拉）兜底丢事件。教师催办改为发布 `activity.nudged` 并只投被催办学生的个人房间，学生端 `StudentXueanView` 收到后重拉学案，「教师催办」角标即时出现。同批补齐教师 socket 的房间归属：开课 / 切课（`POST /api/classroom/sessions/:lessonId/stage`）后由 `joinStaffSocketRooms` 把该教师全部 socket 补挂进课节、课节教师房间与班级房间（此前只在连接时解析一次，连接之后新开的课节不在其中，只投房间的课堂事件会静默丢失）。
 
 - **课前检查页新增「返回上课门户」按钮**：`PreClassReadyView` 顶部操作区提供直达起始门户的按钮，复用顶栏「返回门户」的同款语义（回到门户但保留未归档会话，首页可继续上课），无需再从顶栏溢出菜单里找入口。

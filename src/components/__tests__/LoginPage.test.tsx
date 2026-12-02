@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { LoginPage } from '../LoginPage';
 
 describe('LoginPage autofill attributes', () => {
@@ -247,5 +247,106 @@ describe('LoginPage autofill attributes', () => {
     expect(accessKeyInput.value).toBe('20260101');
     const passwordInput = screen.getByLabelText(/个人密码 \/ 临时班级密码/i);
     expect(document.activeElement).toBe(passwordInput);
+  });
+
+  it('hides the teacher registration entry when the site switch is off', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (url: string) => {
+        if (url.includes('/api/site-settings')) {
+          return {
+            ok: true,
+            json: async () => ({ siteName: 'OpenLearn V2', allowTeacherRegistration: false }),
+          };
+        }
+        return { ok: true, json: async () => ({}) };
+      }),
+    );
+
+    render(<LoginPage onLoginSuccess={vi.fn()} lang="zh" />);
+    await screen.findByText('OpenLearn V2');
+    expect(screen.queryByRole('button', { name: /申请教师账号/ })).toBeNull();
+  });
+
+  it('submits a teacher registration application and shows the pending confirmation', async () => {
+    const registerCalls: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url.includes('/api/site-settings')) {
+          return {
+            ok: true,
+            json: async () => ({ siteName: 'OpenLearn V2', allowTeacherRegistration: true }),
+          };
+        }
+        if (url === '/api/auth/register' && init?.method === 'POST') {
+          registerCalls.push(JSON.parse(String(init.body || '{}')));
+          return { ok: true, status: 201, json: async () => ({ success: true }) };
+        }
+        return { ok: true, json: async () => ({}) };
+      }),
+    );
+
+    render(<LoginPage onLoginSuccess={vi.fn()} lang="zh" />);
+    fireEvent.click(await screen.findByRole('button', { name: /申请教师账号/ }));
+
+    const dialog = document.querySelector('#teacher-register-dialog') as HTMLElement;
+    const dialogQueries = within(dialog);
+    fireEvent.change(dialogQueries.getByLabelText(/登录用户名/), { target: { value: 'new_teacher' } });
+    fireEvent.change(dialogQueries.getByLabelText(/显示名称/), { target: { value: '李老师' } });
+    fireEvent.change(dialogQueries.getByLabelText(/邮箱（可选）/), { target: { value: 'li@example.com' } });
+    fireEvent.change(dialogQueries.getByLabelText(/登录密码/), { target: { value: 'Passw0rd123' } });
+    fireEvent.change(dialogQueries.getByLabelText(/确认密码/), { target: { value: 'Passw0rd123' } });
+    fireEvent.change(dialogQueries.getByLabelText(/申请说明（可选）/), { target: { value: '语文教研组' } });
+
+    const form = document.querySelector('#teacher-register-dialog form') as HTMLFormElement;
+    fireEvent.submit(form);
+
+    expect(await screen.findByText('申请已提交')).toBeTruthy();
+    expect(registerCalls).toHaveLength(1);
+    expect(registerCalls[0]).toMatchObject({
+      username: 'new_teacher',
+      name: '李老师',
+      email: 'li@example.com',
+      password: 'Passw0rd123',
+      confirmPassword: 'Passw0rd123',
+      note: '语文教研组',
+    });
+  });
+
+  it('blocks registration locally when the two passwords do not match', async () => {
+    const registerCalls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url.includes('/api/site-settings')) {
+          return {
+            ok: true,
+            json: async () => ({ siteName: 'OpenLearn V2', allowTeacherRegistration: true }),
+          };
+        }
+        if (url === '/api/auth/register') {
+          registerCalls.push(String(init?.body ?? ''));
+          return { ok: true, status: 201, json: async () => ({ success: true }) };
+        }
+        return { ok: true, json: async () => ({}) };
+      }),
+    );
+
+    render(<LoginPage onLoginSuccess={vi.fn()} lang="zh" />);
+    fireEvent.click(await screen.findByRole('button', { name: /申请教师账号/ }));
+
+    const dialog = document.querySelector('#teacher-register-dialog') as HTMLElement;
+    const dialogQueries = within(dialog);
+    fireEvent.change(dialogQueries.getByLabelText(/登录用户名/), { target: { value: 'new_teacher' } });
+    fireEvent.change(dialogQueries.getByLabelText(/显示名称/), { target: { value: '李老师' } });
+    fireEvent.change(dialogQueries.getByLabelText(/登录密码/), { target: { value: 'Passw0rd123' } });
+    fireEvent.change(dialogQueries.getByLabelText(/确认密码/), { target: { value: 'AnotherPass123' } });
+
+    const form = document.querySelector('#teacher-register-dialog form') as HTMLFormElement;
+    fireEvent.submit(form);
+
+    expect(await screen.findByText('两次输入的密码不一致')).toBeTruthy();
+    expect(registerCalls).toHaveLength(0);
   });
 });

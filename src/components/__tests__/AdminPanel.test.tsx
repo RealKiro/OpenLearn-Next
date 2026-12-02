@@ -426,4 +426,114 @@ describe('AdminPanel (管理后台页面样式规范化与标签切换)', () => 
     fireEvent.click(button);
     expect(button.getAttribute('aria-current')).toBe('page');
   });
+
+  it('renders pending registrations and approves them from the directory tab', async () => {
+    const reviewCalls: string[] = [];
+    global.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/api/users') {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      if (url === '/api/admin/registrations') {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              items: [
+                {
+                  id: 'usr_reg_1',
+                  username: 'newteacher',
+                  name: '李老师',
+                  email: 'li@example.com',
+                  registration_note: '语文教研组',
+                  created_at: Date.now(),
+                },
+              ],
+            }),
+        });
+      }
+      if (url === '/api/admin/registrations/usr_reg_1/approve' && init?.method === 'POST') {
+        reviewCalls.push('approve');
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true }) });
+      }
+      if (url === '/api/admin/registrations/usr_reg_1/reject' && init?.method === 'POST') {
+        reviewCalls.push('reject');
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true }) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+
+    render(<AdminPanel {...defaultProps} />);
+
+    const chip = await screen.findByRole('button', { name: '待审核 1' });
+    fireEvent.click(chip);
+
+    expect(await screen.findByText('李老师')).toBeTruthy();
+    expect(screen.getByText('li@example.com')).toBeTruthy();
+    expect(screen.getByText('语文教研组')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '通过' }));
+    await vi.waitFor(() => {
+      expect(reviewCalls).toContain('approve');
+    });
+    expect(await screen.findByText(/注册申请已通过/)).toBeTruthy();
+  });
+
+  it('renders and persists allowTeacherRegistration setting in Site Settings tab', async () => {
+    const putCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    global.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/api/users') {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      if (url === '/api/admin/registrations') {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ items: [] }) });
+      }
+      if (url === '/api/admin/runtime-policies') {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(runtimePolicyResponse) });
+      }
+      if (url === '/api/site-settings' && init?.method === 'PUT') {
+        putCalls.push({ url, body: JSON.parse(String(init.body || '{}')) });
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              ok: true,
+              siteInfo: {
+                siteName: 'OpenLearn Next',
+                slogan: 'Next-Gen Educational OS',
+                logoUrl: null,
+                allowTeacherRegistration: false,
+              },
+            }),
+        });
+      }
+      if (url === '/api/site-settings') {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              siteName: 'OpenLearn Next',
+              slogan: 'Next-Gen Educational OS',
+              logoUrl: null,
+              allowTeacherRegistration: true,
+            }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+
+    render(<AdminPanel {...defaultProps} />);
+
+    fireEvent.click(screen.getByText('站点设置'));
+    const checkbox = (await screen.findByLabelText(/开放教师自助注册/)) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: /保存站点信息/ }));
+    await vi.waitFor(() => {
+      expect(putCalls).toHaveLength(1);
+    });
+    expect(putCalls[0].body.allowTeacherRegistration).toBe(false);
+  });
 });

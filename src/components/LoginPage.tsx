@@ -11,6 +11,8 @@ import {
   Search,
   X,
   Check,
+  UserPlus,
+  RefreshCw,
 } from 'lucide-react';
 import { useThemeStore } from '../store/themeStore';
 
@@ -98,10 +100,25 @@ export const LoginPage = React.memo(function LoginPage({ onLoginSuccess, lang }:
   const [lookupHasSearched, setLookupHasSearched] = useState(false);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState('');
+  const [allowTeacherRegistration, setAllowTeacherRegistration] = useState(false);
+
+  // 教师自助注册弹窗状态（申请提交后进入待审核，不能直接登录）
+  const [isRegisterOpen, setIsRegisterOpen] = useState(false);
+  const [regUsername, setRegUsername] = useState('');
+  const [regName, setRegName] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [regNote, setRegNote] = useState('');
+  const [regError, setRegError] = useState('');
+  const [regSuccess, setRegSuccess] = useState(false);
+  const [regSubmitting, setRegSubmitting] = useState(false);
 
   const lookupDialogRef = useRef<HTMLDialogElement>(null);
   const lookupInputRef = useRef<HTMLInputElement>(null);
   const studentPasswordInputRef = useRef<HTMLInputElement>(null);
+  const registerDialogRef = useRef<HTMLDialogElement>(null);
+  const registerUsernameRef = useRef<HTMLInputElement>(null);
   const pressedOutsideRef = useRef(false);
 
   useEffect(() => {
@@ -112,6 +129,7 @@ export const LoginPage = React.memo(function LoginPage({ onLoginSuccess, lang }:
           const data = await res.json();
           setSiteInfo(data);
           setAllowPublicStudentLookup(data?.allowPublicStudentLookup !== false);
+          setAllowTeacherRegistration(data?.allowTeacherRegistration === true);
         }
       } catch (err) {
         console.warn('Failed to fetch site settings for login branding:', err);
@@ -316,6 +334,75 @@ export const LoginPage = React.memo(function LoginPage({ onLoginSuccess, lang }:
     }
   };
 
+  const openRegisterDialog = () => {
+    setRegError('');
+    setRegSuccess(false);
+    setIsRegisterOpen(true);
+    const el = registerDialogRef.current;
+    if (el) {
+      if (typeof el.showModal === 'function') {
+        if (!el.open) el.showModal();
+      } else {
+        el.setAttribute('open', '');
+      }
+    }
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => registerUsernameRef.current?.focus());
+    } else {
+      registerUsernameRef.current?.focus();
+    }
+  };
+
+  const closeRegisterDialog = () => {
+    const el = registerDialogRef.current;
+    if (el) {
+      if (typeof el.close === 'function' && el.open) {
+        el.close();
+      } else {
+        el.removeAttribute('open');
+      }
+    }
+    setIsRegisterOpen(false);
+  };
+
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRegError('');
+    if (regPassword !== regConfirmPassword) {
+      setRegError(lang === 'zh' ? '两次输入的密码不一致' : 'Passwords do not match');
+      return;
+    }
+    setRegSubmitting(true);
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: regUsername.trim(),
+          name: regName.trim(),
+          email: regEmail.trim() || undefined,
+          password: regPassword,
+          confirmPassword: regConfirmPassword,
+          note: regNote.trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setRegSuccess(true);
+        setRegPassword('');
+        setRegConfirmPassword('');
+        return;
+      }
+      setRegError(
+        data?.error || (lang === 'zh' ? '提交失败，请稍后重试' : 'Submission failed. Please try again later.'),
+      );
+    } catch {
+      setRegError(lang === 'zh' ? '网络连接异常，请重试' : 'Network connection failure. Please try again.');
+    } finally {
+      setRegSubmitting(false);
+    }
+  };
+
   const arrangement = loginLayout.arrangement;
   const isSplit = arrangement === 'split-left' || arrangement === 'split-right';
   const justifyCardClass =
@@ -495,6 +582,19 @@ export const LoginPage = React.memo(function LoginPage({ onLoginSuccess, lang }:
             </span>
             <ArrowRight size={15} />
           </button>
+
+          {allowTeacherRegistration && (
+            <div className="pt-1 text-center">
+              <button
+                type="button"
+                onClick={openRegisterDialog}
+                className="text-xs font-semibold text-primary-ink hover:text-primary-ink-hover inline-flex items-center gap-1 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 rounded px-1 py-0.5 transition-colors"
+              >
+                <UserPlus size={12} aria-hidden="true" />
+                <span>{lang === 'zh' ? '申请教师账号' : 'Apply for a teacher account'}</span>
+              </button>
+            </div>
+          )}
         </form>
       ) : (
         <form onSubmit={handleStudentLogin} className="space-y-4">
@@ -824,6 +924,286 @@ export const LoginPage = React.memo(function LoginPage({ onLoginSuccess, lang }:
                   );
                 })}
               </ul>
+            )}
+          </div>
+        )}
+      </dialog>
+
+      {/* 原生模态 <dialog>：教师自助注册申请（提交后进入管理员审核，不能直接登录） */}
+      <dialog
+        ref={registerDialogRef}
+        id="teacher-register-dialog"
+        aria-labelledby="register-dialog-title"
+        {...({ closedby: 'any' } as Record<string, string>)}
+        onClose={() => {
+          if (registerDialogRef.current) {
+            registerDialogRef.current.returnValue = '';
+          }
+          setIsRegisterOpen(false);
+        }}
+        onPointerDown={(e) => {
+          if (typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          pressedOutsideRef.current =
+            e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
+        }}
+        onPointerUp={(e) => {
+          if (typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const releasedOutside =
+            e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
+          if (pressedOutsideRef.current && releasedOutside) {
+            closeRegisterDialog();
+          }
+          pressedOutsideRef.current = false;
+        }}
+        className="m-auto w-[calc(100vw-2rem)] max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border border-theme bg-surface text-main shadow-2xl p-0"
+      >
+        {isRegisterOpen && (
+          <div className="p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary-theme/15 text-primary-ink">
+                  <UserPlus size={16} aria-hidden="true" />
+                </span>
+                <h2 id="register-dialog-title" className="text-base font-bold text-main truncate">
+                  {lang === 'zh' ? '申请教师账号' : 'Apply for a Teacher Account'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={closeRegisterDialog}
+                aria-label={lang === 'zh' ? '关闭注册申请弹窗' : 'Close registration dialog'}
+                className="p-1.5 rounded-lg text-muted hover:text-main hover:bg-surface-secondary transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+
+            {regSuccess ? (
+              <div className="space-y-3">
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="p-3 bg-emerald-500/10 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-xs rounded-xl flex items-start gap-2"
+                >
+                  <Check size={15} className="shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-1">
+                    <p className="font-bold">{lang === 'zh' ? '申请已提交' : 'Application submitted'}</p>
+                    <p className="leading-relaxed">
+                      {lang === 'zh'
+                        ? '管理员审核通过后，即可用申请时填写的用户名与密码登录。'
+                        : 'Once an administrator approves it, you can sign in with the username and password you just set.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeRegisterDialog}
+                  className="w-full bg-primary-theme hover:opacity-95 text-white font-bold py-2.5 px-4 rounded-xl text-xs sm:text-sm transition-all cursor-pointer shadow-sm"
+                >
+                  {lang === 'zh' ? '关闭' : 'Close'}
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleRegisterSubmit} className="space-y-3" aria-labelledby="register-dialog-title">
+                {regError && (
+                  <div
+                    role="alert"
+                    className="p-3 bg-rose-500/10 border border-rose-500/40 text-rose-700 dark:text-rose-300 text-xs rounded-xl flex items-center gap-2"
+                  >
+                    <AlertCircle size={15} className="shrink-0" aria-hidden="true" />
+                    <span>{regError}</span>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label htmlFor="register-username" className="text-xs font-medium text-muted block">
+                    {lang === 'zh' ? '登录用户名' : 'Username'}{' '}
+                    <span className="text-rose-500" aria-hidden="true">
+                      *
+                    </span>
+                  </label>
+                  <p id="register-username-hint" className="text-xs text-subtle">
+                    {lang === 'zh'
+                      ? '3–32 位字母、数字、下划线、点或短横线'
+                      : '3-32 characters: letters, digits, underscore, dot or hyphen'}
+                  </p>
+                  <input
+                    ref={registerUsernameRef}
+                    id="register-username"
+                    name="username"
+                    type="text"
+                    required
+                    minLength={3}
+                    maxLength={32}
+                    pattern="[A-Za-z0-9_.-]{3,32}"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    aria-describedby="register-username-hint"
+                    value={regUsername}
+                    onChange={(e) => {
+                      setRegUsername(e.target.value);
+                      if (regError) setRegError('');
+                    }}
+                    placeholder={lang === 'zh' ? '用于登录的唯一用户名' : 'Unique username for signing in'}
+                    className="w-full bg-surface-secondary border border-theme focus:border-primary-theme focus:ring-1 focus:ring-primary-theme rounded-xl text-xs sm:text-sm p-2.5 text-main outline-none placeholder-muted transition-colors [&:user-invalid]:border-rose-500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="register-name" className="text-xs font-medium text-muted block">
+                    {lang === 'zh' ? '显示名称' : 'Display Name'}{' '}
+                    <span className="text-rose-500" aria-hidden="true">
+                      *
+                    </span>
+                  </label>
+                  <input
+                    id="register-name"
+                    name="name"
+                    type="text"
+                    required
+                    maxLength={40}
+                    autoComplete="name"
+                    value={regName}
+                    onChange={(e) => {
+                      setRegName(e.target.value);
+                      if (regError) setRegError('');
+                    }}
+                    placeholder={lang === 'zh' ? '例如：张老师' : 'e.g. Ms. Zhang'}
+                    className="w-full bg-surface-secondary border border-theme focus:border-primary-theme focus:ring-1 focus:ring-primary-theme rounded-xl text-xs sm:text-sm p-2.5 text-main outline-none placeholder-muted transition-colors [&:user-invalid]:border-rose-500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="register-email" className="text-xs font-medium text-muted block">
+                    {lang === 'zh' ? '邮箱（可选）' : 'Email (optional)'}
+                  </label>
+                  <input
+                    id="register-email"
+                    name="email"
+                    type="email"
+                    maxLength={254}
+                    autoComplete="email"
+                    value={regEmail}
+                    onChange={(e) => {
+                      setRegEmail(e.target.value);
+                      if (regError) setRegError('');
+                    }}
+                    placeholder="you@example.com"
+                    className="w-full bg-surface-secondary border border-theme focus:border-primary-theme focus:ring-1 focus:ring-primary-theme rounded-xl text-xs sm:text-sm p-2.5 text-main outline-none placeholder-muted transition-colors [&:user-invalid]:border-rose-500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="register-password" className="text-xs font-medium text-muted block">
+                    {lang === 'zh' ? '登录密码' : 'Password'}{' '}
+                    <span className="text-rose-500" aria-hidden="true">
+                      *
+                    </span>
+                  </label>
+                  <p id="register-password-hint" className="text-xs text-subtle">
+                    {lang === 'zh'
+                      ? '至少 8 位，需同时包含字母和数字，且不能与用户名相同'
+                      : 'At least 8 characters with letters and digits, different from the username'}
+                  </p>
+                  <input
+                    id="register-password"
+                    name="password"
+                    type="password"
+                    required
+                    minLength={8}
+                    pattern="(?=.*[A-Za-z])(?=.*[0-9]).{8,}"
+                    autoComplete="new-password"
+                    aria-describedby="register-password-hint"
+                    value={regPassword}
+                    onChange={(e) => {
+                      setRegPassword(e.target.value);
+                      if (regError) setRegError('');
+                    }}
+                    placeholder={lang === 'zh' ? '设置登录密码' : 'Set a password'}
+                    className="w-full bg-surface-secondary border border-theme focus:border-primary-theme focus:ring-1 focus:ring-primary-theme rounded-xl text-xs sm:text-sm p-2.5 text-main outline-none placeholder-muted transition-colors [&:user-invalid]:border-rose-500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="register-confirm-password" className="text-xs font-medium text-muted block">
+                    {lang === 'zh' ? '确认密码' : 'Confirm Password'}{' '}
+                    <span className="text-rose-500" aria-hidden="true">
+                      *
+                    </span>
+                  </label>
+                  <input
+                    id="register-confirm-password"
+                    name="confirmPassword"
+                    type="password"
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={regConfirmPassword}
+                    onChange={(e) => {
+                      setRegConfirmPassword(e.target.value);
+                      if (regError) setRegError('');
+                    }}
+                    placeholder={lang === 'zh' ? '再次输入密码' : 'Repeat the password'}
+                    className="w-full bg-surface-secondary border border-theme focus:border-primary-theme focus:ring-1 focus:ring-primary-theme rounded-xl text-xs sm:text-sm p-2.5 text-main outline-none placeholder-muted transition-colors [&:user-invalid]:border-rose-500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="register-note" className="text-xs font-medium text-muted block">
+                    {lang === 'zh' ? '申请说明（可选）' : 'Application Note (optional)'}
+                  </label>
+                  <textarea
+                    id="register-note"
+                    name="note"
+                    rows={2}
+                    maxLength={500}
+                    value={regNote}
+                    onChange={(e) => {
+                      setRegNote(e.target.value);
+                      if (regError) setRegError('');
+                    }}
+                    placeholder={
+                      lang === 'zh' ? '任教学科、学校等，方便管理员审核' : 'Subject, school, etc. to help review'
+                    }
+                    className="w-full bg-surface-secondary border border-theme focus:border-primary-theme focus:ring-1 focus:ring-primary-theme rounded-xl text-xs sm:text-sm p-2.5 text-main outline-none placeholder-muted transition-colors resize-y [&:user-invalid]:border-rose-500"
+                  />
+                </div>
+
+                <p className="text-xs text-subtle leading-relaxed">
+                  {lang === 'zh'
+                    ? '提交后需等待管理员审核，审核通过前无法登录。'
+                    : 'Your application will be reviewed by an administrator before you can sign in.'}
+                </p>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={closeRegisterDialog}
+                    className="px-3 py-2 rounded-xl text-xs font-semibold text-muted border border-theme hover:bg-surface-secondary transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                  >
+                    {lang === 'zh' ? '取消' : 'Cancel'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={regSubmitting}
+                    className="bg-primary-theme hover:opacity-95 disabled:opacity-50 text-white font-bold py-2 px-4 rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm"
+                  >
+                    {regSubmitting && <RefreshCw size={13} className="animate-spin" aria-hidden="true" />}
+                    <span>
+                      {regSubmitting
+                        ? lang === 'zh'
+                          ? '提交中...'
+                          : 'Submitting...'
+                        : lang === 'zh'
+                          ? '提交申请'
+                          : 'Submit Application'}
+                    </span>
+                  </button>
+                </div>
+              </form>
             )}
           </div>
         )}

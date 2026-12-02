@@ -60,6 +60,8 @@ export interface ServerContext {
   io: Server;
   loginLimiter: any;
   studentLookupLimiter?: express.RequestHandler;
+  /** 教师自助注册限流（按 IP，1 小时窗口） */
+  registrationLimiter?: express.RequestHandler;
   aiLimiter: any;
   activityRegistry: ActivityRegistry;
   /**

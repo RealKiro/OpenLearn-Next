@@ -858,6 +858,14 @@ export function registerRosterRoutes(ctx: ServerContext) {
           auditLoginFailure('bad_password', username);
           return res.status(401).json({ error: genericLoginFailure });
         }
+        // 自助注册待审核：只有输对密码的人才能看到这条状态（不向猜账号者泄露 pending 存在）
+        if (userObj.status === 'pending') {
+          auditLoginFailure('registration_pending', username);
+          return res.status(403).json({
+            code: 'ACCOUNT_PENDING_APPROVAL',
+            error: '注册申请审核中，请等待管理员审核 / Your registration is pending administrator approval',
+          });
+        }
         if (needsUpgrade) {
           const newHash = bcryptHashPassword(password);
           kernelContainer.db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(newHash, userObj.id);

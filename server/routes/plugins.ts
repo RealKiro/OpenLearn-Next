@@ -27,7 +27,7 @@ import { ThemeService } from '../services/theme-service.js';
 import { pluginApiGatewayMiddleware } from './plugin-api-gateway.js';
 import { clearPersonaProviderReferences } from '../ai-persona-registry.js';
 import { isSafeExternalUrl, fetchWithSafeRedirects } from '../utils/url-safety.js';
-import { isPublicStudentLookupEnabled } from '../utils/site-settings.js';
+import { isPublicStudentLookupEnabled, isTeacherRegistrationEnabled } from '../utils/site-settings.js';
 import { MAX_API_BODY_LIMIT_MB, MIN_API_BODY_LIMIT_MB } from '../middleware/body-limits.js';
 import {
   AIFetchTimeoutError,
@@ -2331,7 +2331,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
     try {
       const row = kernelContainer.db
         .prepare(
-          'SELECT site_name, slogan, logo_url, upload_max_file_mb, api_body_limit_mb, current_academic_year, academic_start_month, logout_clear_site_data, allow_public_student_lookup, default_theme_id FROM site_settings WHERE id = ?',
+          'SELECT site_name, slogan, logo_url, upload_max_file_mb, api_body_limit_mb, current_academic_year, academic_start_month, logout_clear_site_data, allow_public_student_lookup, allow_teacher_registration, default_theme_id FROM site_settings WHERE id = ?',
         )
         .get('global') as any;
       const academicStartMonth = row?.academic_start_month ?? 9;
@@ -2341,6 +2341,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
         row?.allow_public_student_lookup === undefined || row?.allow_public_student_lookup === null
           ? true
           : Boolean(row.allow_public_student_lookup);
+      const allowTeacherRegistration = isTeacherRegistrationEnabled(kernelContainer.db);
       res.json({
         siteName: row?.site_name || '',
         slogan: row?.slogan || '',
@@ -2353,6 +2354,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
         academicStartMonth,
         logoutClearSiteData: Boolean(row?.logout_clear_site_data),
         allowPublicStudentLookup,
+        allowTeacherRegistration,
         defaultThemeId,
       });
     } catch (e: any) {
@@ -2372,6 +2374,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
         academicStartMonth,
         logoutClearSiteData,
         allowPublicStudentLookup,
+        allowTeacherRegistration,
         defaultThemeId,
       } = req.body || {};
       // v0.6.1：上传大小上限校验（整数 1–90；90 受 express.json 110MB 全局
@@ -2413,6 +2416,14 @@ export function registerPluginsRoutes(ctx: ServerContext) {
         normalizedAllowPublicStudentLookup = allowPublicStudentLookup ? 1 : 0;
       }
 
+      let normalizedAllowTeacherRegistration: number | null = null;
+      if (allowTeacherRegistration !== undefined && allowTeacherRegistration !== null) {
+        if (typeof allowTeacherRegistration !== 'boolean') {
+          return res.status(400).json({ error: 'allowTeacherRegistration 必须是布尔值' });
+        }
+        normalizedAllowTeacherRegistration = allowTeacherRegistration ? 1 : 0;
+      }
+
       let normalizedDefaultThemeId: string | null = null;
       if (defaultThemeId !== undefined && defaultThemeId !== null && String(defaultThemeId).trim() !== '') {
         const candidate = String(defaultThemeId).trim();
@@ -2447,7 +2458,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
 
       kernelContainer.db
         .prepare(
-          `INSERT INTO site_settings (id, site_name, slogan, logo_url, upload_max_file_mb, api_body_limit_mb, current_academic_year, academic_start_month, logout_clear_site_data, allow_public_student_lookup, default_theme_id) VALUES ('global', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO site_settings (id, site_name, slogan, logo_url, upload_max_file_mb, api_body_limit_mb, current_academic_year, academic_start_month, logout_clear_site_data, allow_public_student_lookup, allow_teacher_registration, default_theme_id) VALUES ('global', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET site_name = excluded.site_name, slogan = excluded.slogan, logo_url = excluded.logo_url,
              upload_max_file_mb = COALESCE(excluded.upload_max_file_mb, site_settings.upload_max_file_mb),
              api_body_limit_mb = COALESCE(excluded.api_body_limit_mb, site_settings.api_body_limit_mb),
@@ -2455,6 +2466,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
              academic_start_month = COALESCE(excluded.academic_start_month, site_settings.academic_start_month),
              logout_clear_site_data = COALESCE(?, site_settings.logout_clear_site_data, 0),
              allow_public_student_lookup = COALESCE(?, site_settings.allow_public_student_lookup, 1),
+             allow_teacher_registration = COALESCE(?, site_settings.allow_teacher_registration, 0),
              default_theme_id = COALESCE(?, site_settings.default_theme_id, 'light')`,
         )
         .run(
@@ -2467,9 +2479,11 @@ export function registerPluginsRoutes(ctx: ServerContext) {
           normalizedStartMonth ?? null,
           normalizedLogoutClearSiteData ?? 0,
           normalizedAllowPublicStudentLookup ?? 1,
+          normalizedAllowTeacherRegistration ?? 0,
           normalizedDefaultThemeId ?? 'light',
           normalizedLogoutClearSiteData,
           normalizedAllowPublicStudentLookup,
+          normalizedAllowTeacherRegistration,
           normalizedDefaultThemeId,
         );
       const row = kernelContainer.db
@@ -2479,6 +2493,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
         .get('global') as any;
       const resolvedLogoutClear = Boolean(row?.logout_clear_site_data);
       const resolvedAllowLookup = isPublicStudentLookupEnabled(kernelContainer.db);
+      const resolvedAllowTeacherRegistration = isTeacherRegistrationEnabled(kernelContainer.db);
       const resolvedDefaultThemeId = new ThemeService(kernelContainer.db).getDefaultSiteThemeId();
       res.json({
         success: true,
@@ -2488,6 +2503,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
           logoUrl: logoUrl || null,
           logoutClearSiteData: resolvedLogoutClear,
           allowPublicStudentLookup: resolvedAllowLookup,
+          allowTeacherRegistration: resolvedAllowTeacherRegistration,
           defaultThemeId: resolvedDefaultThemeId,
         },
         uploadMaxFileMb: row?.upload_max_file_mb ?? null,
@@ -2496,6 +2512,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
         academicStartMonth: row?.academic_start_month ?? 9,
         logoutClearSiteData: resolvedLogoutClear,
         allowPublicStudentLookup: resolvedAllowLookup,
+        allowTeacherRegistration: resolvedAllowTeacherRegistration,
         defaultThemeId: resolvedDefaultThemeId,
       });
     } catch (e: any) {
