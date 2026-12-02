@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, Archive, Clock, Loader2, Play, Plus, RefreshCw, Users } from 'lucide-react';
 import type { ClassroomSessionItem } from './ClassroomSessionManager';
 import { isTerminalAuthStatus } from '../../utils/polling-guard';
+import { contentEqual } from '../../utils/contentEqual';
 
 /**
  * Issue #91：进入「互动课堂」后的第一屏 —— 进行中的课堂会话列表。
@@ -125,7 +126,7 @@ export function InProgressSessionList({
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         const items: ClassroomSessionItem[] = Array.isArray(data?.items) ? data.items : [];
-        setSessions(items);
+        setSessions((prev) => (contentEqual(prev, items) ? prev : items));
         setLoadError(null);
         if (items.length === 0 && !emptyReportedRef.current) {
           emptyReportedRef.current = true;

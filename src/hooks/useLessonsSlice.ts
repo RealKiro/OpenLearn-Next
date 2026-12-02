@@ -89,8 +89,6 @@ export function useLessonsSlice({
   const {
     computerLabs,
     setComputerLabs,
-    loadingLabs,
-    setLoadingLabs,
     fetchLabs,
     classSeats,
     setClassSeats,
@@ -554,8 +552,6 @@ export function useLessonsSlice({
     labAndScheduleData,
     computerLabs,
     setComputerLabs,
-    loadingLabs,
-    setLoadingLabs,
     fetchLabs,
     classSeats,
     setClassSeats,

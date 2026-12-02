@@ -43,6 +43,17 @@ export function useLiveClassroomSubmissions(options: {
 
   const modePacks = useModePackCatalog();
 
+  // timelineSegments 每 2s 随课程列表轮询换一次引用，不能直接进 useCallback 依赖，
+  // 否则提交列表会被每 2s 重拉一次（表现为列表周期性闪动）。这里收敛成稳定标量。
+  const activeSegmentType = useMemo(() => {
+    const seg = timelineSegments.find((s) => s.id === activeSegmentId) as { type?: string } | undefined;
+    return normalizeSegmentType(seg?.type);
+  }, [timelineSegments, activeSegmentId]);
+  const activeAdapterIdsKey = useMemo(() => {
+    const activePack = modePacks.find((pack) => pack.id === getActiveModePackId());
+    return activePack?.adapterIds?.join(',') ?? '';
+  }, [modePacks]);
+
   const [attempts, setAttempts] = useState<any[]>([]);
   const [pluginSubmissions, setPluginSubmissions] = useState<PluginSubmissionRow[]>([]);
   const [loadingAttempts, setLoadingAttempts] = useState(false);
@@ -76,23 +87,30 @@ export function useLiveClassroomSubmissions(options: {
     [],
   );
 
-  const fetchAttempts = useCallback(async () => {
-    setLoadingAttempts(true);
-    try {
-      // 带上课节：isPromoted（「已录入」徽标）只按本课节的作业壳判定
-      const params = new URLSearchParams({ pageSize: 'all' });
-      if (selectedLesson) params.set('lessonId', selectedLesson);
-      const res = await fetch(`/api/courseware/attempts?${params.toString()}`);
-      if (res.ok) {
-        const data = listFromEnvelope<any>(await res.json());
-        setAttempts(data);
+  // `silent` 用于「已有数据时的后台刷新」：不切 loading，避免整张表被加载占位替换掉。
+  const loadedLessonRef = useRef<string | null>(null);
+  const fetchAttempts = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = options?.silent === true;
+      if (!silent) setLoadingAttempts(true);
+      try {
+        // 带上课节：isPromoted（「已录入」徽标）只按本课节的作业壳判定
+        const params = new URLSearchParams({ pageSize: 'all' });
+        if (selectedLesson) params.set('lessonId', selectedLesson);
+        const res = await fetch(`/api/courseware/attempts?${params.toString()}`);
+        if (res.ok) {
+          const data = listFromEnvelope<any>(await res.json());
+          setAttempts(data);
+          loadedLessonRef.current = selectedLesson;
+        }
+      } catch (e) {
+        console.error('Failed to fetch attempts', e);
+      } finally {
+        if (!silent) setLoadingAttempts(false);
       }
-    } catch (e) {
-      console.error('Failed to fetch attempts', e);
-    } finally {
-      setLoadingAttempts(false);
-    }
-  }, [selectedLesson]);
+    },
+    [selectedLesson],
+  );
 
   const fetchPluginSubmissions = useCallback(async () => {
     if (!selectedLesson) return;
@@ -100,11 +118,8 @@ export function useLiveClassroomSubmissions(options: {
       const params = new URLSearchParams({ lessonId: selectedLesson });
       if (liveClassSelectedClassId) params.set('classId', liveClassSelectedClassId);
       if (isModePacksEnabled()) {
-        const seg = timelineSegments.find((s) => s.id === activeSegmentId) as { type?: string } | undefined;
-        const t = normalizeSegmentType(seg?.type);
-        if (t === 'xuean' || t.startsWith('xuean:')) params.set('modeId', 'xuean');
-        const activePack = modePacks.find((pack) => pack.id === getActiveModePackId());
-        if (activePack?.adapterIds?.length) params.set('adapterIds', activePack.adapterIds.join(','));
+        if (activeSegmentType === 'xuean' || activeSegmentType.startsWith('xuean:')) params.set('modeId', 'xuean');
+        if (activeAdapterIdsKey) params.set('adapterIds', activeAdapterIdsKey);
       }
       const res = await fetch(`/api/classroomflowserver/submissions?${params.toString()}`);
       if (res.ok) {
@@ -114,7 +129,7 @@ export function useLiveClassroomSubmissions(options: {
     } catch {
       // 提交适配器未启用时保持空列表
     }
-  }, [selectedLesson, liveClassSelectedClassId, activeSegmentId, timelineSegments, modePacks]);
+  }, [selectedLesson, liveClassSelectedClassId, activeSegmentType, activeAdapterIdsKey]);
 
   const handleGradePluginSubmission = useCallback(
     async (adapterId: string, submissionId: string, score: number) => {
@@ -139,18 +154,21 @@ export function useLiveClassroomSubmissions(options: {
   );
 
   useEffect(() => {
-    if (middleTab === 'submissions') {
-      fetchAttempts();
-      fetchPluginSubmissions();
-    }
-  }, [middleTab, fetchPluginSubmissions, fetchAttempts]);
+    if (middleTab !== 'submissions') return;
+    // 本课节的数据一旦加载过，后续（含 2s 轮询、socket 事件）一律静默刷新，
+    // 否则 loading 态会把整张提交表替换成加载占位，看起来就是列表不停闪动。
+    const sameLesson = loadedLessonRef.current === selectedLesson;
+    if (!sameLesson) setAttempts((prev) => (prev.length > 0 ? [] : prev));
+    void fetchAttempts({ silent: sameLesson });
+    void fetchPluginSubmissions();
+  }, [middleTab, fetchPluginSubmissions, fetchAttempts, selectedLesson]);
 
   useEffect(() => {
     let detach: (() => void) | null = null;
     const off = onSocketInstance((socket) => {
       detach?.();
       const handler = () => {
-        fetchAttempts();
+        void fetchAttempts({ silent: true });
       };
       socket.on('courseware-attempt-updated', handler);
       detach = () => {
@@ -196,7 +214,7 @@ export function useLiveClassroomSubmissions(options: {
               : `Score ${data.score} saved. The lesson counts as complete only after all courseware are finished.`,
           'success',
         );
-        fetchAttempts();
+        void fetchAttempts({ silent: true });
         await fetchStudents();
       } else {
         const errorData = await res.json();
@@ -248,7 +266,7 @@ export function useLiveClassroomSubmissions(options: {
             : `Marked as absent for ${data.coursewareName ?? 'the courseware'}. Manual recording overrides this.`,
           'success',
         );
-        fetchAttempts();
+        void fetchAttempts({ silent: true });
         await fetchStudents();
       } else {
         throw new Error(data.error || 'Server error');
@@ -348,7 +366,7 @@ export function useLiveClassroomSubmissions(options: {
         const data = await res.json();
         setAutoRecordReport({ recorded: data.recorded ?? 0, skipped: data.skipped ?? 0 });
         if ((data.recorded ?? 0) > 0) {
-          await fetchAttempts();
+          await fetchAttempts({ silent: true });
         }
         if (!silent) {
           stableAddToast(

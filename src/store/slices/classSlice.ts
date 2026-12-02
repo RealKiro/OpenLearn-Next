@@ -2,6 +2,7 @@ import type { StateCreator } from 'zustand/vanilla';
 import type { ClassType, StudentType, ScheduleType } from '../../types/app';
 import { getClasses, getStudents } from '../../services/rosterService.js';
 import { listFromEnvelope } from '../../utils/listEnvelope.js';
+import { contentEqual } from '../../utils/contentEqual.js';
 
 export interface ClassSlice {
   classes: ClassType[];
@@ -18,15 +19,13 @@ export interface ClassSlice {
   /**
    * 班级/学生数据刷新计数器。
    *
-   * 每次 `loadClasses` / `loadStudents` 完成后自增 1。设计上供
-   * `useLessonsSlice` 这类聚合 hook 订阅 —— 即便 `classes` / `students`
-   * 数组在某些边界情况下被 Zustand 浅比较判定为未变化（例如接口
-   * 短暂返回与上一次完全相同的引用），自增也能强制消费方重渲染。
+   * `loadClasses` / `loadStudents` **仅在内容实际变化时**自增 1（内容未变则整份
+   * state 引用保持不变，不触发任何订阅者重渲染）。设计上供 `useLessonsSlice`
+   * 这类聚合 hook 订阅 —— 数组浅比较抑制重渲染时，自增能强制消费方重渲染。
    *
-   * 历史上「导入学生名册后必须手动刷新页面才能看到新班级」就是这个
-   * 信号丢失：bulkImportService 调用了 load，但 appData 没变。
-   * 引入 dataVersion 后，appData 必变 → AppDataProvider 必重渲 →
-   * ClassesView 必重渲。
+   * 历史上这里「每次拉取都自增」，配合全局 2s 轮询会让整个应用每 2 秒重渲染
+   * 一次，任何以 `classes` / `students` 为依赖的 effect 也随之每 2 秒重跑
+   * （课堂「学生提交数据」列表周期性闪动即由此链路放大）。
    */
   dataVersion: number;
 
@@ -83,10 +82,13 @@ export const createClassSlice: StateCreator<ClassSlice, [], [], ClassSlice> = (s
     try {
       const { ok, data } = await getClasses();
       if (ok) {
-        set((s) => ({
-          classes: listFromEnvelope<ClassType>(data),
-          dataVersion: s.dataVersion + 1,
-        }));
+        const classes = listFromEnvelope<ClassType>(data);
+        set((s) => {
+          // 2s 轮询会反复拉到同一份班级列表：内容没变就保留原引用，
+          // 避免所有以 `classes` 为依赖的 effect 每 2 秒重跑。
+          if (contentEqual(s.classes, classes)) return s;
+          return { classes, dataVersion: s.dataVersion + 1 };
+        });
       }
     } catch (e) {
       console.warn('Failed to fetch classes', e);
@@ -97,10 +99,13 @@ export const createClassSlice: StateCreator<ClassSlice, [], [], ClassSlice> = (s
     try {
       const { ok, data } = await getStudents();
       if (ok) {
-        set((s) => ({
-          students: listFromEnvelope<StudentType>(data),
-          dataVersion: s.dataVersion + 1,
-        }));
+        const students = listFromEnvelope<StudentType>(data);
+        set((s) => {
+          // 同 loadClasses：名册没变就保留原引用（历史上这里是各类
+          // 「每 2 秒重跑一次 effect」的源头）。
+          if (contentEqual(s.students, students)) return s;
+          return { students, dataVersion: s.dataVersion + 1 };
+        });
       }
     } catch (e) {
       console.warn('Failed to fetch students', e);

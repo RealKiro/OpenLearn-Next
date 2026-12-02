@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import type { AIProvider, PluginType, SessionType } from '../types/app';
 import type { OrphanDataItem, PluginDataPolicy, PluginStoreTab } from '../components/plugin-center/types';
+import { contentEqual } from '../utils/contentEqual.js';
 
 export const DEFAULT_PLUGIN_CODE = `exports.default = {
   manifest: {
@@ -130,7 +131,7 @@ export function usePluginManagement(options: UsePluginManagementOptions) {
       const res = await fetch('/api/plugins');
       if (res.ok) {
         const data = await res.json();
-        setPlugins(data);
+        setPlugins((prev) => (contentEqual(prev, data) ? prev : data));
       }
     } catch (e) {
       console.warn('Failed to fetch plugins', e);
@@ -160,7 +161,8 @@ export function usePluginManagement(options: UsePluginManagementOptions) {
     try {
       const res = await fetch('/api/events');
       if (res.ok) {
-        setEvents(await res.json());
+        const data = await res.json();
+        setEvents((prev) => (contentEqual(prev, data) ? prev : data));
       }
     } catch (e) {}
   }, []);
@@ -169,7 +171,8 @@ export function usePluginManagement(options: UsePluginManagementOptions) {
     try {
       const res = await fetch('/api/approvals');
       if (res.ok) {
-        setApprovals(await res.json());
+        const data = await res.json();
+        setApprovals((prev) => (contentEqual(prev, data) ? prev : data));
       }
     } catch (e) {}
   }, []);

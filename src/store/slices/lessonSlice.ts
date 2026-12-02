@@ -3,6 +3,7 @@ import type { Lesson, WhiteboardElement, VFSNode } from '../../types/app';
 import type { AppState } from '../appStore.js';
 import { getLessons } from '../../services/lessonService.js';
 import { listFromEnvelope } from '../../utils/listEnvelope.js';
+import { contentEqual } from '../../utils/contentEqual.js';
 
 export interface LessonSlice {
   lessons: Lesson[];
@@ -36,12 +37,19 @@ export const createLessonSlice: StateCreator<AppState, [], [], LessonSlice> = (s
       const { ok, data } = await getLessons();
       if (ok) {
         const lessons = listFromEnvelope<Lesson>(data);
-        set((state) => ({
-          lessons,
-          selectedLesson:
+        set((state) => {
+          // 全局 2s 轮询会反复拉到同一份课程列表。内容没变就保留原数组引用，
+          // 否则所有以 `lessons` 为依赖的 effect 都会被每 2 秒击穿一次
+          // （历史症状：课堂「学生提交数据」列表周期性闪动）。
+          const unchanged = contentEqual(state.lessons, lessons);
+          const selectedLesson =
             state.selectedLesson ??
-            (canAutoSelectFirstLesson(get()) && lessons.length > 0 ? lessons[0].id : state.selectedLesson),
-        }));
+            (canAutoSelectFirstLesson(get()) && lessons.length > 0 ? lessons[0].id : state.selectedLesson);
+          if (unchanged) {
+            return selectedLesson === state.selectedLesson ? state : { selectedLesson };
+          }
+          return { lessons, selectedLesson };
+        });
       }
     } catch (e) {
       console.warn('Failed to fetch lessons', e);

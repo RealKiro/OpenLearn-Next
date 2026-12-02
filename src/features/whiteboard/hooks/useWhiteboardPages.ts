@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { resolveDeferredInitialPage, resolveInitialPageIndex } from '../core/view-model';
 import { parseElementData } from '../utils/element-cache';
+import { contentEqual } from '../../../utils/contentEqual';
 import {
   belongsToPage,
   filterCurrentPageElements,
@@ -95,7 +96,7 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
   const lastReportedPagesStateRef = useRef<{ pages: WhiteboardPageItem[]; currentPage: number } | null>(null);
   useEffect(() => {
     const lastReported = lastReportedPagesStateRef.current;
-    if (lastReported?.currentPage === currentPage && JSON.stringify(lastReported.pages) === JSON.stringify(pages)) {
+    if (lastReported?.currentPage === currentPage && contentEqual(lastReported.pages, pages)) {
       return;
     }
     lastReportedPagesStateRef.current = { pages, currentPage };
@@ -110,7 +111,7 @@ export function useWhiteboardPages<T extends WhiteboardElementLike>({
       if (Array.isArray(parsed?.pages) && parsed.pages.length > 0) {
         // 内容未变时保持 pages 引用：否则 safeElements 每次换新引用都会
         // 触发一轮白板重渲染，再沿 onPagesStateChange 回推父级形成级联。
-        setPages((prev) => (JSON.stringify(prev) === JSON.stringify(parsed.pages) ? prev : parsed.pages));
+        setPages((prev) => (contentEqual(prev, parsed.pages) ? prev : parsed.pages));
       }
     }
   }, [safeElements]);

@@ -152,7 +152,7 @@ export function LiveSubmissionsPanel({
 
           {/* Refresh */}
           <button
-            onClick={fetchAttempts}
+            onClick={() => fetchAttempts()}
             disabled={loadingAttempts}
             className="p-1.5 bg-surface hover:bg-surface-secondary border border-theme rounded-lg text-muted hover:text-main transition-colors cursor-pointer flex items-center justify-center shadow-sm disabled:opacity-50"
             title={lang === 'zh' ? '刷新数据' : 'Refresh'}
@@ -283,7 +283,11 @@ export function LiveSubmissionsPanel({
 
       {/* Table area */}
       <div className="flex-1 overflow-y-auto border border-theme rounded-xl scrollbar-thin">
-        {loadingAttempts ? (
+        {/*
+          只有「还没有任何数据」时才用加载占位替换表格：后台静默刷新（2s 轮询、
+          socket 推送、录入/标缺考后的重拉）保持列表常驻，避免整表周期性闪动。
+        */}
+        {loadingAttempts && attempts.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-muted gap-2">
             <RefreshCw size={24} className="animate-spin text-primary-theme mb-2" />
             <span className="text-xs">{lang === 'zh' ? '正在加载学生提交数据...' : 'Loading submissions...'}</span>

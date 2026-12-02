@@ -8,6 +8,7 @@ import { useRef } from 'react';
 import { appStore, useAppStore } from '../store/appStore';
 import { postLesson, deleteLesson, postCloneLesson, getLessonWhiteboard } from '../services/lessonService.js';
 import type { AddToast } from './useToast';
+import { toContentKey } from '../utils/contentEqual.js';
 
 export function useLessonCrud(deps: {
   lang: 'zh' | 'en';
@@ -86,9 +87,9 @@ export function useLessonCrud(deps: {
     try {
       const { ok, data } = await getLessonWhiteboard(lessonId);
       if (!ok) return;
-      const jsonStr = JSON.stringify(data);
-      if (jsonStr !== lastElementsJsonByRoomRef.current.get(lessonId)) {
-        lastElementsJsonByRoomRef.current.set(lessonId, jsonStr);
+      const key = toContentKey(data);
+      if (key !== lastElementsJsonByRoomRef.current.get(lessonId)) {
+        lastElementsJsonByRoomRef.current.set(lessonId, key);
         setElements(data);
       }
     } catch {

@@ -1,5 +1,6 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import type { Lesson, TimelineSegment } from '../types/app';
+import { toContentKey } from '../utils/contentEqual.js';
 
 export interface UseLessonTimelineOptions {
   selectedLesson: string | null;
@@ -21,6 +22,18 @@ export function useLessonTimeline(options: UseLessonTimelineOptions) {
 
   const lastSelectedLessonRef = useRef<string | null>(null);
 
+  // 课节列表随全局轮询（2s）刷新；即便 store 已按内容去重，只要课节对象有任一字段
+  // 变化，下面的 effect 就会把 timeline 重新 JSON.parse 成新数组。若内容没变仍
+  // setState，所有以 timelineSegments 为依赖的 effect 都会被击穿（典型症状：课堂
+  // 「学生提交数据」列表周期性闪动）。这里按序列化结果去重，内容不变保留原引用。
+  const lastTimelineJsonRef = useRef<string | null>(null);
+  const applyTimelineSegments = useCallback((next: any[]) => {
+    const json = toContentKey(next);
+    if (lastTimelineJsonRef.current === json) return;
+    lastTimelineJsonRef.current = json;
+    setTimelineSegments(next);
+  }, []);
+
   const saveTimeline = async (lessonId: string, newSegments: any[]) => {
     setEditorSaveStatus('saving');
     try {
@@ -34,6 +47,8 @@ export function useLessonTimeline(options: UseLessonTimelineOptions) {
           prev.map((l) => (l.id === lessonId ? { ...l, timeline: JSON.stringify(newSegments) } : l)),
         );
         setTimelineSegments(newSegments);
+        // 与服务端落盘内容保持同一份序列化基准，避免下面的 effect 再重复 setState
+        lastTimelineJsonRef.current = toContentKey(newSegments);
         setEditorSaveStatus('saved');
         setEditorLastSavedTime(new Date());
       } else {
@@ -117,7 +132,7 @@ export function useLessonTimeline(options: UseLessonTimelineOptions) {
             },
           ];
         }
-        setTimelineSegments(segments);
+        applyTimelineSegments(segments);
 
         const isNewLesson = lastSelectedLessonRef.current !== selectedLesson;
         lastSelectedLessonRef.current = selectedLesson;
@@ -136,7 +151,7 @@ export function useLessonTimeline(options: UseLessonTimelineOptions) {
         }
       }
     }
-  }, [selectedLesson, lessons]);
+  }, [selectedLesson, lessons, applyTimelineSegments]);
 
   return {
     timelineSegments,

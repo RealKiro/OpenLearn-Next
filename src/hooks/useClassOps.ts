@@ -11,6 +11,7 @@ import { getClassStudents } from '../services/rosterService.js';
 import { getClassProgress, getClassDashboard } from '../services/dashboardService.js';
 import { getClassLessonProgress } from '../services/progressService.js';
 import type { AssignmentType, SubmissionType } from '../types/app';
+import { contentEqual } from '../utils/contentEqual.js';
 
 export function useClassOps(deps: { fetchClassSchedules: (id: string) => Promise<void> }) {
   const { fetchClassSchedules } = deps;
@@ -27,7 +28,7 @@ export function useClassOps(deps: { fetchClassSchedules: (id: string) => Promise
     try {
       const { ok, data } = await getClassStudents(id);
       if (ok) {
-        setClassStudentsMap((prev) => ({ ...prev, [id]: data }));
+        setClassStudentsMap((prev) => (contentEqual(prev[id], data) ? prev : { ...prev, [id]: data }));
       }
     } catch (e) {}
   };
@@ -36,7 +37,7 @@ export function useClassOps(deps: { fetchClassSchedules: (id: string) => Promise
     try {
       const { ok, data } = await getClassProgress(id);
       if (ok) {
-        setClassProgressMap((prev) => ({ ...prev, [id]: data }));
+        setClassProgressMap((prev) => (contentEqual(prev[id], data) ? prev : { ...prev, [id]: data }));
       }
     } catch (e) {}
   };
@@ -45,7 +46,7 @@ export function useClassOps(deps: { fetchClassSchedules: (id: string) => Promise
     try {
       const { ok, data } = await getClassDashboard(id);
       if (ok) {
-        setClassDashboardMap((prev) => ({ ...prev, [id]: data }));
+        setClassDashboardMap((prev) => (contentEqual(prev[id], data) ? prev : { ...prev, [id]: data }));
       }
     } catch (e) {}
   };

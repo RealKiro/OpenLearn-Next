@@ -1,7 +1,8 @@
-import { useState, useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useState, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import { appStore } from '../../../store/appStore';
 import { isInProgressClassLocked } from '../class-session-lock';
 import { isTerminalResourceStatus } from '../../../utils/polling-guard';
+import { toContentKey } from '../../../utils/contentEqual';
 
 export type LessonAccessError = { status: number; endpoint: string } | null;
 
@@ -49,6 +50,8 @@ export function useLiveClassroomSessionPolling(options: {
   } = options;
 
   const [rollcallCounts, setRollcallCounts] = useState<Map<string, number>>(new Map());
+  // 15s 轮询：计数内容没变就跳过写入，避免点名徽标/归因弹窗每轮重渲染
+  const lastRollcallKeyRef = useRef('');
 
   // 轮询课堂会话：真实 stage + 真实开课时间（驱动 elapsedMin / AI 预测 / 家校通知）
   useEffect(() => {
@@ -168,6 +171,7 @@ export function useLiveClassroomSessionPolling(options: {
   // 拉取按日聚合，抽问后计数随之增长。仅在真正进入授课视图后才轮询，避免门户页误触发 403。
   useEffect(() => {
     if (!isActiveClassroomView || !selectedLesson) {
+      lastRollcallKeyRef.current = '';
       setRollcallCounts(new Map());
       return;
     }
@@ -188,6 +192,7 @@ export function useLiveClassroomSessionPolling(options: {
           if (isTerminalResourceStatus(res.status)) {
             stopPolling();
             if (mounted) {
+              lastRollcallKeyRef.current = '';
               setRollcallCounts(new Map());
               reportLessonAccessError(res.status, 'rollcall-counts');
             }
@@ -197,6 +202,9 @@ export function useLiveClassroomSessionPolling(options: {
         })
         .then((data) => {
           if (!mounted || stopped || !data?.counts) return;
+          const key = toContentKey(data.counts);
+          if (key === lastRollcallKeyRef.current) return;
+          lastRollcallKeyRef.current = key;
           setRollcallCounts(new Map(Object.entries(data.counts as Record<string, number>)));
         })
         .catch(() => {});

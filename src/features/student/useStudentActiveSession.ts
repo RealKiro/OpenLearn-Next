@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
+import { contentEqual } from '../../utils/contentEqual';
 
 /**
  * Issue #109: 学生端「正在进行的课堂会话」。
@@ -59,10 +60,12 @@ export const studentActiveSessionStore = createStore<StudentActiveSessionState>(
       const data = await res.json();
       // 学生已切换：丢弃过期响应
       if (inflightKey !== studentId || get().studentKey !== studentId) return;
-      set({
-        activeSession: data?.activeSession ?? null,
+      // 20s 轮询：内容不变时保留旧引用，避免横幅及其下游每轮重渲染
+      const next = data?.activeSession ?? null;
+      set((prev) => ({
+        activeSession: contentEqual(prev.activeSession, next) ? prev.activeSession : next,
         lastFetchAt: Date.now(),
-      });
+      }));
     } catch {
       // 网络异常时保留上一次结果（横幅不闪断），下次轮询自愈
     } finally {

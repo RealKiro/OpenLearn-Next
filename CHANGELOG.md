@@ -104,6 +104,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - **`student.row.panel` 文档 props 漂移**：`docs/reference/plugin-ui-extension-slots.md` 与 `docs/agent/reference/contributes-slots.md` 此前只写 `{ studentId }`，实际宿主传 `{ studentId, studentName, classId, lang }`，已同步。
 - **`ClassTabKey` 残留 `'seating'`**：座位功能已迁机房视图，班级详情 Tab 类型中不再保留无按钮、无面板的死分支。
+- **课堂「学生提交数据」列表周期性闪动**：`useLiveClassroomSubmissions` 的 2s 轮询此前把每轮结果直接写入状态，列表在「与上次一致」与「重新拉取」之间反复翻转；改为内容去重后**静默刷新**（引用不变即不触发渲染），`LiveSubmissionsPanel` 首屏占位只在真正没有数据且尚未返回时出现，不再随轮询忽隐忽现。
+
+### Refactor / Performance
+
+- **全局轮询数据统一按内容去重**：新增 `src/utils/contentEqual.ts`（`contentEqual` / `toContentKey`），把机房、今日课表、班级课表与考勤、插件 / 事件 / 审批、VFS / 进程 / 注册命令、班级名册 / 进度 / 看板等每 2s 轮询的集合全部改为「内容不变就保留原引用」，并统一了此前散落在 `lessonSlice` / `classSlice` / `useLessonCrud` / `useLessonTimeline` / `useWhiteboardPages` 里的 5 处内联 `JSON.stringify` 比对。实测 9 个教师页签空闲 10s（5 轮轮询）共产生 35 次「内容相同」写入（约 3.5 次/秒），改动后全部收敛为返回旧引用；同窗口 `#root` DOM 变更记录为 0，页面外观无任何变化。顺带移除每 2 秒翻转且无任何消费方的 `loadingLabs` / `setLoadingLabs`，以及 `systemDataSlice` 中没有写入方的死字段 `computerLabs` / `todaySchedules`（真源在 `useLabAndSchedule`）。同一轮补齐课堂侧三处：进行中会话列表（15s）、学生端 `activeSession`（20s）、点名计数 `rollcall-counts`（15s，Map 用快照键比对）不再每轮换引用。
 
 ### Refactor / Performance
 

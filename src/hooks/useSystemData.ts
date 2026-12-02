@@ -12,6 +12,7 @@ import {
   fetchProcesses as fetchProcessesApi,
   fetchProcessLogs as fetchProcessLogsApi,
 } from '../services/systemService.js';
+import { contentEqual } from '../utils/contentEqual.js';
 
 export function useSystemData(session: unknown) {
   const [registeredCommands, setRegisteredCommands] = useState<any[]>([]);
@@ -27,7 +28,7 @@ export function useSystemData(session: unknown) {
       const { ok, data, contentType } = await fetchRegisteredCommandsApi();
       if (ok && contentType && contentType.includes('application/json')) {
         if (Array.isArray(data)) {
-          setRegisteredCommands(data);
+          setRegisteredCommands((prev) => (contentEqual(prev, data) ? prev : data));
         }
       }
     } catch (e) {
@@ -40,7 +41,7 @@ export function useSystemData(session: unknown) {
     try {
       const { ok, data } = await fetchVfsNodesApi(parentId);
       if (ok) {
-        setVfsNodes(data);
+        setVfsNodes((prev) => (contentEqual(prev, data) ? prev : data));
       }
     } catch (e) {
       console.warn('Failed to fetch VFS nodes', e);
@@ -51,7 +52,7 @@ export function useSystemData(session: unknown) {
     try {
       const { ok, data } = await fetchProcessesApi();
       if (ok) {
-        setProcesses(data);
+        setProcesses((prev) => (contentEqual(prev, data) ? prev : data));
       }
     } catch (e) {}
   };

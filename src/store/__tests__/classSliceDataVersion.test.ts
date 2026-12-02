@@ -19,9 +19,10 @@
  *
  * 本测试断言：
  *   1. loadClasses / loadStudents 会更新数据。
- *   2. loadClasses / loadStudents 会自增 dataVersion。
+ *   2. 内容实际变化时 loadClasses / loadStudents 会自增 dataVersion。
  *   3. dataVersion 订阅者会收到通知（即 useLessonsSlice 类订阅能感知）。
- *   4. parseAndImportClassesOrStudents 完成时会调用 fetchClasses + fetchStudents。
+ *   4. 内容未变化时不自增、且数组引用保持不变（2s 轮询不再击穿下游 effect）。
+ *   5. parseAndImportClassesOrStudents 完成时会调用 fetchClasses + fetchStudents。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { appStore } from '../appStore';
@@ -77,22 +78,34 @@ describe('classSlice dataVersion (回归: 名册导入后自动刷新)', () => {
     expect(after.dataVersion).toBe(before + 1);
   });
 
-  it('即使后端返回与上次相同的数据，dataVersion 也会自增（强制下游重渲染）', async () => {
-    mockedGetClasses.mockResolvedValue({
-      ok: true,
-      data: [{ id: 'c1', name: '高一3班' }] as any,
-    } as any);
-    mockedGetStudents.mockResolvedValue({
-      ok: true,
-      data: [{ id: 's1', name: '张三' }] as any,
-    } as any);
+  it('后端返回与上次完全相同的数据时不再自增（2s 轮询不再击穿下游 effect）', async () => {
+    mockedGetClasses.mockResolvedValue({ ok: true, data: [{ id: 'c1', name: '高一3班' }] } as any);
+    mockedGetStudents.mockResolvedValue({ ok: true, data: [{ id: 's1', name: '张三' }] } as any);
 
     await appStore.getState().loadClasses();
     const v1 = appStore.getState().dataVersion;
-    await appStore.getState().loadStudents();
-    const v2 = appStore.getState().dataVersion;
-    // 两次都 +1，dataVersion 必变 → 即便数组内容未变也能驱动重渲染
-    expect(v2).toBe(v1 + 1);
+    const classesRef = appStore.getState().classes;
+
+    mockedGetClasses.mockResolvedValue({ ok: true, data: [{ id: 'c1', name: '高一3班' }] } as any);
+    await appStore.getState().loadClasses();
+
+    const after = appStore.getState();
+    expect(after.dataVersion).toBe(v1);
+    // 引用保持不变，依赖 classes 的 effect / memo 不会被击穿
+    expect(after.classes).toBe(classesRef);
+  });
+
+  it('内容真正变化时仍然自增并通知订阅者（名册导入后自动刷新不回退）', async () => {
+    mockedGetClasses.mockResolvedValueOnce({ ok: true, data: [{ id: 'c1', name: '高一3班' }] } as any);
+    await appStore.getState().loadClasses();
+    const v1 = appStore.getState().dataVersion;
+
+    mockedGetClasses.mockResolvedValueOnce({ ok: true, data: [{ id: 'c2', name: '高一4班' }] } as any);
+    await appStore.getState().loadClasses();
+
+    const after = appStore.getState();
+    expect(after.classes[0].id).toBe('c2');
+    expect(after.dataVersion).toBe(v1 + 1);
   });
 
   it('订阅 dataVersion 的消费者会在导入完成后收到通知', async () => {
@@ -157,8 +170,8 @@ describe('classSlice dataVersion (回归: 名册导入后自动刷新)', () => {
       const blob = new Blob([csv], { type: 'text/csv' });
       const file = new File([blob], 'roster.csv', { type: 'text/csv' });
 
-      mockedGetClasses.mockResolvedValue({ ok: true, data: [] } as any);
-      mockedGetStudents.mockResolvedValue({ ok: true, data: [] } as any);
+      mockedGetClasses.mockResolvedValue({ ok: true, data: [{ id: 'c1', name: '高一3班' }] } as any);
+      mockedGetStudents.mockResolvedValue({ ok: true, data: [{ id: 's1', name: '张三' }] } as any);
 
       const result = await parseAndImportClassesOrStudents(file, {
         lang: 'zh',

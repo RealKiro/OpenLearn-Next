@@ -2,12 +2,12 @@ import { useState, useCallback } from 'react';
 import { useOptionalAcademicYear } from '../context/AcademicYearContext';
 import type { ScheduleType, AttendanceType } from '../store/appStore';
 import { formatLocalYMD } from '../utils/date';
+import { contentEqual } from '../utils/contentEqual.js';
 
 export function useLabAndSchedule() {
   const academicYearCtx = useOptionalAcademicYear();
   const academicYear = academicYearCtx?.academicYear === 'all' ? null : (academicYearCtx?.academicYear ?? null);
   const [computerLabs, setComputerLabs] = useState<any[]>([]);
-  const [loadingLabs, setLoadingLabs] = useState(false);
   const [classSeats, setClassSeats] = useState<{ lab_id: string | null; seats: any[] }>({
     lab_id: null,
     seats: [],
@@ -23,13 +23,13 @@ export function useLabAndSchedule() {
 
   const fetchLabs = useCallback(async () => {
     try {
-      setLoadingLabs(true);
       const res = await fetch('/api/labs');
-      if (res.ok) setComputerLabs(await res.json());
+      if (res.ok) {
+        const data = await res.json();
+        setComputerLabs((prev) => (contentEqual(prev, data) ? prev : data));
+      }
     } catch (e) {
       console.error(e);
-    } finally {
-      setLoadingLabs(false);
     }
   }, []);
 
@@ -52,7 +52,7 @@ export function useLabAndSchedule() {
       if (res.ok) {
         const data = await res.json();
         if (data.success && data.schedules) {
-          setTodaySchedules(data.schedules);
+          setTodaySchedules((prev) => (contentEqual(prev, data.schedules) ? prev : data.schedules));
         }
       }
     } catch (e) {
@@ -68,7 +68,7 @@ export function useLabAndSchedule() {
         );
         if (res.ok) {
           const data = await res.json();
-          setClassSchedulesMap((prev) => ({ ...prev, [id]: data }));
+          setClassSchedulesMap((prev) => (contentEqual(prev[id], data) ? prev : { ...prev, [id]: data }));
         }
       } catch (e) {}
     },
@@ -80,7 +80,7 @@ export function useLabAndSchedule() {
       const res = await fetch(`/api/schedules/${id}/attendance`);
       if (res.ok) {
         const data = await res.json();
-        setScheduleAttendanceMap((prev) => ({ ...prev, [id]: data }));
+        setScheduleAttendanceMap((prev) => (contentEqual(prev[id], data) ? prev : { ...prev, [id]: data }));
       }
     } catch (e) {}
   }, []);
@@ -88,8 +88,6 @@ export function useLabAndSchedule() {
   return {
     computerLabs,
     setComputerLabs,
-    loadingLabs,
-    setLoadingLabs,
     fetchLabs,
     classSeats,
     setClassSeats,
