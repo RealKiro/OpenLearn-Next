@@ -79,18 +79,263 @@ async function adoptAttempt(attemptId: string): Promise<string> {
 
 const managedIframes = new Set<HTMLIFrameElement>();
 
+// ── 协议 v2：iframe 握手状态、下行指令回执与调试日志 ──────────────────────
+/** processLmsMessage 的处理结果，供宿主回执与调试面板消费。 */
+export interface LmsProcessResult {
+  handled: boolean;
+  action?: 'ready' | 'hostAck' | 'submit' | 'progress' | 'finish' | 'log' | 'config' | 'getProgress';
+  ok: boolean;
+  status?: number;
+  attemptId?: string;
+  error?: string;
+  duplicate?: boolean;
+}
+
+export interface HostCommandResult {
+  ok: boolean;
+  error?: string;
+  handled?: number;
+}
+
+interface PendingHostCommand {
+  message: Record<string, unknown>;
+  resolve: (result: HostCommandResult) => void;
+  timer: ReturnType<typeof setTimeout>;
+  sent: boolean;
+}
+
+interface ManagedIframeState {
+  ready: boolean;
+  loaded: boolean;
+  protocolVersion?: number;
+  capabilities: Set<string>;
+  pendingCommands: Map<string, PendingHostCommand>;
+  legacyTimer: ReturnType<typeof setTimeout> | null;
+  lastContextSignature: string;
+  /** legacy_fallback 每 iframe 只上报一次（诊断计数口径） */
+  legacyReported: boolean;
+}
+
+const managedIframeStates = new Map<HTMLIFrameElement, ManagedIframeState>();
+
+// ── 桥接诊断上报（服务端白名单见 server/services/courseware-bridge-events.ts）──
+type BridgeEventType =
+  'legacy_fallback' | 'submit_failed' | 'ack_timeout' | 'host_command_timeout' | 'idempotency_conflict';
+
+interface BridgeEventExtra {
+  coursewareId?: string;
+  attemptId?: string;
+  errorCode?: string;
+  detail?: Record<string, unknown> | null;
+}
+
+const BRIDGE_EVENT_TYPES = new Set<string>([
+  'legacy_fallback',
+  'submit_failed',
+  'ack_timeout',
+  'host_command_timeout',
+  'idempotency_conflict',
+]);
+
+/** 只上报事件名与最小诊断信息；失败静默，绝不影响课件主链路。 */
+function reportBridgeEvent(eventType: BridgeEventType, extra: BridgeEventExtra = {}): void {
+  try {
+    void fetch('/api/courseware/bridge-events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        eventType,
+        coursewareId: extra.coursewareId || '',
+        attemptId: extra.attemptId || '',
+        errorCode: extra.errorCode || '',
+        detail: extra.detail ?? null,
+      }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    /* 诊断上报失败不影响主链路 */
+  }
+}
+
+function iframeCoursewareId(iframe: HTMLIFrameElement | null | undefined): string {
+  try {
+    return iframe?.dataset?.coursewareUuid || '';
+  } catch {
+    return '';
+  }
+}
+
+/** 课件未回 LMS_READY 时，等待该时长后按旧协议直接下发指令。 */
+const LEGACY_READY_GRACE_MS = 800;
+/** 下行指令等待 LMS_HOST_ACK 的超时。 */
+const HOST_COMMAND_TIMEOUT_MS = 5000;
+
+function getIframeState(iframe: HTMLIFrameElement): ManagedIframeState {
+  let state = managedIframeStates.get(iframe);
+  if (!state) {
+    state = {
+      ready: false,
+      loaded: false,
+      capabilities: new Set<string>(),
+      pendingCommands: new Map<string, PendingHostCommand>(),
+      legacyTimer: null,
+      lastContextSignature: '',
+      legacyReported: false,
+    };
+    managedIframeStates.set(iframe, state);
+  }
+  return state;
+}
+
+function settleAllPending(state: ManagedIframeState, result: HostCommandResult): void {
+  for (const pending of state.pendingCommands.values()) {
+    clearTimeout(pending.timer);
+    pending.resolve(result);
+  }
+  state.pendingCommands.clear();
+}
+
 /**
  * 注册受管辖课件/小部件 iframe，提供 O(1) 跨窗口来源快速比对
  */
 export function registerManagedIframe(iframe: HTMLIFrameElement): () => void {
   managedIframes.add(iframe);
+  getIframeState(iframe);
   return () => {
     managedIframes.delete(iframe);
+    const state = managedIframeStates.get(iframe);
+    if (state) {
+      if (state.legacyTimer) clearTimeout(state.legacyTimer);
+      settleAllPending(state, { ok: false, error: 'iframe-unmounted' });
+      managedIframeStates.delete(iframe);
+    }
   };
 }
 
+/** iframe onLoad 时调用：旧课件不会发 LMS_READY，宽限期后按旧协议直接下发。 */
+export function markManagedIframeLoaded(iframe: HTMLIFrameElement): void {
+  const state = getIframeState(iframe);
+  state.loaded = true;
+  if (state.ready || state.legacyTimer) return;
+  state.legacyTimer = setTimeout(() => {
+    state.legacyTimer = null;
+    if (state.ready) return;
+    if (!state.legacyReported) {
+      state.legacyReported = true;
+      reportBridgeEvent('legacy_fallback', {
+        coursewareId: iframeCoursewareId(iframe),
+        errorCode: 'no_ready',
+      });
+    }
+    for (const requestId of state.pendingCommands.keys()) {
+      postPendingCommand(iframe, state, requestId);
+    }
+    replayCoursewareContext(iframe);
+  }, LEGACY_READY_GRACE_MS);
+}
+
+/** 每条排队指令最多下发一次，避免「旧协议放行 + LMS_READY 冲刷」造成重复指令。 */
+function postPendingCommand(iframe: HTMLIFrameElement, state: ManagedIframeState, requestId: string): void {
+  const pending = state.pendingCommands.get(requestId);
+  if (!pending || pending.sent) return;
+  pending.sent = true;
+  postToManagedIframe(iframe, pending.message);
+}
+
+function markIframeReady(iframe: HTMLIFrameElement, data: Record<string, unknown>): void {
+  const state = getIframeState(iframe);
+  state.ready = true;
+  state.loaded = true;
+  if (typeof data.protocolVersion === 'number') state.protocolVersion = data.protocolVersion;
+  if (Array.isArray(data.capabilities)) {
+    state.capabilities = new Set(
+      data.capabilities
+        .slice(0, 32)
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.slice(0, 64)),
+    );
+  }
+  if (state.legacyTimer) {
+    clearTimeout(state.legacyTimer);
+    state.legacyTimer = null;
+  }
+  for (const requestId of state.pendingCommands.keys()) {
+    postPendingCommand(iframe, state, requestId);
+  }
+  replayCoursewareContext(iframe);
+  pushBridgeDebug('in', 'LMS_READY', {
+    protocolVersion: state.protocolVersion,
+    capabilities: Array.from(state.capabilities),
+  });
+}
+
+function settleHostCommand(iframe: HTMLIFrameElement, data: Record<string, unknown>): void {
+  const state = managedIframeStates.get(iframe);
+  if (!state) return;
+  const requestId = typeof data.requestId === 'string' ? data.requestId : '';
+  if (!requestId) return;
+  const pending = state.pendingCommands.get(requestId);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  state.pendingCommands.delete(requestId);
+  pending.resolve({
+    ok: data.ok !== false,
+    handled: typeof data.handled === 'number' ? data.handled : undefined,
+  });
+}
+
+/** 读取 iframe 已握手的能力（未握手时返回空集合）。 */
+export function getManagedIframeCapabilities(iframe: HTMLIFrameElement): string[] {
+  return Array.from(managedIframeStates.get(iframe)?.capabilities ?? []);
+}
+
 export function clearManagedIframes(): void {
+  for (const state of managedIframeStates.values()) {
+    if (state.legacyTimer) clearTimeout(state.legacyTimer);
+    settleAllPending(state, { ok: false, error: 'cleared' });
+  }
+  managedIframeStates.clear();
   managedIframes.clear();
+  lastCoursewareContextSignature = '';
+  lastCoursewareContext = null;
+}
+
+// ── 桥接调试日志（开发/排障用，默认静默，保留最近 200 条） ──────────────
+export interface BridgeDebugEntry {
+  timestamp: number;
+  direction: 'in' | 'out';
+  type: string;
+  detail: unknown;
+}
+
+const BRIDGE_DEBUG_LIMIT = 200;
+const bridgeDebugLog: BridgeDebugEntry[] = [];
+
+export function isBridgeDebugEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if ((window as unknown as { __OPENLEARN_BRIDGE_DEBUG__?: boolean }).__OPENLEARN_BRIDGE_DEBUG__) return true;
+    return window.localStorage?.getItem('openlearn_bridge_debug') === '1';
+  } catch {
+    return false;
+  }
+}
+
+function pushBridgeDebug(direction: 'in' | 'out', type: string, detail: unknown): void {
+  bridgeDebugLog.push({ timestamp: Date.now(), direction, type, detail });
+  if (bridgeDebugLog.length > BRIDGE_DEBUG_LIMIT) bridgeDebugLog.shift();
+  if (isBridgeDebugEnabled()) {
+    try {
+      console.debug(`[LMS Bridge ${direction === 'in' ? '←' : '→'}] ${type}`, detail);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/** 返回最近的桥接消息环形缓冲（克隆，避免调用方改写内部状态）。 */
+export function getBridgeDebugLog(limit = BRIDGE_DEBUG_LIMIT): BridgeDebugEntry[] {
+  return bridgeDebugLog.slice(-Math.max(1, limit));
 }
 
 export function getManagedIframesCount(): number {
@@ -282,16 +527,71 @@ export function isPayloadOversized(data: unknown, limit = 512 * 1024): boolean {
   return estimated > limit;
 }
 
+/** 已处理消息的结果缓存：同一条 messageId 的重发直接返回原结果，避免重复落库。 */
+const seenMessageResults = new Map<string, LmsProcessResult>();
+const MAX_SEEN_MESSAGE_RESULTS = 500;
+
+function rememberMessageResult(key: string, result: LmsProcessResult): void {
+  if (!key) return;
+  if (seenMessageResults.size >= MAX_SEEN_MESSAGE_RESULTS) {
+    const oldest = seenMessageResults.keys().next();
+    if (!oldest.done) seenMessageResults.delete(oldest.value);
+  }
+  seenMessageResults.set(key, result);
+}
+
+/** 网络错误 / 5xx 重试；4xx 属于确定性失败，立即返回，避免无效重试放大日志与负载。 */
+async function requestWithRetry(url: string, init: RequestInit, attempts = 3): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      const res = await fetch(url, init);
+      if (res.ok || res.status < 500) return res;
+      lastError = new Error(`HTTP ${res.status}`);
+    } catch (error) {
+      lastError = error;
+    }
+    if (attempt < attempts - 1) {
+      await new Promise((resolve) => setTimeout(resolve, 200 * Math.pow(2, attempt)));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Request failed');
+}
+
+async function readResponseError(res: Response): Promise<string> {
+  try {
+    return (await res.text()).slice(0, 300);
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Validates and processes incoming LMS messages from sandboxed courseware iframes.
+ *
+ * 返回值供 `useLmsBridge` 回 `LMS_ACK`；纯副作用调用方（测试）可忽略。
  */
-export async function processLmsMessage(event: MessageEvent): Promise<void> {
+export async function processLmsMessage(event: MessageEvent): Promise<LmsProcessResult> {
   const data = event.data;
-  if (!data || typeof data !== 'object') return;
+  if (!data || typeof data !== 'object') return { handled: false, ok: false };
 
   // 协议特征快速预检：仅对 LMS 消息格式（包含 type 且以 LMS_ 开头，或是内置关键字段）继续解析
   // 避免 Vite HMR / 第三方插件高频跨窗口通信时无差别触发 JSON.stringify 带来 CPU 与 GC 抖动
   const type = typeof data.type === 'string' ? data.type : '';
+  const sourceIframe = typeof window !== 'undefined' ? findManagedIframeByWindow(event.source) : null;
+
+  // ── 握手与下行指令回执：必须先于 attempt 认领处理 ──
+  if (type === 'LMS_READY') {
+    if (!sourceIframe) return { handled: false, ok: false };
+    markIframeReady(sourceIframe, data as Record<string, unknown>);
+    return { handled: true, ok: true, action: 'ready' };
+  }
+  if (type === 'LMS_HOST_ACK') {
+    if (!sourceIframe) return { handled: false, ok: false };
+    settleHostCommand(sourceIframe, data as Record<string, unknown>);
+    return { handled: true, ok: true, action: 'hostAck' };
+  }
+
   const isLmsCandidate =
     type.startsWith('LMS_') ||
     type === 'submit' ||
@@ -300,21 +600,47 @@ export async function processLmsMessage(event: MessageEvent): Promise<void> {
     type === 'saveProgress' ||
     typeof data.attempt_id === 'string';
 
-  if (!isLmsCandidate) return;
+  if (!isLmsCandidate) return { handled: false, ok: false };
 
   // 防御性安全：限制跨窗口消息体最大尺寸（512KB），防御超大 payload 阻塞主线程或造成 OOM
   // 优化：采用快速短路估算，避免每次全量序列化整颗对象树
   if (isPayloadOversized(data, 512 * 1024)) {
     console.warn('[LMS Bridge] Dropped oversized postMessage (>512KB)');
-    return;
+    return { handled: false, ok: false, error: 'payload-too-large' };
   }
 
   // Security: 仅接受受管辖课件 iframe（data-lms-bridge）或同窗口自身的消息，
-  // 丢弃未知外部窗口 / 弹窗 / 未标记 iframe 或 null source 的消息
+  // 丢弃未知外部窗口 / 弹窗 / 未标记 iframe 或 null source 的消息。
+  // 沙箱 opaque origin 的消息 origin 为 'null'（授权边界由 source + 沙箱保证）；
+  // 若受管辖 iframe 被导航到外部源，则拒绝其 LMS 消息（origin 必须为同源）。
   if (typeof window !== 'undefined') {
     if (!event.source || (event.source !== window && !isFromManagedIframe(event.source))) {
-      return;
+      return { handled: false, ok: false };
     }
+    if (event.origin && event.origin !== 'null' && event.origin !== window.location.origin) {
+      console.warn('[LMS Bridge Security] Dropping message from unexpected origin:', event.origin);
+      return { handled: false, ok: false };
+    }
+  }
+
+  // 课件侧自检上报（如 ack 超时）：沙箱不能直接调 API，由宿主转发。
+  // 走白名单；attempt_id 可缺省（如握手前的 legacy 判定）。
+  if (type === 'LMS_BRIDGE_EVENT') {
+    const eventType = typeof data.eventType === 'string' ? data.eventType : '';
+    if (BRIDGE_EVENT_TYPES.has(eventType)) {
+      const iframe = event.source ? findManagedIframeByWindow(event.source) : null;
+      reportBridgeEvent(eventType as BridgeEventType, {
+        coursewareId: typeof data.uuid === 'string' ? data.uuid : iframeCoursewareId(iframe),
+        attemptId: typeof data.attempt_id === 'string' ? data.attempt_id : '',
+        errorCode: typeof data.errorCode === 'string' ? data.errorCode : '',
+        detail:
+          data.detail && typeof data.detail === 'object' && !Array.isArray(data.detail)
+            ? (data.detail as Record<string, unknown>)
+            : null,
+      });
+      pushBridgeDebug('in', `LMS_BRIDGE_EVENT:${eventType}`, {});
+    }
+    return { handled: true, ok: true };
   }
 
   let attemptId = data.attempt_id;
@@ -335,16 +661,31 @@ export async function processLmsMessage(event: MessageEvent): Promise<void> {
     }
   }
 
-  if (!attemptId || typeof attemptId !== 'string') return;
+  if (!attemptId || typeof attemptId !== 'string') return { handled: false, ok: false };
 
   // 归属认领：把 iframe 上报的（可能是 guest 共享的）attempt 认领到当前登录用户名下。
   // 见 adoptAttempt() 注释。失败时退回原始 attemptId，不阻断上报。
   attemptId = await adoptAttempt(attemptId);
 
+  // 幂等：SDK 为每条上报生成 messageId；宿主重试或课件重复发送时只处理一次。
+  const messageId = typeof data.messageId === 'string' ? data.messageId : '';
+  const dedupeKey = messageId ? `${attemptId}:${messageId}` : '';
+  const cachedResult = dedupeKey ? seenMessageResults.get(dedupeKey) : undefined;
+  if (cachedResult) {
+    pushBridgeDebug('in', `${type} (duplicate)`, { attemptId, messageId });
+    return { ...cachedResult, duplicate: true };
+  }
+
+  const finishResult = (result: LmsProcessResult): LmsProcessResult => {
+    rememberMessageResult(dedupeKey, result);
+    pushBridgeDebug('in', type || 'unknown', { attemptId, messageId, ok: result.ok, status: result.status });
+    return result;
+  };
+
   // ── 双向通信：课件上报配置/元数据 ──
   if (type === 'LMS_CONFIG') {
     emitCoursewareEvent('courseware.config_reported', attemptId, data.config ?? payload);
-    return;
+    return finishResult({ handled: true, ok: true, action: 'config', attemptId });
   }
 
   // ── 双向通信：课件请求恢复上次保存的进度 ──
@@ -355,22 +696,28 @@ export async function processLmsMessage(event: MessageEvent): Promise<void> {
       // SEC-AUTH: 确保接收方必须为受管辖的合法课件 iframe（data-lms-bridge）
       if (source !== window && !isFromManagedIframe(source)) {
         console.warn('[LMS Bridge Security] Dropping response to untrusted window');
-        return;
+        return { handled: false, ok: false };
       }
 
       let progress: Record<string, unknown> | null;
+      let ok: boolean;
       try {
-        const res = await fetch(`/api/courseware/attempts/${encodeURIComponent(attemptId)}/progress`);
+        const res = await requestWithRetry(`/api/courseware/attempts/${encodeURIComponent(attemptId)}/progress`, {
+          method: 'GET',
+        });
+        ok = res.ok;
         const json = (await res.json()) as { progress?: Record<string, unknown> | null };
         progress = json.progress ?? null;
       } catch {
         progress = null;
+        ok = false;
       }
       // 对于具有具体 Origin 的课件定向回复，沙箱 opaque origin (null) 时定向到该受控 window
       const targetOrigin = event.origin && event.origin !== 'null' ? event.origin : '*';
       source.postMessage({ type: 'LMS_PROGRESS_RESPONSE', requestId, progress }, targetOrigin);
+      return finishResult({ handled: true, ok, action: 'getProgress', attemptId });
     }
-    return;
+    return { handled: false, ok: false };
   }
 
   // Identify if this is a submission, progress save, or general telemetry log
@@ -388,11 +735,14 @@ export async function processLmsMessage(event: MessageEvent): Promise<void> {
         payload.points !== undefined));
 
   const isSaveProgress = type === 'LMS_SAVE_PROGRESS' || type === 'saveProgress';
+  const objectPayload = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
+  const extraWithMessageId = messageId ? { ...objectPayload, messageId } : objectPayload;
 
   if (isSubmit) {
     emitCoursewareEvent('courseware.submitted', attemptId, payload);
+    const action: LmsProcessResult['action'] = type === 'LMS_FINISH' || type === 'finish' ? 'finish' : 'submit';
     try {
-      const res = await fetch(`/api/courseware/attempts/${encodeURIComponent(attemptId)}/submit`, {
+      const res = await requestWithRetry(`/api/courseware/attempts/${encodeURIComponent(attemptId)}/submit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -403,21 +753,45 @@ export async function processLmsMessage(event: MessageEvent): Promise<void> {
           // 更新 courseware_attempt.finished_at / status；传 'submitted' 会永远停在“进行中”，
           // 导致「已提交/完成」筛选、HtmlAppletFrame 的 submittedAttempts 全部失效。
           status: 'completed',
-          extra: payload,
+          extra: extraWithMessageId,
         }),
       });
       if (!res.ok) {
         // 旧实现不看响应，403（归属不符）会被静默吞掉，学生端看起来“提交成功”实际已丢失。
-        const detail = await res.text().catch(() => '');
+        const detail = await readResponseError(res);
         console.error(`[LMS Bridge] Backend rejected attempt submission: HTTP ${res.status}`, detail);
+        reportBridgeEvent('submit_failed', { attemptId, errorCode: `http_${res.status}` });
+        if (res.status === 409) {
+          // 409 = 同一 messageId 被复用到不同请求（服务端幂等账本拒绝覆盖）。
+          reportBridgeEvent('idempotency_conflict', { attemptId, errorCode: 'http_409' });
+        }
+        return finishResult({
+          handled: true,
+          ok: false,
+          action,
+          attemptId,
+          status: res.status,
+          error: detail || `HTTP ${res.status}`,
+        });
       }
+      return finishResult({ handled: true, ok: true, action, attemptId, status: res.status });
     } catch (e) {
       console.error('[LMS Bridge] Failed to submit attempt data to backend:', e);
+      reportBridgeEvent('submit_failed', { attemptId, errorCode: 'network-error' });
+      return finishResult({
+        handled: true,
+        ok: false,
+        action,
+        attemptId,
+        error: e instanceof Error ? e.message : 'network-error',
+      });
     }
-  } else if (isSaveProgress) {
+  }
+
+  if (isSaveProgress) {
     emitCoursewareEvent('courseware.progress_saved', attemptId, payload);
     try {
-      const res = await fetch(`/api/courseware/attempts/${encodeURIComponent(attemptId)}/submit`, {
+      const res = await requestWithRetry(`/api/courseware/attempts/${encodeURIComponent(attemptId)}/submit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -425,34 +799,96 @@ export async function processLmsMessage(event: MessageEvent): Promise<void> {
           comment: payload?.comment ?? payload?.feedback ?? undefined,
           completion: payload?.completion ?? undefined,
           status: 'inprogress',
-          extra: payload,
+          extra: extraWithMessageId,
         }),
       });
       if (!res.ok) {
-        const detail = await res.text().catch(() => '');
+        const detail = await readResponseError(res);
         console.error(`[LMS Bridge] Backend rejected progress save: HTTP ${res.status}`, detail);
+        return finishResult({
+          handled: true,
+          ok: false,
+          action: 'progress',
+          attemptId,
+          status: res.status,
+          error: detail || `HTTP ${res.status}`,
+        });
       }
+      return finishResult({ handled: true, ok: true, action: 'progress', attemptId, status: res.status });
     } catch (e) {
       console.error('[LMS Bridge] Failed to save progress to backend:', e);
-    }
-  } else {
-    emitCoursewareEvent('courseware.event_logged', attemptId, payload);
-    try {
-      const res = await fetch(`/api/courseware/attempts/${encodeURIComponent(attemptId)}/log`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          eventType: type || 'log',
-          payload: payload,
-        }),
+      return finishResult({
+        handled: true,
+        ok: false,
+        action: 'progress',
+        attemptId,
+        error: e instanceof Error ? e.message : 'network-error',
       });
-      if (!res.ok) {
-        const detail = await res.text().catch(() => '');
-        console.error(`[LMS Bridge] Backend rejected event log: HTTP ${res.status}`, detail);
-      }
-    } catch (e) {
-      console.error('[LMS Bridge] Failed to log event to backend:', e);
     }
+  }
+
+  emitCoursewareEvent('courseware.event_logged', attemptId, payload);
+  try {
+    const res = await requestWithRetry(`/api/courseware/attempts/${encodeURIComponent(attemptId)}/log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        eventType: type || 'log',
+        // 保留非对象 payload 的原始值，同时附加 messageId 供服务端幂等。
+        payload: messageId
+          ? { ...(payload && typeof payload === 'object' ? payload : { value: payload }), messageId }
+          : payload,
+      }),
+    });
+    if (!res.ok) {
+      const detail = await readResponseError(res);
+      console.error(`[LMS Bridge] Backend rejected event log: HTTP ${res.status}`, detail);
+      return finishResult({
+        handled: true,
+        ok: false,
+        action: 'log',
+        attemptId,
+        status: res.status,
+        error: detail || `HTTP ${res.status}`,
+      });
+    }
+    return finishResult({ handled: true, ok: true, action: 'log', attemptId, status: res.status });
+  } catch (e) {
+    console.error('[LMS Bridge] Failed to log event to backend:', e);
+    return finishResult({
+      handled: true,
+      ok: false,
+      action: 'log',
+      attemptId,
+      error: e instanceof Error ? e.message : 'network-error',
+    });
+  }
+}
+
+/** 把处理结果回执给课件（仅受管辖 iframe；沙箱 opaque origin 时定向到该 window）。 */
+export function postLmsAck(event: MessageEvent, result: LmsProcessResult): void {
+  const source = event.source as Window | null;
+  const data = event.data as Record<string, unknown> | null;
+  const requestId = data && typeof data.requestId === 'string' ? data.requestId : '';
+  if (!source || !requestId || typeof source.postMessage !== 'function') return;
+  const targetOrigin = event.origin && event.origin !== 'null' ? event.origin : '*';
+  try {
+    source.postMessage(
+      {
+        type: 'LMS_ACK',
+        requestId,
+        action: result.action,
+        ok: result.ok,
+        status: result.status,
+        attemptId: result.attemptId,
+        error: result.error,
+        duplicate: result.duplicate,
+      },
+      targetOrigin,
+    );
+    pushBridgeDebug('out', 'LMS_ACK', { requestId, action: result.action, ok: result.ok, status: result.status });
+  } catch {
+    // ignore
   }
 }
 
@@ -474,31 +910,99 @@ function emitCoursewareEvent(type: string, attemptId: string, payload: unknown):
 }
 
 /**
- * 宿主 → 课件单向指令：向指定 iframe 下发 `LMS_HOST_COMMAND` 事件。
+ * 宿主 → 课件指令：向指定 iframe 下发 `LMS_HOST_COMMAND` 事件。
  * 课件侧通过 `window.LMS.on(event, callback)` 订阅。
+ *
+ * 协议 v2：消息带 `requestId`，课件回 `LMS_HOST_ACK` 后 Promise 才 resolve；
+ * 未握手（旧课件）时在 iframe onLoad 的宽限期后直接下发，超时返回 `{ok:false,error:'timeout'}`。
  */
 export function sendCommandToCourseware(
   iframe: HTMLIFrameElement,
   event: string,
   payload?: unknown,
   targetOrigin?: string,
-): void {
-  try {
-    let origin = targetOrigin;
-    if (!origin && iframe.src && typeof window !== 'undefined') {
-      try {
-        const url = new URL(iframe.src, window.location.href);
-        if (url.origin && url.origin !== 'null' && !iframe.src.startsWith('blob:') && !iframe.src.startsWith('data:')) {
-          origin = url.origin;
+): Promise<HostCommandResult> {
+  const state = getIframeState(iframe);
+  const requestId = `cmd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const message: Record<string, unknown> = { type: 'LMS_HOST_COMMAND', event, payload, requestId };
+
+  const promise = new Promise<HostCommandResult>((resolve) => {
+    const timer = setTimeout(() => {
+      state.pendingCommands.delete(requestId);
+      reportBridgeEvent('host_command_timeout', {
+        coursewareId: iframeCoursewareId(iframe),
+        errorCode: 'timeout',
+        detail: { event },
+      });
+      resolve({ ok: false, error: 'timeout' });
+    }, HOST_COMMAND_TIMEOUT_MS);
+    state.pendingCommands.set(requestId, { message, resolve, timer, sent: false });
+  });
+
+  if (state.ready || state.loaded) {
+    const pending = state.pendingCommands.get(requestId);
+    if (pending && !pending.sent) {
+      pending.sent = true;
+      if (targetOrigin) {
+        try {
+          iframe.contentWindow?.postMessage(message, targetOrigin);
+        } catch {
+          // 跨域/沙箱安全限制时静默失败
         }
-      } catch {
-        // ignore invalid URL
+      } else {
+        postToManagedIframe(iframe, message);
       }
     }
-    iframe.contentWindow?.postMessage({ type: 'LMS_HOST_COMMAND', event, payload }, origin || '*');
-  } catch {
-    // 跨域/沙箱安全限制时静默失败
+    pushBridgeDebug('out', `LMS_HOST_COMMAND:${event}`, { requestId, payload });
   }
+  // 未加载时先排队，由 markManagedIframeLoaded / markIframeReady 触发下发
+  return promise;
+}
+
+let lastCoursewareContextSignature = '';
+let lastCoursewareContext: { lessonId: string; classId: string; studentId: string; role: string } | null = null;
+
+/** 课堂上下文热更新：换班/换课不重建 iframe，直接下发给已打开课件。 */
+export function broadcastCoursewareContextToIframes(context: {
+  lessonId?: string;
+  classId?: string;
+  studentId?: string;
+  role?: string;
+}): void {
+  if (typeof document === 'undefined') return;
+  const payload = {
+    lessonId: context.lessonId || '',
+    classId: context.classId || '',
+    studentId: context.studentId || '',
+    role: context.role || '',
+  };
+  const signature = JSON.stringify(payload);
+  if (signature === lastCoursewareContextSignature) return;
+  lastCoursewareContextSignature = signature;
+  lastCoursewareContext = payload;
+  for (const iframe of getManagedTargetIframes()) {
+    sendContextToIframe(iframe, payload);
+  }
+}
+
+/** 按 iframe 去重下发上下文，避免「广播 + 握手补发」重复。 */
+function sendContextToIframe(
+  iframe: HTMLIFrameElement,
+  payload: { lessonId: string; classId: string; studentId: string; role: string },
+): void {
+  const state = getIframeState(iframe);
+  const signature = JSON.stringify(payload);
+  if (state.lastContextSignature === signature) return;
+  state.lastContextSignature = signature;
+  void sendCommandToCourseware(iframe, 'context:changed', payload).then((result) => {
+    if (!result.ok) state.lastContextSignature = '';
+  });
+}
+
+/** 新挂载/晚握手的课件补发最近一次课堂上下文。 */
+function replayCoursewareContext(iframe: HTMLIFrameElement): void {
+  if (!lastCoursewareContext) return;
+  sendContextToIframe(iframe, lastCoursewareContext);
 }
 
 /**
@@ -509,7 +1013,15 @@ export function useLmsBridge(session: SessionType | null): void {
     if (!session) return;
 
     const handleLmsMessage = (event: MessageEvent) => {
-      void processLmsMessage(event);
+      void processLmsMessage(event)
+        .then((result) => {
+          if (result.handled && result.action && result.action !== 'ready' && result.action !== 'hostAck') {
+            postLmsAck(event, result);
+          }
+        })
+        .catch((error) => {
+          console.error('[LMS Bridge] Failed to process courseware message:', error);
+        });
     };
 
     window.addEventListener('message', handleLmsMessage);
@@ -627,11 +1139,12 @@ export function broadcastThemeToIframes(
       mono?: string;
     };
   },
+  target?: HTMLIFrameElement,
 ): void {
   if (typeof document === 'undefined') return;
   try {
     const payload = extra ? { theme, tokens, ...extra } : { theme, tokens };
-    const iframes = getManagedTargetIframes();
+    const iframes = target ? [target] : getManagedTargetIframes();
     iframes.forEach((iframe) => {
       postToManagedIframe(iframe, {
         type: 'LMS_HOST_COMMAND',
@@ -651,11 +1164,11 @@ export function broadcastThemeToIframes(
 /**
  * 向页面中所有已加载的课件 / 微前端 iframe 广播当前界面字号缩放比例
  */
-export function broadcastFontScaleToIframes(scale: number): void {
+export function broadcastFontScaleToIframes(scale: number, target?: HTMLIFrameElement): void {
   if (typeof document === 'undefined') return;
   try {
     const clampedScale = Math.min(140, Math.max(85, Math.round(scale)));
-    const iframes = getManagedTargetIframes();
+    const iframes = target ? [target] : getManagedTargetIframes();
     iframes.forEach((iframe) => {
       postToManagedIframe(iframe, {
         type: 'LMS_HOST_COMMAND',

@@ -51,6 +51,26 @@ export const BRIDGE_SDK_CODE = `(function () {
     return '*';
   }
 
+  /**
+   * 诊断上报（迁移 086）：沙箱内没有会话，不能直接调服务端 API，转发给宿主。
+   * 宿主只接受白名单事件名，且**不会**把 detail 里的作答内容落库。
+   */
+  function __lmsReportBridgeEvent(eventType, errorCode, detail) {
+    try {
+      window.parent.postMessage(
+        {
+          type: 'LMS_BRIDGE_EVENT',
+          eventType: eventType,
+          errorCode: errorCode || '',
+          detail: detail || null,
+          attempt_id: window.__LMS_STUDENT__?.attempt_id,
+          uuid: window.__LMS_COURSEWARE__?.uuid,
+        },
+        __lmsHostOrigin(),
+      );
+    } catch (e) {}
+  }
+
   // ── Helper: create a safe postMessage wrapper that normalises 'null' → '*' ──
   function __makeSafePostMessage(realTarget, label) {
     return function (message, targetOrigin, transfer) {
@@ -212,6 +232,102 @@ export const BRIDGE_SDK_CODE = `(function () {
   var __lmsHandlers = {};
   var __lmsPendingRequests = {};
 
+  // ── 协议 v2：握手、回执与幂等标识 ──────────────────────────────────────
+  // 宿主（src/services/lms-bridge.ts）据此判断课件能力，并在处理完上报后回
+  // \`LMS_ACK\`。旧宿主不回执时 Promise 在超时后以 \`{ ok:false, error:'timeout' }\`
+  // 结束，不会阻塞课件逻辑；旧课件忽略返回值也完全兼容。
+  var __LMS_PROTOCOL_VERSION = 2;
+  var __LMS_CAPABILITIES = [
+    'theme',
+    'fontScale',
+    'progress',
+    'submit',
+    'log',
+    'config',
+    'hostCommands',
+    'hostAck',
+    'context',
+  ];
+  var __lmsPendingAcks = {};
+  var __lmsIdSeq = 0;
+
+  function __lmsMakeId(prefix) {
+    __lmsIdSeq += 1;
+    return prefix + '_' + Date.now().toString(36) + '_' + __lmsIdSeq.toString(36);
+  }
+
+  function __lmsSettleAck(requestId, result) {
+    var pending = __lmsPendingAcks[requestId];
+    if (!pending) return;
+    delete __lmsPendingAcks[requestId];
+    clearTimeout(pending.timer);
+    pending.resolve(result);
+  }
+
+  /**
+   * 统一的出站上报：附加 requestId（等待宿主回执）与 messageId（宿主/服务端幂等）。
+   * 返回 Promise<{ ok, status?, attemptId?, error?, duplicate?, action }>，永不 reject。
+   */
+  function __lmsSend(type, fields, options) {
+    var opts = options || {};
+    var requestId = __lmsMakeId('req');
+    var messageId = __lmsMakeId('msg');
+    var message = {
+      type: type,
+      uuid: window.__LMS_COURSEWARE__?.uuid,
+      attempt_id: window.__LMS_STUDENT__?.attempt_id,
+      requestId: requestId,
+      messageId: messageId,
+    };
+    if (fields) {
+      for (var k in fields) {
+        if (Object.prototype.hasOwnProperty.call(fields, k)) message[k] = fields[k];
+      }
+    }
+
+    var promise = new Promise(function (resolve) {
+      var timer = setTimeout(function () {
+        __lmsSettleAck(requestId, {
+          ok: false,
+          error: 'timeout',
+          action: type,
+          messageId: messageId,
+        });
+        // 宿主 10s 内没回执：告诉宿主一次，供诊断页统计链路卡点。
+        __lmsReportBridgeEvent('ack_timeout', type, { action: type });
+      }, opts.timeout || 10000);
+      __lmsPendingAcks[requestId] = { resolve: resolve, timer: timer };
+    });
+
+    try {
+      window.parent.postMessage(message, __lmsHostOrigin());
+    } catch (err) {
+      __lmsSettleAck(requestId, {
+        ok: false,
+        error: (err && err.message) || 'postMessage failed',
+        action: type,
+        messageId: messageId,
+      });
+    }
+    return promise;
+  }
+
+  /** 告知宿主 SDK 已就绪及支持的能力；宿主可据此排队/门控下行指令。 */
+  function __lmsAnnounceReady() {
+    try {
+      window.parent.postMessage(
+        {
+          type: 'LMS_READY',
+          uuid: window.__LMS_COURSEWARE__?.uuid,
+          attempt_id: window.__LMS_STUDENT__?.attempt_id,
+          protocolVersion: __LMS_PROTOCOL_VERSION,
+          capabilities: __LMS_CAPABILITIES.slice(),
+        },
+        __lmsHostOrigin(),
+      );
+    } catch {}
+  }
+
   // HOOK 遥测总闸：服务端按「站点信息设置 → 运行时策略」注入 window.__LMS_HOOK_TELEMETRY__
   // （未配置时默认 true；关闭后停止 fetch/XHR/axios/beacon/form 上报）。
   function __hookAllowed() {
@@ -255,8 +371,87 @@ export const BRIDGE_SDK_CODE = `(function () {
     } catch (e) {}
   }
 
+  // ── 主题 / 字号 / 上下文去重应用 ────────────────────────────────────────
+  // 宿主历史上会同时下发 LMS_HOST_COMMAND(theme:changed) 与 LMS_THEME_CHANGED，
+  // 主题切换还可能出现「直接广播 + EventBus 再广播」两条路径。这里按内容签名
+  // 去重，保证课件侧 \`LMS.on('theme:changed')\` 每次真实变化只触发一次。
+  var __lmsLastThemeSignature = '';
+
+  function __lmsThemeSignature(themeData) {
+    try {
+      var tokens = themeData.tokens || {};
+      var keys = Object.keys(tokens).sort();
+      var tokenStr = '';
+      for (var i = 0; i < keys.length; i++) {
+        tokenStr += keys[i] + '=' + tokens[keys[i]] + '&';
+      }
+      return [
+        themeData.theme || '',
+        themeData.colorScheme || '',
+        tokenStr,
+        JSON.stringify(themeData.fonts || {}),
+        JSON.stringify(themeData.appearance || {}),
+      ].join('|');
+    } catch {
+      return '';
+    }
+  }
+
+  function __lmsApplyThemeOnce(themeData) {
+    if (!themeData || typeof themeData !== 'object') return false;
+    var signature = __lmsThemeSignature(themeData);
+    if (signature && signature === __lmsLastThemeSignature) return false;
+    __lmsLastThemeSignature = signature;
+    __applyThemeTokens(themeData);
+    return true;
+  }
+
+  var __lmsLastFontScale = null;
+
+  function __lmsApplyFontScale(payload) {
+    if (!payload || typeof payload !== 'object') return false;
+    var raw = payload.fontScale !== undefined ? payload.fontScale : payload.scale;
+    var numeric = Number(raw);
+    if (!isFinite(numeric) || numeric <= 0) return false;
+    // 兼容 85~140（百分数）与 0.85~1.4（比率）两种口径
+    var scale = numeric > 5 ? numeric / 100 : numeric;
+    scale = Math.min(1.4, Math.max(0.85, scale));
+    if (__lmsLastFontScale === scale) return false;
+    __lmsLastFontScale = scale;
+    try {
+      var docEl = document.documentElement;
+      if (docEl) {
+        docEl.style.setProperty('--ol-font-scale', String(scale));
+        docEl.setAttribute('data-font-scale', String(Math.round(scale * 100)));
+      }
+      if (typeof window.CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('openlearn:fontscalechange', { detail: { scale: scale } }));
+      }
+    } catch {}
+    return true;
+  }
+
+  var __lmsLastContextSignature = '';
+
+  function __lmsApplyContext(payload) {
+    if (!payload || typeof payload !== 'object') return false;
+    var signature = JSON.stringify(payload);
+    if (signature === __lmsLastContextSignature) return false;
+    __lmsLastContextSignature = signature;
+    try {
+      window.__LMS_CONTEXT__ = payload;
+      if (payload.classId && window.__LMS_STUDENT__) {
+        window.__LMS_STUDENT__.class_id = payload.classId;
+      }
+      if (typeof window.CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('openlearn:contextchange', { detail: payload }));
+      }
+    } catch {}
+    return true;
+  }
+
   if (window.__LMS_THEME__) {
-    __applyThemeTokens(window.__LMS_THEME__);
+    __lmsApplyThemeOnce(window.__LMS_THEME__);
   }
 
   window.addEventListener('message', function (event) {
@@ -268,11 +463,15 @@ export const BRIDGE_SDK_CODE = `(function () {
     // 有则必须精确匹配，无则至少拒绝 'null'/非 parent 来源。
     var expectedHost = window.__LMS_HOST_ORIGIN__ || null;
     var isHostCmd =
-      d.type === 'LMS_HOST_COMMAND' || d.type === 'LMS_THEME_CHANGED' || d.type === 'LMS_PROGRESS_RESPONSE';
+      d.type === 'LMS_HOST_COMMAND' ||
+      d.type === 'LMS_THEME_CHANGED' ||
+      d.type === 'LMS_FONT_SCALE_CHANGED' ||
+      d.type === 'LMS_PROGRESS_RESPONSE' ||
+      d.type === 'LMS_ACK';
     if (isHostCmd) {
       try {
         if (event.source !== window.parent) return;
-      } catch (e) {
+      } catch {
         return;
       }
       if (expectedHost) {
@@ -285,23 +484,60 @@ export const BRIDGE_SDK_CODE = `(function () {
       if (d.event === 'hook-telemetry:changed' && d.payload && typeof d.payload.enabled === 'boolean') {
         window.__LMS_HOOK_TELEMETRY__ = d.payload.enabled;
       }
+      var themeApplied = false;
       if (d.event === 'theme:changed' && d.payload) {
-        __applyThemeTokens(d.payload);
+        themeApplied = __lmsApplyThemeOnce(d.payload);
+      }
+      if (d.event === 'font-scale:changed' && d.payload) {
+        __lmsApplyFontScale(d.payload);
+      }
+      if (d.event === 'context:changed' && d.payload) {
+        __lmsApplyContext(d.payload);
       }
       var cbs = __lmsHandlers[d.event] || [];
-      for (var i = 0; i < cbs.length; i++) {
+      // 主题消息可能被宿主以多种形态重复投递：只有内容真正变化时才触发订阅回调。
+      if (!(d.event === 'theme:changed' && !themeApplied)) {
+        for (var i = 0; i < cbs.length; i++) {
+          try {
+            cbs[i](d.payload);
+          } catch {}
+        }
+      }
+      // 下行指令回执：宿主据此判断指令是否被课件接收（旧课件无此逻辑时宿主超时降级）。
+      if (d.requestId) {
         try {
-          cbs[i](d.payload);
-        } catch (e) {}
+          window.parent.postMessage(
+            {
+              type: 'LMS_HOST_ACK',
+              requestId: d.requestId,
+              event: d.event,
+              ok: true,
+              handled: cbs.length,
+            },
+            __lmsHostOrigin(),
+          );
+        } catch {}
       }
     } else if (d.type === 'LMS_THEME_CHANGED' && (d.theme || d.tokens)) {
-      __applyThemeTokens(d);
-      var themeCbs = __lmsHandlers['theme:changed'] || [];
-      for (var j = 0; j < themeCbs.length; j++) {
-        try {
-          themeCbs[j](d);
-        } catch (e) {}
+      if (__lmsApplyThemeOnce(d)) {
+        var themeCbs = __lmsHandlers['theme:changed'] || [];
+        for (var j = 0; j < themeCbs.length; j++) {
+          try {
+            themeCbs[j](d);
+          } catch {}
+        }
       }
+    } else if (d.type === 'LMS_FONT_SCALE_CHANGED') {
+      __lmsApplyFontScale(d);
+    } else if (d.type === 'LMS_ACK' && d.requestId) {
+      __lmsSettleAck(d.requestId, {
+        ok: d.ok === true,
+        status: d.status,
+        attemptId: d.attemptId,
+        error: d.error,
+        duplicate: d.duplicate === true,
+        action: d.action,
+      });
     } else if (d.type === 'LMS_PROGRESS_RESPONSE' && d.requestId) {
       var pending = __lmsPendingRequests[d.requestId];
       if (pending) {
@@ -313,38 +549,26 @@ export const BRIDGE_SDK_CODE = `(function () {
   });
 
   window.LMS = {
+    /** 协议版本：宿主可据此决定下发哪些指令。 */
+    version: __LMS_PROTOCOL_VERSION,
+    /** 当前 SDK 支持的宿主能力清单。 */
+    capabilities: __LMS_CAPABILITIES.slice(),
+    /** 手动重发握手（一般无需调用；SDK 初始化后会自动发送一次）。 */
+    ready: __lmsAnnounceReady,
+
+    /**
+     * 提交最终成绩/结果。
+     * 返回 Promise<{ ok, status?, attemptId?, error?, duplicate?, action }>；
+     * 旧宿主不回执时在 10s 后以 \`{ ok:false, error:'timeout' }\` 结束。
+     */
     submit(data) {
-      window.parent.postMessage(
-        {
-          type: 'LMS_SUBMIT',
-          uuid: window.__LMS_COURSEWARE__?.uuid,
-          attempt_id: window.__LMS_STUDENT__?.attempt_id,
-          payload: data,
-        },
-        __lmsHostOrigin(),
-      );
+      return __lmsSend('LMS_SUBMIT', { payload: data });
     },
     saveProgress(data) {
-      window.parent.postMessage(
-        {
-          type: 'LMS_SAVE_PROGRESS',
-          uuid: window.__LMS_COURSEWARE__?.uuid,
-          attempt_id: window.__LMS_STUDENT__?.attempt_id,
-          payload: data,
-        },
-        __lmsHostOrigin(),
-      );
+      return __lmsSend('LMS_SAVE_PROGRESS', { payload: data });
     },
     finish(data) {
-      window.parent.postMessage(
-        {
-          type: 'LMS_FINISH',
-          uuid: window.__LMS_COURSEWARE__?.uuid,
-          attempt_id: window.__LMS_STUDENT__?.attempt_id,
-          payload: data,
-        },
-        __lmsHostOrigin(),
-      );
+      return __lmsSend('LMS_FINISH', { payload: data });
     },
     getStudent() {
       return window.__LMS_STUDENT__;
@@ -352,20 +576,18 @@ export const BRIDGE_SDK_CODE = `(function () {
     getCourseware() {
       return window.__LMS_COURSEWARE__;
     },
+    getContext() {
+      return window.__LMS_CONTEXT__ || null;
+    },
     getTheme() {
       return window.__LMS_THEME__ || null;
     },
+    /** 当前是否允许 DOM 自动提交（HTML 显式声明 > 宿主策略 > 默认关闭）。 */
+    isAutoSubmitEnabled() {
+      return __lmsAutoSubmitEnabled();
+    },
     log(event, data) {
-      window.parent.postMessage(
-        {
-          type: 'LMS_LOG',
-          uuid: window.__LMS_COURSEWARE__?.uuid,
-          attempt_id: window.__LMS_STUDENT__?.attempt_id,
-          event: event,
-          payload: data,
-        },
-        __lmsHostOrigin(),
-      );
+      return __lmsSend('LMS_LOG', { event: event, payload: data });
     },
     on(event, callback) {
       (__lmsHandlers[event] = __lmsHandlers[event] || []).push(callback);
@@ -381,19 +603,12 @@ export const BRIDGE_SDK_CODE = `(function () {
       if (idx >= 0) arr.splice(idx, 1);
     },
     setConfig(config) {
-      window.parent.postMessage(
-        {
-          type: 'LMS_CONFIG',
-          uuid: window.__LMS_COURSEWARE__?.uuid,
-          attempt_id: window.__LMS_STUDENT__?.attempt_id,
-          config: config,
-        },
-        __lmsHostOrigin(),
-      );
+      return __lmsSend('LMS_CONFIG', { config: config });
     },
     getProgress() {
       return new Promise(function (resolve) {
-        var requestId = 'prog_' + Math.random().toString(36).slice(2) + '_' + Date.now();
+        var requestId = __lmsMakeId('prog');
+        var messageId = __lmsMakeId('msg');
         var timer = setTimeout(function () {
           delete __lmsPendingRequests[requestId];
           resolve(null);
@@ -405,12 +620,19 @@ export const BRIDGE_SDK_CODE = `(function () {
             uuid: window.__LMS_COURSEWARE__?.uuid,
             attempt_id: window.__LMS_STUDENT__?.attempt_id,
             requestId: requestId,
+            messageId: messageId,
           },
           __lmsHostOrigin(),
         );
       });
     },
   };
+
+  // 握手：立即广播一次，并在 DOM 就绪后再广播一次（覆盖宿主监听晚于脚本执行的情况）。
+  __lmsAnnounceReady();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', __lmsAnnounceReady);
+  }
 
   try {
     if (window.fetch) {
@@ -730,9 +952,76 @@ export const BRIDGE_SDK_CODE = `(function () {
     var __lmsResultScheduled = false;
     var __lmsResultPolling = false;
 
-    // 强结束信号：只认结算/结果页文案，避免答题过程中误触发
+    // 强结束信号：只认结算/结果页文案，避免答题过程中误触发。
+    // 注意不要把「正确率」这类答题过程中实时展示的文案算作结束信号。
     var __LMS_DONE_RE =
-      /(闯关|挑战|答题|测试|游戏|本轮|本关)(结束|完成|成功)|通关|结算|查看解析|正确率|最终得分|总得分|全部答完|答题完毕/;
+      /(闯关|挑战|答题|测试|游戏|本轮|本关)(结束|完成|成功)|通关|结算|查看解析|最终得分|总得分|全部答完|答题完毕/;
+
+    /**
+     * 自动提交开关的解析顺序（迁移 086）：
+     * 1. 课件 HTML 显式声明（window.__LMS_AUTO_SUBMIT__ 布尔、<meta name="lms-auto-submit">、
+     *    根元素 data-lms-auto-submit）；
+     * 2. 宿主注入的课件元数据 window.__LMS_POLICY__.autoSubmit；
+     * 3. 默认关闭。
+     *
+     * 课件可以自行打开自动提交（显式声明优先），但**不能**改动网络策略：
+     * window.__LMS_POLICY__.network 只是只读提示，实际拦截由宿主 CSP 完成。
+     */
+    function __lmsAutoSubmitExplicit() {
+      try {
+        if (window.__LMS_AUTO_SUBMIT__ === true || window.__LMS_AUTO_SUBMIT__ === false) {
+          return window.__LMS_AUTO_SUBMIT__;
+        }
+        var meta = document.querySelector('meta[name="lms-auto-submit"]');
+        var metaValue = meta && (meta.getAttribute('content') || '').trim();
+        if (metaValue) return /^(on|true|1)$/i.test(metaValue);
+        var root = document.documentElement;
+        var attrValue = root && (root.getAttribute('data-lms-auto-submit') || '').trim();
+        if (attrValue) return /^(on|true|1)$/i.test(attrValue);
+      } catch {}
+      return null;
+    }
+
+    function __lmsAutoSubmitEnabled() {
+      var explicit = __lmsAutoSubmitExplicit();
+      if (explicit !== null) return explicit === true;
+      try {
+        var policy = window.__LMS_POLICY__;
+        if (policy && (policy.autoSubmit === true || String(policy.autoSubmit || '').toLowerCase() === 'on')) {
+          return true;
+        }
+      } catch {}
+      return false;
+    }
+
+    function __lmsAutoSubmitDisabled() {
+      return !__lmsAutoSubmitEnabled();
+    }
+
+    /**
+     * 已完成的 attempt 不再自动提交（防止刷新/重进后重复提交）。
+     * 旧宿主若不支持 getProgress，则按未完成继续。
+     */
+    function __lmsAlreadyCompleted(callback) {
+      var done = false;
+      function finish(completed) {
+        if (done) return;
+        done = true;
+        callback(completed === true);
+      }
+      try {
+        if (!window.LMS || typeof window.LMS.getProgress !== 'function') return finish(false);
+        window.LMS.getProgress().then(function (progress) {
+          var completion = progress && typeof progress.completion === 'number' ? progress.completion : null;
+          finish(completion !== null && completion >= 0.999);
+        });
+        setTimeout(function () {
+          finish(false);
+        }, 6500);
+      } catch {
+        finish(false);
+      }
+    }
     // 用 [0-9] / [^0-9] 代替 \\d / \\s，规避模板字符串的转义陷阱
     var __LMS_RATIO_RE = /([0-9]+(?:[.][0-9]+)?)[^0-9]*[/／|之][^0-9]*([0-9]+)/;
     var __LMS_NUM_RE = /[0-9]+(?:[.][0-9]+)?/;
@@ -836,27 +1125,38 @@ export const BRIDGE_SDK_CODE = `(function () {
       if (!__LMS_DONE_RE.test(__lmsVisibleText())) return;
 
       __lmsResultPolling = true;
-      // 结算页 DOM 可能分步渲染，短轮询取最后一次有效分数
-      var tries = 0;
-      var delays = [0, 120, 250, 400, 700, 1100];
-      var latest = null;
-
-      function poll() {
-        var s = __lmsExtractResultScore();
-        if (s !== null && !isNaN(s)) latest = s;
-        tries++;
-        if (tries < delays.length) {
-          setTimeout(poll, delays[tries]);
+      // 先确认该 attempt 尚未完成，避免刷新/重进后重复提交
+      __lmsAlreadyCompleted(function (completed) {
+        if (completed) {
+          __lmsResultPolling = false;
+          __lmsResultSubmitted = true;
+          logToServer('Attempt already completed; skip result auto-submit');
           return;
         }
-        __lmsResultPolling = false;
-        if (latest !== null && !__lmsResultSubmitted) {
-          __lmsResultSubmitted = true;
-          logToServer('Result screen detected, auto-submitting score: ' + latest);
-          window.LMS.submit({ score: latest, completion: 1.0, comment: '结算页自动提取得分' });
+        // 结算页 DOM 可能分步渲染，短轮询取最后一次有效分数
+        var tries = 0;
+        var delays = [0, 120, 250, 400, 700, 1100];
+        var latest = null;
+
+        function poll() {
+          var s = __lmsExtractResultScore();
+          if (s !== null && !isNaN(s)) latest = s;
+          tries++;
+          if (tries < delays.length) {
+            setTimeout(poll, delays[tries]);
+            return;
+          }
+          __lmsResultPolling = false;
+          if (latest !== null && !__lmsResultSubmitted) {
+            __lmsResultSubmitted = true;
+            logToServer('Result screen detected, auto-submitting score: ' + latest);
+            window.LMS.submit({ score: latest, completion: 1.0, comment: '结算页自动提取得分' });
+          } else if (latest === null) {
+            logToServer('Result screen detected but no score found; skip auto-submit');
+          }
         }
-      }
-      poll();
+        poll();
+      });
     }
 
     function initResultWatcher() {
@@ -883,6 +1183,7 @@ export const BRIDGE_SDK_CODE = `(function () {
         const buttons = document.querySelectorAll('button, input[type="button"], input[type="submit"], .btn, .button');
         buttons.forEach(function (btn) {
           if (btn.dataset.lmsHooked) return;
+          if (btn.dataset.lmsNoSubmit !== undefined) return;
           btn.dataset.lmsHooked = 'true';
 
           const text = (btn.textContent || btn.value || '').trim();
@@ -898,16 +1199,16 @@ export const BRIDGE_SDK_CODE = `(function () {
           const hasClassKeyword =
             classNameStr.toLowerCase().includes('submit') || classNameStr.toLowerCase().includes('finish');
 
+          // 只认明确的提交/结束语义：「确定 / check」等通用按钮不再触发自动提交
+          const lowerText = text.toLowerCase();
           const isSubmitBtn =
             text.includes('提交') ||
+            text.includes('交卷') ||
             text.includes('完成') ||
-            text.includes('得分') ||
-            text.includes('确定') ||
-            text.toLowerCase().includes('submit') ||
-            text.toLowerCase().includes('finish') ||
-            text.toLowerCase().includes('check') ||
-            (btn.id && btn.id.toLowerCase().includes('submit')) ||
-            (btn.id && btn.id.toLowerCase().includes('finish')) ||
+            text.includes('结束') ||
+            lowerText.includes('submit') ||
+            lowerText.includes('finish') ||
+            (btn.id && /submit|finish/i.test(btn.id)) ||
             hasClassKeyword;
 
           if (isSubmitBtn) {
@@ -915,6 +1216,7 @@ export const BRIDGE_SDK_CODE = `(function () {
               "Hooked submit button: '" + text + "' | ID: '" + btn.id + "' | Classes: '" + classNameStr + "'",
             );
             btn.addEventListener('click', function () {
+              if (__lmsAutoSubmitDisabled()) return;
               logToServer("Submit button clicked: '" + text + "'");
 
               let highestScore = null;
@@ -924,15 +1226,29 @@ export const BRIDGE_SDK_CODE = `(function () {
 
               function checkScore() {
                 if (checkCount >= delays.length) {
-                  const finalScore = highestScore !== null ? highestScore : 0;
+                  // 关键约束：抓不到分数时绝不猜 0 分提交。0 分只在明确的结算页
+                  // 文案下才可信（由下方 result watcher 负责），否则宁可不自动提交。
+                  if (highestScore === null) {
+                    logToServer(
+                      'Polling completed without any score; skip auto-submit. Logs: ' + JSON.stringify(attemptLogs),
+                    );
+                    return;
+                  }
+                  if (highestScore <= 0 && !__LMS_DONE_RE.test(__lmsVisibleText())) {
+                    logToServer(
+                      'Only zero score found without result screen; skip auto-submit. Logs: ' +
+                        JSON.stringify(attemptLogs),
+                    );
+                    return;
+                  }
                   logToServer(
                     'Polling completed. Submitting final score: ' +
-                      finalScore +
+                      highestScore +
                       '. Logs: ' +
                       JSON.stringify(attemptLogs),
                   );
                   window.LMS.submit({
-                    score: finalScore,
+                    score: highestScore,
                     completion: 1.0,
                     comment: '自动提取得分',
                   });
@@ -982,6 +1298,10 @@ export const BRIDGE_SDK_CODE = `(function () {
         // 把 attempt 标为完成，且分数口径不可信。协议适配器存在时完全让位。
         if (window.__LMS_ADAPTER_MANAGED__ === true) {
           logToServer('Protocol adapter is active; skip DOM auto-submit');
+          return;
+        }
+        if (__lmsAutoSubmitDisabled()) {
+          logToServer('Auto-submit disabled (courseware not opted in)');
           return;
         }
         logToServer('Initializing AutoSubmit SDK');

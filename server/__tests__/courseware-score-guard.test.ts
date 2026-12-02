@@ -24,6 +24,7 @@ describe('courseware score guard & completion normalization (Issue IKYP8P)', () 
   const attemptId = 'att-guard-student-0001';
   const narrowAttemptId = 'att-guard-narrow-0001';
   const logAttemptId = 'att-guard-log-0001';
+  const idempotentAttemptId = 'att-guard-idem-0001';
   const cookie = (token: string) => ({ Cookie: `edu_os_token=${token}`, 'Content-Type': 'application/json' });
 
   beforeAll(async () => {
@@ -54,6 +55,7 @@ describe('courseware score guard & completion normalization (Issue IKYP8P)', () 
     insertAttempt.run(attemptId, coursewareId, studentId, now, 'active');
     insertAttempt.run(narrowAttemptId, coursewareId, studentId, now, 'active');
     insertAttempt.run(logAttemptId, coursewareId, studentId, now, 'active');
+    insertAttempt.run(idempotentAttemptId, coursewareId, studentId, now, 'active');
 
     // courseware_score_config 属于独立迁移，测试库手工建表（与 004/012/013 对齐）
     db.exec(`CREATE TABLE IF NOT EXISTS courseware_score_config (
@@ -84,7 +86,7 @@ describe('courseware score guard & completion normalization (Issue IKYP8P)', () 
 
   afterAll(async () => {
     const db = kernelContainer.db;
-    for (const id of [attemptId, narrowAttemptId, logAttemptId]) {
+    for (const id of [attemptId, narrowAttemptId, logAttemptId, idempotentAttemptId]) {
       db.prepare('DELETE FROM submission_raw WHERE attempt_id = ?').run(id);
       db.prepare('DELETE FROM submission_result WHERE attempt_id = ?').run(id);
       db.prepare('DELETE FROM courseware_attempt WHERE id = ?').run(id);
@@ -173,5 +175,23 @@ describe('courseware score guard & completion normalization (Issue IKYP8P)', () 
       .prepare('SELECT status FROM courseware_attempt WHERE id = ?')
       .get(logAttemptId) as { status: string };
     expect(attempt.status).toBe('active');
+  });
+
+  it('同一 messageId 的重试不会重复写入 submission_raw（协议 v2 幂等）', async () => {
+    const body = {
+      score: 90,
+      completion: 1,
+      status: 'completed',
+      extra: { messageId: 'msg-idempotent-0001' },
+    };
+    const first = await submit(idempotentAttemptId, body);
+    expect(first.status).toBe(200);
+    const second = await submit(idempotentAttemptId, body);
+    expect(second.status).toBe(200);
+
+    const rawCount = kernelContainer.db
+      .prepare('SELECT COUNT(*) AS count FROM submission_raw WHERE attempt_id = ?')
+      .get(idempotentAttemptId) as { count: number };
+    expect(rawCount.count).toBe(1);
   });
 });

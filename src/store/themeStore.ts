@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { v7 as uuidv7 } from 'uuid';
 import { frontendEventBus } from '../services/event-bus';
-import { broadcastThemeToIframes } from '../services/lms-bridge';
+
 import {
   DEFAULT_LAYOUTS,
   buildRuntimeThemeCss,
@@ -494,11 +494,8 @@ function notifyIframes(
   } catch {
     // ignore event bus errors
   }
-  broadcastThemeToIframes(themeId, tokens, {
-    colorScheme: payload.colorScheme,
-    appearance: payload.appearance,
-    fonts: payload.fonts,
-  });
+  // 课件 iframe 的同步统一由 lms-bridge 订阅 theme.changed 事件后执行，
+  // 避免「直接广播 + EventBus 再广播」造成主题切换重复投递与重复回调。
 }
 
 function injectThemeCSSVars(themeId: string, vars: Record<string, string>) {

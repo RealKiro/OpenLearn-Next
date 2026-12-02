@@ -16,6 +16,7 @@ import { getStorageDir } from '../utils/paths.js';
 import type { ServerContext } from '../context.js';
 import { sendSafeError } from '../utils/error-handler.js';
 import { resolveHookTelemetryPolicy } from '../services/runtime-policies.js';
+import { resolveCoursewarePolicy } from '../services/courseware-policy.js';
 
 interface CoursewareRow {
   id: string;
@@ -306,7 +307,8 @@ export function registerBridgeRoutes(ctx: ServerContext) {
       const isHtml = ext === '.html' || ext === '.htm';
       if (isHtml) {
         // SEC-AUTH: frame-ancestors 'self' 挡外部站点嵌入（本自有 CSP 覆盖 Helmet 全局头）
-        setCoursewareDocumentCsp(res);
+        // 网络范围按课件策略下发：默认 self，管理员显式开启才能连外网。
+        setCoursewareDocumentCsp(res, resolveCoursewarePolicy(kernelContainer.db, courseware.id).network);
         let html = fs.readFileSync(filePath, 'utf8');
         const protocol = resolveCoursewareProtocol(courseware);
         const launch = claims?.attemptId ? resolveLaunchIdentity(kernelContainer.db, claims) : null;

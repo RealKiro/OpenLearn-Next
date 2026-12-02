@@ -7,6 +7,12 @@
     { "id": "ai_providers", "label": { "zh": "AI 配置", "en": "AI Providers" }, "kind": "tab" },
     { "id": "sqlite", "label": { "zh": "系统监控", "en": "System Monitor" }, "kind": "tab" },
     { "id": "site_settings", "label": { "zh": "站点设置", "en": "Site Settings" }, "kind": "tab" },
+    { "id": "courseware_policy", "label": { "zh": "课件策略", "en": "Courseware Policy" }, "kind": "tab" },
+    {
+      "id": "courseware_diagnostics",
+      "label": { "zh": "课件诊断", "en": "Courseware Diagnostics" },
+      "kind": "tab"
+    },
     { "id": "themes", "label": { "zh": "主题管理", "en": "Theme Management" }, "kind": "action" }
   ],
   "legacySectionAliases": {

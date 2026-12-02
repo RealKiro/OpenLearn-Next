@@ -17,8 +17,9 @@ describe('P0-2: 桥接出站 origin 守卫', () => {
   it('BRIDGE_SDK_CODE 不再把出站消息广播到 "*"', () => {
     expect(BRIDGE_SDK_CODE).not.toContain('__LMS_HOST_ORIGIN__ || "*"');
     expect(BRIDGE_SDK_CODE).toContain('function __lmsHostOrigin()');
-    // 11 处出站调用 + 1 处函数定义
-    expect([...BRIDGE_SDK_CODE.matchAll(/__lmsHostOrigin\(\)/g)].length).toBeGreaterThanOrEqual(11);
+    // 协议 v2 起出站上报统一收敛到 __lmsSend / __lmsAnnounceReady / 下行回执，
+    // 调用点数量不再固定；只需保证所有出站仍经由 __lmsHostOrigin() 守卫。
+    expect([...BRIDGE_SDK_CODE.matchAll(/__lmsHostOrigin\(\)/g)].length).toBeGreaterThanOrEqual(8);
     // 入站校验（expectedHost）保留不变
     expect(BRIDGE_SDK_CODE).toContain('window.__LMS_HOST_ORIGIN__ || null');
     // fail-closed 语义：仅显式 false 才回退旧行为

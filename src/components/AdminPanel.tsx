@@ -32,6 +32,8 @@ import { AiProvidersPanel, type AIProvider } from '../features/admin/AiProviders
 import { DemoDataPanel } from '../features/admin/DemoDataPanel';
 import { FileStoragePanel } from '../features/admin/FileStoragePanel';
 import { AdminRuntimePoliciesPanel } from '../features/admin/AdminRuntimePoliciesPanel';
+import { AdminCoursewarePolicyPanel } from '../features/admin/AdminCoursewarePolicyPanel';
+import { AdminCoursewareDiagnosticsPanel } from '../features/admin/AdminCoursewareDiagnosticsPanel';
 import { ExtensionPointRenderer } from '../plugin-host/extension-point-renderer';
 import { usePluginHostStore } from '../plugin-host/plugin-host-store';
 import { PluginIconRenderer } from './PluginIconRenderer';
@@ -759,7 +761,15 @@ export function AdminPanel({
             </div>
           )}
 
-          {activeAdminTab === 'ai_providers' ? (
+          {activeAdminTab === 'courseware_policy' ? (
+            <div className="flex-1 overflow-y-auto p-6 animate-fade-in text-gray-800">
+              <AdminCoursewarePolicyPanel lang={lang} />
+            </div>
+          ) : activeAdminTab === 'courseware_diagnostics' ? (
+            <div className="flex-1 overflow-y-auto p-6 animate-fade-in text-gray-800">
+              <AdminCoursewareDiagnosticsPanel lang={lang} />
+            </div>
+          ) : activeAdminTab === 'ai_providers' ? (
             <AiProvidersPanel
               lang={lang}
               aiProviders={aiProviders}

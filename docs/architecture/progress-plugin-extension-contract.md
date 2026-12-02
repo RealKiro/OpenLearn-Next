@@ -234,11 +234,11 @@ interface MyProgressView {
 
 ## 8. 能力与 manifest 声明
 
-```jsonc
+```json
 {
   "id": "ext-progress-dashboard",
   "capabilities": ["progress:read", "lesson:read"],
-  "subscribes": ["activity.progress_updated", "student.progress_updated"],
+  "subscribes": ["activity.progress_updated", "student.progress_updated"]
 }
 ```
 

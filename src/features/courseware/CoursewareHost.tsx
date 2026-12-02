@@ -2,9 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { wrapSrcDocWithBridge } from '../whiteboard/utils/bridgeUtils';
 import { coursewareSourceRegistry } from '../whiteboard/courseware/courseware-source-registry';
 import { useCoursewareFrameMount } from '../whiteboard/courseware/courseware-frame-limiter';
-import { useThemeStore, getThemeTokens } from '../../store/themeStore';
+import { useThemeStore } from '../../store/themeStore';
 import { useFontSizeStore } from '../../store/fontSizeStore';
-import { broadcastThemeToIframes, broadcastFontScaleToIframes, registerManagedIframe } from '../../services/lms-bridge';
+import {
+  broadcastThemeToIframes,
+  broadcastFontScaleToIframes,
+  markManagedIframeLoaded,
+  registerManagedIframe,
+} from '../../services/lms-bridge';
 import { whiteboardEventSlot } from '../whiteboard/events/WhiteboardEventSlot';
 
 function pickNumber(v: unknown): number | undefined {
@@ -104,7 +109,6 @@ export function CoursewareHost({
   const onEventRef = React.useRef(onEvent);
   onEventRef.current = onEvent;
   const mounted = useCoursewareFrameMount(lazy, containerRef);
-  const { theme } = useThemeStore();
   const { scale } = useFontSizeStore();
 
   // SEC-AUTH: /runtime 课件 HTML 入口的短时访问 token（见 server/utils/courseware-access.ts）。
@@ -147,6 +151,11 @@ export function CoursewareHost({
   const customSrc = coursewareSourceRegistry.resolve(source, { lessonId });
   const isInlineOnly = !!source.code && !source.coursewareUuid && !source.resourceId && !customSrc;
   const effectiveUuid = source.coursewareUuid ?? (isInlineOnly ? inlineUuid : null);
+  // 资源库课件同样以沙箱 + credentialless 加载，需要与 /runtime 相同的短时 token 兜底
+  const accessTarget = effectiveUuid ?? source.resourceId ?? null;
+  // 事件归属标识：课件 UUID / 资源 ID / 内联课件 UUID 统一收敛，避免资源型课件
+  // 写入白板事件槽时 uuid 为空、无法与成绩/诊断关联。
+  const contentUuid = effectiveUuid ?? source.resourceId ?? undefined;
 
   useEffect(() => {
     if (!isInlineOnly || !source.code) {
@@ -173,7 +182,7 @@ export function CoursewareHost({
   }, [isInlineOnly, source.code]);
 
   useEffect(() => {
-    if (!effectiveUuid) {
+    if (!accessTarget) {
       setRuntimeToken(null);
       return;
     }
@@ -181,7 +190,7 @@ export function CoursewareHost({
     const params = new URLSearchParams();
     if (lessonId) params.set('lessonId', lessonId);
     const suffix = params.toString() ? `?${params.toString()}` : '';
-    fetch(`/api/courseware/${encodeURIComponent(effectiveUuid)}/access-token${suffix}`)
+    fetch(`/api/courseware/${encodeURIComponent(accessTarget)}/access-token${suffix}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((j: { token?: unknown }) => {
         if (!cancelled && typeof j?.token === 'string' && j.token) setRuntimeToken(j.token);
@@ -192,11 +201,25 @@ export function CoursewareHost({
     return () => {
       cancelled = true;
     };
-  }, [effectiveUuid, lessonId]);
+  }, [accessTarget, lessonId]);
 
   const handleIframeLoad = () => {
-    broadcastThemeToIframes(theme, getThemeTokens(theme));
-    broadcastFontScaleToIframes(scale);
+    const target = iframeRef.current ?? undefined;
+    if (target) markManagedIframeLoaded(target);
+    // 直接读取统一主题投影，补全 colorScheme / fonts / appearance，
+    // 避免 iframe 晚于首次主题广播加载时只拿到 token 而丢失暗色与字体信息。
+    const themePayload = useThemeStore.getState().getUnifiedPluginThemePayload();
+    broadcastThemeToIframes(
+      themePayload.theme,
+      themePayload.tokens,
+      {
+        colorScheme: themePayload.colorScheme,
+        appearance: themePayload.appearance,
+        fonts: themePayload.fonts,
+      },
+      target,
+    );
+    broadcastFontScaleToIframes(scale, target);
   };
 
   /**
@@ -208,9 +231,8 @@ export function CoursewareHost({
    * - 未知 LMS_* 协议事件统一记入 'courseware.unknown'，便于调试面板观察
    */
   useEffect(() => {
-    const shapeId = elementId ?? source.title ?? undefined;
-    const uuid = source.coursewareUuid;
-    if (!shapeId && !uuid) return;
+    const shapeId = elementId ?? source.title ?? contentUuid ?? 'courseware';
+    const uuid = contentUuid;
     if (!mounted) return;
 
     const iframe = containerRef.current?.querySelector('iframe');
@@ -325,7 +347,7 @@ export function CoursewareHost({
 
     window.addEventListener('message', messageHandler);
     return () => window.removeEventListener('message', messageHandler);
-  }, [mounted, elementId, source.title, source.coursewareUuid, lessonId]);
+  }, [mounted, elementId, source.title, contentUuid, lessonId]);
 
   const pluginHostSrc = pluginHost?.view
     ? `/plugins/${encodeURIComponent(pluginHost.pluginId)}/${pluginHost.view}?${new URLSearchParams({
@@ -342,7 +364,7 @@ export function CoursewareHost({
     (source.coursewareUuid
       ? `/runtime/${source.coursewareUuid}/${runtimeToken ? `?ct=${encodeURIComponent(runtimeToken)}` : ''}`
       : source.resourceId
-        ? `/api/resources/${source.resourceId}/`
+        ? `/api/resources/${source.resourceId}/${runtimeToken ? `?ct=${encodeURIComponent(runtimeToken)}` : ''}`
         : (customSrc ??
           (inlineUuid
             ? `/runtime/${inlineUuid}/${runtimeToken ? `?ct=${encodeURIComponent(runtimeToken)}` : ''}`
@@ -364,8 +386,11 @@ export function CoursewareHost({
           className="w-full h-full border-none"
           src={src}
           srcDoc={src ? undefined : wrapSrcDocWithBridge(source.code || '', lessonId)}
-          sandbox="allow-scripts allow-forms allow-downloads"
+          sandbox="allow-scripts allow-forms allow-downloads allow-modals"
+          allow="autoplay; fullscreen"
+          allowFullScreen
           data-lms-bridge="true"
+          data-courseware-uuid={source.coursewareUuid ?? inlineUuid ?? source.resourceId ?? ''}
           referrerPolicy="no-referrer"
           title={title ?? source.title ?? 'Interactive Courseware'}
           {...({ credentialless: 'true' } as unknown as React.IframeHTMLAttributes<HTMLIFrameElement>)}
@@ -373,7 +398,7 @@ export function CoursewareHost({
         />
       ) : (
         <div className="w-full h-full flex items-center justify-center text-xs text-gray-400 bg-slate-50 rounded-xl">
-          课件未加载
+          课件待加载
         </div>
       )}
       {overlay}

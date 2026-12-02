@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Globe, Maximize2, Minimize2 } from 'lucide-react';
-import { useThemeStore, getThemeTokens } from '../../store/themeStore';
-import { broadcastThemeToIframes, registerManagedIframe } from '../../services/lms-bridge';
+import { useThemeStore } from '../../store/themeStore';
+import { broadcastThemeToIframes, markManagedIframeLoaded, registerManagedIframe } from '../../services/lms-bridge';
 import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
 
 interface TokenCacheEntry {
@@ -22,7 +22,6 @@ export function InteractiveCoursewareViewer({ coursewareId, onClose }: Interacti
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const { theme } = useThemeStore();
 
   useEffect(() => {
     if (iframeRef.current) {
@@ -31,7 +30,19 @@ export function InteractiveCoursewareViewer({ coursewareId, onClose }: Interacti
   }, [accessToken]);
 
   const handleIframeLoad = () => {
-    broadcastThemeToIframes(theme, getThemeTokens(theme));
+    const target = iframeRef.current ?? undefined;
+    if (target) markManagedIframeLoaded(target);
+    const themePayload = useThemeStore.getState().getUnifiedPluginThemePayload();
+    broadcastThemeToIframes(
+      themePayload.theme,
+      themePayload.tokens,
+      {
+        colorScheme: themePayload.colorScheme,
+        appearance: themePayload.appearance,
+        fonts: themePayload.fonts,
+      },
+      target,
+    );
   };
 
   useEffect(() => {
@@ -152,8 +163,10 @@ export function InteractiveCoursewareViewer({ coursewareId, onClose }: Interacti
           <iframe
             ref={iframeRef}
             src={`/api/courseware/${coursewareId}?ct=${encodeURIComponent(accessToken)}`}
-            sandbox="allow-scripts allow-forms allow-downloads"
+            sandbox="allow-scripts allow-forms allow-downloads allow-modals"
+            allow="autoplay; fullscreen"
             data-lms-bridge="true"
+            data-courseware-uuid={coursewareId}
             loading="lazy"
             referrerPolicy="no-referrer"
             allowFullScreen

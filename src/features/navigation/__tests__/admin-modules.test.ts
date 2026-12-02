@@ -19,6 +19,8 @@ describe('管理后台模块注册表（Phase 2）', () => {
       'ai_providers',
       'sqlite',
       'site_settings',
+      'courseware_policy',
+      'courseware_diagnostics',
       'themes',
     ]);
     expect(BUILTIN_ADMIN_MODULES.find((m) => m.id === 'themes')?.kind).toBe('action');

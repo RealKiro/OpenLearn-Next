@@ -6,7 +6,7 @@
  * 管理后台仍由服务端门禁与 AdminDirectoryView 的宿主判断决定。
  */
 import React from 'react';
-import { Database, Server, Settings, Sparkles, Users } from 'lucide-react';
+import { Activity, BookOpen, Database, Server, Settings, Sparkles, Users } from 'lucide-react';
 import {
   ADMIN_MODULE_IDS,
   PLUGIN_ADMIN_TAB_NAMESPACE,
@@ -40,6 +40,8 @@ const BUILTIN_MODULE_META: Record<
   ai_providers: { label: { zh: 'AI 配置', en: 'AI Providers' }, icon: Server, kind: 'tab' },
   sqlite: { label: { zh: '系统监控', en: 'System Monitor' }, icon: Database, kind: 'tab' },
   site_settings: { label: { zh: '站点设置', en: 'Site Settings' }, icon: Settings, kind: 'tab' },
+  courseware_policy: { label: { zh: '课件策略', en: 'Courseware Policy' }, icon: BookOpen, kind: 'tab' },
+  courseware_diagnostics: { label: { zh: '课件诊断', en: 'Courseware Diagnostics' }, icon: Activity, kind: 'tab' },
   themes: { label: { zh: '主题管理', en: 'Theme Management' }, icon: Sparkles, kind: 'action' },
 };
 

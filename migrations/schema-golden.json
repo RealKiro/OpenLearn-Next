@@ -1,7 +1,7 @@
 {
   "_comment": "数据库结构金样（自动生成，勿手改）：空库跑完 migrations/ 全部迁移后的表→列快照。启动时 assertSchemaMatchesGolden 以子集校验（实际库缺金样结构即拒绝启动；多出的表/列不报错）。改迁移后请运行 pnpm db:gen-golden 再生成。",
-  "migrationCount": 85,
-  "generatedAt": "2026-12-02T06:55:56.669Z",
+  "migrationCount": 86,
+  "generatedAt": "2026-12-02T07:43:00.826Z",
   "tables": {
     "_academic_year_backfill": ["backfilled_at", "id"],
     "_class_passcode_encryption": ["id", "note"],
@@ -398,8 +398,28 @@
       "updated_at",
       "visibility"
     ],
-    "courseware": ["created_at", "entry", "id", "name", "type", "uuid"],
+    "courseware": ["auto_submit_policy", "created_at", "entry", "id", "name", "network_policy", "type", "uuid"],
     "courseware_attempt": ["courseware_id", "finished_at", "id", "started_at", "status", "student_id"],
+    "courseware_bridge_events": [
+      "attempt_id",
+      "class_id",
+      "courseware_id",
+      "created_at",
+      "detail_json",
+      "error_code",
+      "event_type",
+      "id",
+      "lesson_id",
+      "student_id"
+    ],
+    "courseware_idempotency": [
+      "attempt_id",
+      "created_at",
+      "message_id",
+      "request_hash",
+      "response_json",
+      "response_status"
+    ],
     "courseware_score_config": [
       "auto_record_enabled",
       "auto_record_min_completion",

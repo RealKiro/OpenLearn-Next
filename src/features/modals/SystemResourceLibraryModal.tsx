@@ -337,7 +337,10 @@ export function SystemResourceLibraryModal(props: SystemResourceLibraryModalProp
                   <div className="flex-1 relative bg-surface-secondary/50">
                     <iframe
                       src={`/api/resources/${selectedLibraryResourceId}/`}
-                      sandbox="allow-scripts"
+                      sandbox="allow-scripts allow-forms allow-downloads allow-modals"
+                      allow="autoplay; fullscreen"
+                      allowFullScreen
+                      referrerPolicy="no-referrer"
                       data-lms-bridge="true"
                       className="w-full h-full border-none bg-surface font-sans"
                       title="Interactive Resource Preview"

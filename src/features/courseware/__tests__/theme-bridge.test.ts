@@ -119,5 +119,13 @@ describe('LMS Theme Bridge & Sandboxed Synchronization', () => {
     expect(BRIDGE_SDK_CODE).toContain('getTheme()');
     expect(BRIDGE_SDK_CODE).toContain('LMS_THEME_CHANGED');
     expect(BRIDGE_SDK_CODE).toContain('theme:changed');
+    // 协议 v2：握手、回执、去重与字号/自动提交开关
+    expect(BRIDGE_SDK_CODE).toContain('LMS_READY');
+    expect(BRIDGE_SDK_CODE).toContain('LMS_ACK');
+    expect(BRIDGE_SDK_CODE).toContain('protocolVersion: __LMS_PROTOCOL_VERSION');
+    expect(BRIDGE_SDK_CODE).toContain('__lmsApplyThemeOnce');
+    expect(BRIDGE_SDK_CODE).toContain('--ol-font-scale');
+    expect(BRIDGE_SDK_CODE).toContain('lms-auto-submit');
+    expect(BRIDGE_SDK_CODE).toContain('__lmsAlreadyCompleted');
   });
 });

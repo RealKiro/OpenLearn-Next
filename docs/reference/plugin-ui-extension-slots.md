@@ -862,17 +862,31 @@ async function activate(ctx) {
 
 课件运行在沙箱 iframe 内，通过注入的 `window.LMS` 与宿主双向通信：
 
-| 方法                                   | 方向      | 说明                          |
-| -------------------------------------- | --------- | ----------------------------- |
-| `LMS.submit(data)` / `finish(data)`    | 课件→宿主 | 提交成绩（status=submitted）  |
-| `LMS.saveProgress(data)`               | 课件→宿主 | 保存进度（status=inprogress） |
-| `LMS.log(event, data)`                 | 课件→宿主 | 遥测日志                      |
-| `LMS.setConfig(config)`                | 课件→宿主 | 上报配置/元数据               |
-| `LMS.getProgress()`                    | 课件→宿主 | 请求恢复上次进度（Promise）   |
-| `LMS.on(event, cb)` / `off`            | 宿主→课件 | 订阅宿主下发指令              |
-| `LMS.getStudent()` / `getCourseware()` | 同步      | 读取上下文                    |
+| 方法                                   | 方向      | 说明                                            |
+| -------------------------------------- | --------- | ----------------------------------------------- |
+| `LMS.submit(data)` / `finish(data)`    | 课件→宿主 | 提交成绩/终态（status=completed），返回 Promise |
+| `LMS.saveProgress(data)`               | 课件→宿主 | 保存进度（status=inprogress），返回 Promise     |
+| `LMS.log(event, data)`                 | 课件→宿主 | 遥测日志，返回 Promise                          |
+| `LMS.setConfig(config)`                | 课件→宿主 | 上报配置/元数据，返回 Promise                   |
+| `LMS.getProgress()`                    | 课件→宿主 | 请求恢复上次进度（Promise）                     |
+| `LMS.on(event, cb)` / `off`            | 宿主→课件 | 订阅宿主下发指令                                |
+| `LMS.getStudent()` / `getCourseware()` | 同步      | 读取上下文                                      |
+| `LMS.getContext()`                     | 同步      | 读取宿主下发的课堂上下文                        |
+| `LMS.version` / `LMS.capabilities`     | 只读      | 协议版本与能力清单                              |
+| `LMS.ready()`                          | 课件→宿主 | 手动重发握手（SDK 初始化时自动发送）            |
 
 宿主侧 `sendCommandToCourseware(iframe, event, payload)`（`src/services/lms-bridge.ts`）可向指定 iframe 下发 `LMS_HOST_COMMAND`。课件事件（`courseware.submitted` / `progress_saved` / `event_logged` / `config_reported`）发布到前端 `EventBus`，并写入 `WhiteboardEventSlot` 供 TeacherPanel / 调试面板实时订阅。成绩提交等关键事件由服务端 HTTP 路由处理后，再经 Socket 广播 `courseware-attempt-updated` 回来；**不存在**“前端 `courseware.*` 事件按前缀原样经 Socket 转发到后端 EventBus”的通道。
+
+### 8.1 协议 v2：握手、回执与可靠性
+
+1. **握手**：SDK 初始化后发送 `LMS_READY`（`protocolVersion: 2`、`capabilities`）。宿主记录能力并冲刷排队中的下行指令；未发送 `LMS_READY` 的旧课件在 iframe `onLoad` 宽限 800ms 后按旧协议直接下发。
+2. **回执**：`submit` / `saveProgress` / `finish` / `log` / `setConfig` 均返回 Promise。宿主处理完上报后回 `LMS_ACK`（`{ requestId, action, ok, status, attemptId, error, duplicate }`）；10s 未回执时 Promise 以 `{ ok: false, error: 'timeout' }` 结束（旧课件忽略返回值不受影响）。
+3. **重试与幂等**：宿主对网络错误 / 5xx 自动重试 3 次（指数退避），4xx 不重试；SDK 为每条上报生成 `messageId`，宿主会话内去重。服务端以 `courseware_idempotency` 账本按 `(attempt_id, message_id)` 保证：同请求 hash 重放首次响应，不同 hash 返回 `409`（`code: idempotency_conflict`），记录保留 7 天后由启动/每日任务清理。
+4. **下行指令**：`sendCommandToCourseware` 返回 `Promise<{ ok, handled?, error? }>`，等待课件 `LMS_HOST_ACK`，5s 超时。`broadcastCoursewareContextToIframes({ lessonId, classId, studentId, role })` 用于换班/换课热更新，相同上下文自动去重。
+5. **主题 / 字号**：`LMS.on('theme:changed')` 每次真实变化只触发一次（宿主与 SDK 双层去重）；字号变化由 SDK 自动写入 `--ol-font-scale` 与 `data-font-scale`，并派发 `openlearn:fontscalechange`。
+6. **自动提交（默认关闭）**：解析顺序为「课件 HTML 显式声明 > 宿主注入的 `window.__LMS_POLICY__.autoSubmit` > 默认关闭」。HTML 可用 `window.__LMS_AUTO_SUBMIT__`、`<meta name="lms-auto-submit" content="on|off">` 或根元素 `data-lms-auto-submit` 显式开关；课件可以自行打开自动提交，但**不能**放大网络策略。抓不到可见分数时不会以 0 分兜底，已完成的 attempt 也不会因刷新重复提交。`LMS.isAutoSubmitEnabled()` 可查询当前生效值。
+7. **沙箱与网络策略**：课件 iframe 允许 `allow-scripts allow-forms allow-downloads allow-modals`、`autoplay` 与全屏，但**仍不授予** `allow-same-origin` / `allow-popups`。课件文档 CSP 的 `connect-src` 由 `courseware.network_policy` 决定：默认 `self`（仅同源 + `blob:` + `data:`），管理员改成 `https` 才追加 `https:`；HTML 响应同时带 `Cache-Control: no-store`。
+8. **诊断事件**：`legacy_fallback`（旧协议回落）、`submit_failed`、`ack_timeout`、`host_command_timeout`、`idempotency_conflict` 通过 `POST /api/courseware/bridge-events` 上报，服务端补学生/班级并按白名单裁剪 `detail`，**不落作答内容**；管理员在「课件诊断」页、教师在本课节异常中心查看最近 7 天记录。
 
 ---
 

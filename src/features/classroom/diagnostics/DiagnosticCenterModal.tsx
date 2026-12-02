@@ -7,11 +7,12 @@
  */
 
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
-import { X, Copy, Trash2, AlertTriangle, AlertOctagon, Info, RefreshCw, Cpu, Users } from 'lucide-react';
+import { X, Copy, Trash2, AlertTriangle, AlertOctagon, Info, RefreshCw, Cpu, Users, Activity } from 'lucide-react';
 import { ExtensionPointRenderer } from '../../../plugin-host/extension-point-renderer';
 import { useErrorStore } from '../../../store/errorStore';
 import { copyToClipboard } from '../../../utils/clipboard';
 import type { SystemErrorItem, StudentErrorItem, SystemErrorType } from '../../../types/error';
+import { CoursewareBridgeFeed } from './CoursewareBridgeFeed';
 
 // ── 类型 ────────────────────────────────────────────────────────────
 
@@ -29,6 +30,8 @@ export interface DiagnosticCenterModalProps {
   onClose: () => void;
   addToast: (title: string, message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
   lang?: 'zh' | 'en';
+  /** 当前课节：课件桥接页签只显示该课节最近 7 天的事件 */
+  lessonId?: string;
 }
 
 // ── 主组件 ──────────────────────────────────────────────────────────
@@ -38,6 +41,7 @@ export const DiagnosticCenterModal: React.FC<DiagnosticCenterModalProps> = ({
   onClose,
   addToast,
   lang = 'zh',
+  lessonId,
 }) => {
   const errors = useErrorStore((s) => s.errors);
   const studentErrors = useErrorStore((s) => s.studentErrors);
@@ -46,7 +50,7 @@ export const DiagnosticCenterModal: React.FC<DiagnosticCenterModalProps> = ({
   const clearErrors = useErrorStore((s) => s.clearErrors);
   const clearStudentErrors = useErrorStore((s) => s.clearStudentErrors);
 
-  const [activeTab, setActiveTab] = useState<'student' | 'local'>('student');
+  const [activeTab, setActiveTab] = useState<'student' | 'local' | 'bridge'>('student');
   const [filterType, setFilterType] = useState<'all' | SystemErrorType>('all');
 
   // 默认切到"学生端"标签（用户最关心）
@@ -134,49 +138,61 @@ export const DiagnosticCenterModal: React.FC<DiagnosticCenterModalProps> = ({
             count={errors.length}
             accent="amber"
           />
+          <TabButton
+            active={activeTab === 'bridge'}
+            onClick={() => setActiveTab('bridge')}
+            icon={<Activity size={12} />}
+            label={lang === 'zh' ? '课件桥接' : 'Courseware'}
+            count={0}
+            accent="blue"
+          />
           <ExtensionPointRenderer slot="classroom.diagnostic.feed" />
         </div>
 
         {/* ── Filter + Toolbar ────────────────────────────── */}
-        <div className="px-6 py-3 flex items-center justify-between border-b border-theme shrink-0">
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-muted">{lang === 'zh' ? '筛选' : 'Filter'}:</span>
-            {(['all', 'react', 'runtime', 'promise', 'api', 'custom'] as const).map((t) => (
+        {activeTab !== 'bridge' && (
+          <div className="px-6 py-3 flex items-center justify-between border-b border-theme shrink-0">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-muted">{lang === 'zh' ? '筛选' : 'Filter'}:</span>
+              {(['all', 'react', 'runtime', 'promise', 'api', 'custom'] as const).map((t) => (
+                <button
+                  key={t}
+                  onClick={() => setFilterType(t)}
+                  className={`px-2 py-1 rounded font-bold ${
+                    filterType === t ? 'bg-primary-theme text-white' : 'bg-surface-secondary text-main'
+                  }`}
+                >
+                  {t === 'all' ? (lang === 'zh' ? '全部' : 'All') : t}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2">
+              {activeTab === 'student' && (
+                <button
+                  onClick={copyAllStudentIds}
+                  className="px-2.5 py-1 text-xs font-bold rounded-lg border border-theme text-main hover:bg-surface transition-colors flex items-center gap-1.5"
+                >
+                  <Copy size={12} />
+                  {lang === 'zh' ? '复制所有学生 ID' : 'Copy all IDs'}
+                </button>
+              )}
               <button
-                key={t}
-                onClick={() => setFilterType(t)}
-                className={`px-2 py-1 rounded font-bold ${
-                  filterType === t ? 'bg-primary-theme text-white' : 'bg-surface-secondary text-main'
-                }`}
+                onClick={() => (activeTab === 'student' ? clearStudentErrors() : clearErrors())}
+                disabled={totalCount === 0}
+                className="px-2.5 py-1 text-xs font-bold rounded-lg border border-rose-500 text-rose-600 hover:bg-rose-50 transition-colors flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                {t === 'all' ? (lang === 'zh' ? '全部' : 'All') : t}
+                <Trash2 size={12} />
+                {lang === 'zh' ? '清空' : 'Clear'}
               </button>
-            ))}
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            {activeTab === 'student' && (
-              <button
-                onClick={copyAllStudentIds}
-                className="px-2.5 py-1 text-xs font-bold rounded-lg border border-theme text-main hover:bg-surface transition-colors flex items-center gap-1.5"
-              >
-                <Copy size={12} />
-                {lang === 'zh' ? '复制所有学生 ID' : 'Copy all IDs'}
-              </button>
-            )}
-            <button
-              onClick={() => (activeTab === 'student' ? clearStudentErrors() : clearErrors())}
-              disabled={totalCount === 0}
-              className="px-2.5 py-1 text-xs font-bold rounded-lg border border-rose-500 text-rose-600 hover:bg-rose-50 transition-colors flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <Trash2 size={12} />
-              {lang === 'zh' ? '清空' : 'Clear'}
-            </button>
-          </div>
-        </div>
+        )}
 
         {/* ── Error List ──────────────────────────────────── */}
         <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin p-4 space-y-2">
-          {currentList.length === 0 ? (
+          {activeTab === 'bridge' ? (
+            <CoursewareBridgeFeed lessonId={lessonId} lang={lang} />
+          ) : currentList.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-muted">
               <AlertTriangle size={32} className="opacity-30 mb-2" />
               <p className="text-sm">
@@ -224,13 +240,17 @@ export const DiagnosticCenterModal: React.FC<DiagnosticCenterModalProps> = ({
         {/* ── Footer ───────────────────────────────────────── */}
         <div className="bg-surface-secondary px-6 py-3 border-t border-theme text-xs text-muted flex items-center justify-between shrink-0">
           <span>
-            {totalCount > 0
+            {activeTab === 'bridge'
               ? lang === 'zh'
-                ? `共 ${totalCount} 条异常`
-                : `${totalCount} total`
-              : lang === 'zh'
-                ? '一切正常'
-                : 'All clear'}
+                ? '桥接诊断 · 最近 7 天'
+                : 'Bridge diagnostics · last 7 days'
+              : totalCount > 0
+                ? lang === 'zh'
+                  ? `共 ${totalCount} 条异常`
+                  : `${totalCount} total`
+                : lang === 'zh'
+                  ? '一切正常'
+                  : 'All clear'}
           </span>
           <button
             onClick={() => {
@@ -257,31 +277,36 @@ const TabButton: React.FC<{
   icon: React.ReactNode;
   label: string;
   count: number;
-  accent: 'rose' | 'amber';
-}> = ({ active, onClick, icon, label, count, accent }) => (
-  <button
-    onClick={onClick}
-    className={`px-4 py-2 text-xs font-bold rounded-t-lg transition-colors flex items-center gap-1.5 ${
-      active
-        ? accent === 'rose'
-          ? 'bg-surface text-rose-600 border-b-2 border-rose-500'
-          : 'bg-surface text-amber-600 border-b-2 border-amber-500'
-        : 'text-muted hover:text-main'
-    }`}
-  >
-    {icon}
-    {label}
-    {count > 0 && (
-      <span
-        className={`ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
-          active ? (accent === 'rose' ? 'bg-rose-600 text-white' : 'bg-amber-700 text-white') : 'bg-surface text-muted'
-        }`}
-      >
-        {count}
-      </span>
-    )}
-  </button>
-);
+  accent: 'rose' | 'amber' | 'blue';
+}> = ({ active, onClick, icon, label, count, accent }) => {
+  const activeClass =
+    accent === 'rose'
+      ? 'bg-surface text-rose-600 border-b-2 border-rose-500'
+      : accent === 'amber'
+        ? 'bg-surface text-amber-600 border-b-2 border-amber-500'
+        : 'bg-surface text-indigo-600 border-b-2 border-indigo-500';
+  const badgeClass = accent === 'rose' ? 'bg-rose-600' : accent === 'amber' ? 'bg-amber-700' : 'bg-indigo-600';
+  return (
+    <button
+      onClick={onClick}
+      className={`px-4 py-2 text-xs font-bold rounded-t-lg transition-colors flex items-center gap-1.5 ${
+        active ? activeClass : 'text-muted hover:text-main'
+      }`}
+    >
+      {icon}
+      {label}
+      {count > 0 && (
+        <span
+          className={`ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+            active ? `${badgeClass} text-white` : 'bg-surface text-muted'
+          }`}
+        >
+          {count}
+        </span>
+      )}
+    </button>
+  );
+};
 
 const StudentErrorRow: React.FC<{
   error: StudentErrorItem;

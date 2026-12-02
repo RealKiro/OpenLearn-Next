@@ -1970,6 +1970,25 @@ export const BuiltinPlugin = {
           protocol: protocolSource,
         };
 
+        // 0. 幂等：宿主因网络失败重试同一条上报时，不重复写入流水与成绩。
+        //    协议 v2 的 SDK 为每条消息生成 messageId，由宿主透传到 extra。
+        const idempotencyKey =
+          typeof (mergedExtra as Record<string, unknown>).messageId === 'string'
+            ? ((mergedExtra as Record<string, unknown>).messageId as string)
+            : '';
+        if (idempotencyKey) {
+          try {
+            const duplicate = db
+              .prepare(
+                "SELECT 1 FROM submission_raw WHERE attempt_id = ? AND json_extract(payload_json, '$.messageId') = ? LIMIT 1",
+              )
+              .get(attemptId, idempotencyKey);
+            if (duplicate) return { success: true, duplicate: true };
+          } catch {
+            // JSON1 不可用等边缘情况：继续按正常路径落库
+          }
+        }
+
         // 1. Log to raw submission
         const rawId = 'raw_' + crypto.randomBytes(8).toString('hex');
         db.prepare(
@@ -2257,7 +2276,9 @@ export const BuiltinPlugin = {
     await commandBus.registerHandler(listCoursewareCmdType, {
       async execute() {
         const rows = db
-          .prepare('SELECT id, uuid, name, type, entry, created_at FROM courseware ORDER BY created_at DESC LIMIT 500')
+          .prepare(
+            'SELECT id, uuid, name, type, entry, created_at, auto_submit_policy, network_policy FROM courseware ORDER BY created_at DESC LIMIT 500',
+          )
           .all() as any[];
         const dataDir = resolveDataDir();
         return rows.map((row) => {

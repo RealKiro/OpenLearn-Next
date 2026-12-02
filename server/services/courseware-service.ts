@@ -32,6 +32,7 @@ import {
   type AutoRecordReport,
 } from '../utils/auto-record-score.js';
 import { isAdministrator, isTeacher, teacherCanSeeStudent, type AccessSession } from './class-access.js';
+import { beginCoursewareRequest, completeCoursewareRequest, hashCoursewareRequest } from './courseware-idempotency.js';
 
 /** 预期内的自动录入跳过：每次提交都打一行会淹没真正需要排查的异常 */
 const QUIET_AUTO_RECORD_REASONS = new Set<string>([
@@ -65,6 +66,28 @@ export interface SubmitAttemptInput {
   completion?: any;
   status?: string;
   extra?: Record<string, any>;
+}
+
+/** 桥接 SDK 的 messageId 可能出现在顶层、extra 或 payload 里（三条上报路径各自成形）。 */
+function readBridgeMessageId(value: unknown): string {
+  if (!value || typeof value !== 'object') return '';
+  const record = value as Record<string, unknown>;
+  const nested = (container: unknown): unknown =>
+    container && typeof container === 'object' ? (container as Record<string, unknown>).messageId : undefined;
+  for (const candidate of [record.messageId, nested(record.extra), nested(record.payload)]) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  return '';
+}
+
+function idempotencyConflictError(): Error & { status: number; code: string } {
+  const err = new Error('Idempotency conflict: messageId reused with a different request payload') as Error & {
+    status: number;
+    code: string;
+  };
+  err.status = 409;
+  err.code = 'idempotency_conflict';
+  return err;
 }
 
 export interface AttemptListItem {
@@ -242,6 +265,16 @@ export class CoursewareService {
       }
     }
 
+    // 幂等：宿主网络重试会复用同一 messageId。同请求重放首次结果，
+    // 同 ID 不同请求 409（避免客户端复用 ID 时静默丢数据）。
+    const messageId = readBridgeMessageId(payload);
+    const requestHash = messageId ? hashCoursewareRequest({ eventType, payload }) : '';
+    if (messageId) {
+      const begin = beginCoursewareRequest(this.db, attemptId, messageId, requestHash);
+      if (begin.kind === 'replay') return;
+      if (begin.kind === 'conflict') throw idempotencyConflictError();
+    }
+
     const rawId = 'raw_' + crypto.randomBytes(8).toString('hex');
     this.db
       .prepare(
@@ -338,6 +371,11 @@ export class CoursewareService {
       .catch((err) => {
         console.error('[CoursewareService] Failed to publish courseware.event_logged event:', err);
       });
+
+    if (messageId) {
+      // 只在首轮成功落库后记账；重放路径已在上方提前返回。
+      completeCoursewareRequest(this.db, attemptId, messageId, requestHash, 200, JSON.stringify({ success: true }));
+    }
   }
 
   // ── 3. 学生提交与学期成绩实时录入 ──────────────────────────────────────────
@@ -370,6 +408,23 @@ export class CoursewareService {
         const err: any = new Error('Forbidden: Cannot submit scores for another student');
         err.status = 403;
         throw err;
+      }
+    }
+
+    // 幂等必须在归属校验之后：重放结果里含分数，不能绕开「只能读自己的 attempt」。
+    const messageId = readBridgeMessageId(input);
+    const requestHash = messageId ? hashCoursewareRequest(input) : '';
+    if (messageId) {
+      const begin = beginCoursewareRequest(this.db, attemptId, messageId, requestHash);
+      if (begin.kind === 'conflict') throw idempotencyConflictError();
+      if (begin.kind === 'replay') {
+        try {
+          const body = JSON.parse(begin.body) as Record<string, unknown>;
+          const { autoRecord = null, ...result } = body;
+          return { result, autoRecord: autoRecord as { recorded: boolean; reason?: string } | null };
+        } catch (parseErr) {
+          console.warn('[courseware.submit] idempotency record unreadable, treating as first request:', parseErr);
+        }
       }
     }
 
@@ -482,6 +537,11 @@ export class CoursewareService {
     } catch (autoErr) {
       console.warn('[courseware.submit] auto-record skipped:', autoErr);
       autoRecord = { recorded: false, reason: 'auto-record-error' };
+    }
+
+    const responseBody = { ...(result as Record<string, unknown>), autoRecord };
+    if (messageId) {
+      completeCoursewareRequest(this.db, attemptId, messageId, requestHash, 200, JSON.stringify(responseBody));
     }
 
     return { result, autoRecord };

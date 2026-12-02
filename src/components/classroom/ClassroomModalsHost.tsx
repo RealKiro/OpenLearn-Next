@@ -266,6 +266,7 @@ export const ClassroomModalsHost: React.FC<ClassroomModalsHostProps> = ({
         onClose={onCloseDiagnosticCenter}
         addToast={addToast}
         lang={lang}
+        lessonId={selectedLesson ?? undefined}
       />
 
       {/* ── 小组协作白板（in-class） ── */}

@@ -7,7 +7,7 @@ import { useAgentChat } from './useAgentChat';
 import { useAppPolling } from './useAppPolling';
 import { useClassroomSocket } from './useClassroomSocket';
 import { useLessonProgressReconciliation } from './useLessonProgressReconciliation';
-import { useLmsBridge } from '../services/lms-bridge';
+import { broadcastCoursewareContextToIframes, useLmsBridge } from '../services/lms-bridge';
 import { ClassroomSyncChannel } from '../services/classroom-sync-channel';
 import { whiteboardViewStore } from '../store/whiteboardViewStore';
 import { useAppStore } from '../store/appStore';
@@ -373,6 +373,17 @@ export function useClassroomSlice(params: ClassroomSliceParams) {
   }, [liveClassSelectedClassId]);
 
   useLmsBridge(session);
+
+  // 换班 / 换课节时热更新已打开课件的上下文（不重建 iframe）；相同上下文自动去重。
+  useEffect(() => {
+    if (!session) return;
+    broadcastCoursewareContextToIframes({
+      lessonId: selectedLesson || undefined,
+      classId: liveClassSelectedClassId || undefined,
+      studentId: activeStudentId || session.studentId || session.userId,
+      role: String(activeRole || session.role || ''),
+    });
+  }, [session, selectedLesson, liveClassSelectedClassId, activeStudentId, activeRole]);
 
   const agentChatData = useAgentChat({
     lang,

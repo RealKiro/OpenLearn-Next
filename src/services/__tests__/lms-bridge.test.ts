@@ -5,6 +5,8 @@ import {
   clearManagedIframes,
   getManagedIframesCount,
   isPayloadOversized,
+  sendCommandToCourseware,
+  postLmsAck,
 } from '../lms-bridge';
 import { frontendEventBus } from '../event-bus';
 import { v7 as uuidv7 } from 'uuid';
@@ -347,5 +349,169 @@ describe('isPayloadOversized — 按序列化长度估算', () => {
     );
 
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('lms-bridge 协议 v2：握手 / 回执 / 重试 / 幂等', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    clearManagedIframes();
+    document.body.innerHTML = '';
+  });
+
+  afterEach(() => {
+    clearManagedIframes();
+  });
+
+  it('LMS_READY 记录能力并冲刷排队中的下行指令，LMS_HOST_ACK 完成回执', async () => {
+    const iframe = createManagedIframe();
+    const postMessageSpy = vi.spyOn(iframe.contentWindow as Window, 'postMessage');
+
+    // iframe 尚未加载/握手：指令先排队
+    const commandPromise = sendCommandToCourseware(iframe, 'host:pause', { reason: 'test' });
+    expect(postMessageSpy).not.toHaveBeenCalled();
+
+    const readyResult = await processLmsMessage(
+      makeEvent({ type: 'LMS_READY', protocolVersion: 2, capabilities: ['hostCommands'] }, iframe.contentWindow),
+    );
+    expect(readyResult).toMatchObject({ handled: true, action: 'ready', ok: true });
+    expect(postMessageSpy).toHaveBeenCalledTimes(1);
+
+    const command = postMessageSpy.mock.calls[0][0] as Record<string, unknown>;
+    expect(command.type).toBe('LMS_HOST_COMMAND');
+    expect(command.event).toBe('host:pause');
+
+    await processLmsMessage(
+      makeEvent(
+        { type: 'LMS_HOST_ACK', requestId: command.requestId, event: 'host:pause', ok: true, handled: 1 },
+        iframe.contentWindow,
+      ),
+    );
+    await expect(commandPromise).resolves.toMatchObject({ ok: true, handled: 1 });
+  });
+
+  it('后端 5xx 时自动重试，最终成功回执 ok', async () => {
+    const iframe = createManagedIframe();
+    let submitCalls = 0;
+    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+      const target = String(url);
+      if (target.includes('/adopt')) {
+        return new Response(JSON.stringify({ attemptId: 'atk-retry' }), { status: 200 });
+      }
+      if (target.includes('/submit')) {
+        submitCalls += 1;
+        if (submitCalls < 3) return new Response('temporary', { status: 503 });
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await processLmsMessage(
+      makeEvent(
+        {
+          type: 'LMS_SUBMIT',
+          attempt_id: 'atk-retry',
+          messageId: 'msg-retry-0001',
+          payload: { score: 77 },
+        },
+        iframe.contentWindow,
+      ),
+    );
+
+    expect(result).toMatchObject({ handled: true, action: 'submit', ok: true, status: 200 });
+    expect(submitCalls).toBe(3);
+  });
+
+  it('4xx 属于确定性失败，不重试且回执 ok=false', async () => {
+    const iframe = createManagedIframe();
+    let submitCalls = 0;
+    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+      const target = String(url);
+      if (target.includes('/adopt')) {
+        return new Response(JSON.stringify({ attemptId: 'atk-forbidden' }), { status: 200 });
+      }
+      if (target.includes('/submit')) {
+        submitCalls += 1;
+        return new Response('forbidden', { status: 403 });
+      }
+      return new Response('{}', { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await processLmsMessage(
+      makeEvent(
+        {
+          type: 'LMS_SUBMIT',
+          attempt_id: 'atk-forbidden',
+          messageId: 'msg-forbidden-0001',
+          payload: { score: 77 },
+        },
+        iframe.contentWindow,
+      ),
+    );
+
+    expect(result).toMatchObject({ handled: true, action: 'submit', ok: false, status: 403 });
+    expect(submitCalls).toBe(1);
+  });
+
+  it('相同 messageId 的重发只处理一次，后续标记 duplicate', async () => {
+    const iframe = createManagedIframe();
+    let submitCalls = 0;
+    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+      const target = String(url);
+      if (target.includes('/adopt')) {
+        return new Response(JSON.stringify({ attemptId: 'atk-dedupe' }), { status: 200 });
+      }
+      if (target.includes('/submit')) {
+        submitCalls += 1;
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const message = {
+      type: 'LMS_SUBMIT',
+      attempt_id: 'atk-dedupe',
+      messageId: 'msg-dedupe-0001',
+      payload: { score: 60 },
+    };
+
+    const first = await processLmsMessage(makeEvent(message, iframe.contentWindow));
+    const second = await processLmsMessage(makeEvent(message, iframe.contentWindow));
+
+    expect(first.duplicate).toBeUndefined();
+    expect(second).toMatchObject({ handled: true, ok: true, duplicate: true });
+    expect(submitCalls).toBe(1);
+  });
+
+  it('postLmsAck 仅向 requestId 对应的受控窗口回执 LMS_ACK', () => {
+    const postMessage = vi.fn();
+    const source = { postMessage } as unknown as MessageEventSource;
+    const event = new MessageEvent('message', {
+      data: { type: 'LMS_SUBMIT', requestId: 'req-ack-0001' },
+      source,
+    } as MessageEventInit);
+
+    postLmsAck(event, {
+      handled: true,
+      action: 'submit',
+      ok: true,
+      status: 200,
+      attemptId: 'atk-ack',
+    });
+
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'LMS_ACK',
+        requestId: 'req-ack-0001',
+        action: 'submit',
+        ok: true,
+        status: 200,
+        attemptId: 'atk-ack',
+      }),
+      '*',
+    );
   });
 });

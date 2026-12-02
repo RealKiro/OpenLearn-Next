@@ -7,7 +7,15 @@
  */
 
 /** 当前 AdminPanel 中真实存在的管理后台模块（含主题管理动作入口）。 */
-export const ADMIN_MODULE_IDS = ['directory', 'ai_providers', 'sqlite', 'site_settings', 'themes'] as const;
+export const ADMIN_MODULE_IDS = [
+  'directory',
+  'ai_providers',
+  'sqlite',
+  'site_settings',
+  'courseware_policy',
+  'courseware_diagnostics',
+  'themes',
+] as const;
 
 export type AdminModuleId = (typeof ADMIN_MODULE_IDS)[number];
 
