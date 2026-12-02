@@ -381,9 +381,20 @@ pnpm lint:strict
 
 ## 12. 验收清单
 
-- [ ] 学生提交学案活动后，教师侧 `ProgressPanel` 在 2 秒内自动刷新。
-- [ ] 学生拖动进度滑块连续 10 次，插件只收到合并后的最后一条事件。
-- [ ] 未声明 `subscribes` 的插件订阅进度事件返回 `PROGRESS_SUBSCRIPTION_DENIED`。
-- [ ] 学生上下文调用 `listLessonProgress` 返回 403，且不泄露活动是否存在。
-- [ ] 事件乱序投递时，插件按 `revision` 丢弃旧值，最终状态与只读服务一致。
-- [ ] `bash audit-tools/run.sh` 与 SDK 漂移门禁全绿。
+- [x] 学生提交学案活动后，教师侧 `ProgressPanel` 在 2 秒内自动刷新。
+      → 覆盖：`src/features/teacher/xuean/__tests__/ProgressPanel.test.tsx`（socket 订阅 + 300ms 防抖静默刷新）、
+      `src/hooks/__tests__/useLessonProgressReconciliation.test.tsx`（15s 兜底对账、隐藏暂停、回前台补拉）、
+      `server/__tests__/progress-realtime.test.ts`（投递面：只有课节教师房间与班主任收得到）。
+- [x] 学生拖动进度滑块连续 10 次，插件只收到合并后的最后一条事件。
+      → 覆盖：`server/__tests__/progress-event-coalesce.test.ts`（1 秒窗口内按 `dedupeKey` 合并、保留最大 `revision`）。
+- [x] 未声明 `subscribes` 的插件订阅进度事件返回 `PROGRESS_SUBSCRIPTION_DENIED`。
+      → 覆盖：`packages/core/plugin-host/__tests__/progress-event-policy.test.ts`（`missing-capability` / `not-declared` 两种 `reason`）。
+- [x] 学生上下文调用 `listLessonProgress` 返回 403，且不泄露活动是否存在。
+      → 覆盖：`packages/core/di/__tests__/progress-read-service.test.ts`（学生调 `list*` 抛 `PROGRESS_READ_FORBIDDEN`、不可见课节与不存在的课节返回同一错误）。
+- [x] 事件乱序投递时，插件按 `revision` 丢弃旧值，最终状态与只读服务一致。
+      → 覆盖：`server/__tests__/progress-event-coalesce.test.ts`（窗口内取最大 `revision`）+ `progress-read-service.test.ts` 的 `sinceRevision` 增量用例。
+- [x] `bash audit-tools/run.sh` 与 SDK 漂移门禁全绿。
+      → 覆盖：`bash audit-tools/run.sh`（drift 0）、`packages/plugin-sdk/__tests__/sdk-drift-parity.test.ts`。
+
+> 复核口径：以上 6 条均为代码级自动化覆盖，不含人工浏览器验证；教师 / 学生端的实际刷新时延
+> 受网络与 socket 重连影响，若需实机取证应在发版前的验收环境补测一次。

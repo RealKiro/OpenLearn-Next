@@ -25,6 +25,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { analyzeSdkDrift, formatDrift } from './helpers/sdk-drift-analyzer.js';
@@ -201,4 +202,62 @@ describe('SDK 契约成员级漂移门禁（E-2）', () => {
     const stale = baseline.ghostAll.filter((n) => !report.ghost.some((g) => g.name === n));
     expect(stale, '快照中 ghostAll 含有已不存在的漂移项').toEqual([]);
   });
+});
+
+/**
+ * 手写声明面的成员覆盖守卫（Issue IKZTY9）。
+ *
+ * ## 为什么要单独加一条
+ *
+ * 上面的成员级比对依赖 `collectExported`，而它把 `index.ts` 里的具名再导出
+ * （`export { IProgressReadService } from '../core/di/interfaces.js'`）登记成
+ * **只有名字、没有成员**的占位条目，真实声明随后因 `!table.has(name)` 进不来。
+ * 于是「接口在、成员落后」永远不会出现在 `memberDrift` 里：IKZHVA P5 给
+ * `IProgressReadService` 新增 `listLessonAttempts`，手写 `openlearn.d.ts` 没跟上，
+ * 上面所有断言依然全绿，但第三方插件按 SDK 类型调用会直接编译失败。
+ *
+ * 直接修分析器会让 17 个历史遗留漂移一次性暴露（属另一批清理，见 Issue IKZTY9），
+ * 因此这里对 IKZHVA 新增的进度接口做**定向**守卫：源码里的成员必须被手写声明覆盖。
+ * 日后新增对外服务接口时，把接口名加进 `HAND_WRITTEN_SURFACE` 即可复用本守卫。
+ */
+const HAND_WRITTEN_SURFACE = [
+  'IProgressReadService',
+  'LessonProgressView',
+  'ActivityProgressView',
+  'MyProgressView',
+  'AttemptProgressView',
+] as const;
+
+/** 取某个 interface 的成员名（可选成员带 `?`），找不到返回 null */
+function interfaceMembers(text: string, name: string): string[] | null {
+  const sf = ts.createSourceFile('probe.ts', text, ts.ScriptTarget.Latest, true);
+  for (const st of sf.statements) {
+    if (!ts.isInterfaceDeclaration(st) || st.name.text !== name) continue;
+    return st.members.map((m) => {
+      if (!m.name) return '';
+      const member = ts.isIdentifier(m.name) || ts.isStringLiteral(m.name) ? m.name.text : m.name.getText();
+      return 'questionToken' in m && m.questionToken ? `${member}?` : member;
+    });
+  }
+  return null;
+}
+
+describe('手写 d.ts 覆盖进度接口的成员面（IKZTY9 回归守卫）', () => {
+  const coreText = fs.readFileSync(path.resolve(repoRoot(), 'packages/core/di/interfaces.ts'), 'utf8');
+  const dtsText = fs.readFileSync(path.join(SDK_DIR, 'openlearn.d.ts'), 'utf8');
+
+  for (const name of HAND_WRITTEN_SURFACE) {
+    it(`${name} 的成员不漏`, () => {
+      const coreMembers = interfaceMembers(coreText, name);
+      const dtsMembers = interfaceMembers(dtsText, name);
+      expect(coreMembers, `packages/core/di/interfaces.ts 里找不到 ${name}`).not.toBeNull();
+      expect(dtsMembers, `packages/plugin-sdk/openlearn.d.ts 缺 ${name} 的声明`).not.toBeNull();
+      // 只要求「源码有 → 声明有」；声明多出来的成员不判失败（可能是刻意的收窄/兼容）
+      const missing = (coreMembers ?? []).filter((m) => !(dtsMembers ?? []).includes(m));
+      expect(
+        missing,
+        `${name} 在 openlearn.d.ts 里缺成员 [${missing.join(', ')}] —— 插件按 SDK 类型调用会编译失败，请同步手写声明`,
+      ).toEqual([]);
+    });
+  }
 });

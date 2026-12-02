@@ -11,6 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Features
 
+- **进度只读服务（平台 Issue IKZHVA · P2–P5）**：新增导出 `IProgressReadService`、`IProgressReadServiceToken`、`LessonProgressView`、`ActivityProgressView`、`MyProgressView`、`AttemptProgressView`；`PluginContext.services` 新增 `progressRead`（inline 模式可能为 `null`、worker / process 模式下为 `undefined`，消费前请判空）。
+
+  - `listLessonProgress` / `listActivityProgress` 给教师 / 管理员逐生明细（支持 `sinceRevision` 增量），`getMyProgress` 给学生本人汇总。
+  - `listLessonAttempts({ lessonId, classId? })` 给 attempt 粒度聚合：逐生一行的 `coursewareAttempts` / `surfaceAttempts` / `totalAttempts` / `bestScore` 与「最新一次」（`latestSource` / `latestAttemptId` / `latestStatus` / `latestScore` / `latestMaxScore` / `latestAt`）。**权威来源是 `learning_surface_attempts`**，已用 `courseware_attempt_id` 关联到 Surface 的课件作答不重复计数；不返回 `state_json` 与答题正文，也不提供 `sinceRevision`（两张 attempt 表没有 `revision` 列）。
+  - 新能力 `progress:read` 门禁 `list*`。**注意这是行为变更**：能力默认拒绝，存量插件需在 manifest `capabilities` 补 `progress:read`；订阅进度事件还需在 `subscribes` 声明对应事件，否则返回 `PROGRESS_SUBSCRIPTION_DENIED`。迁移步骤见平台 `CHANGELOG.md` 的 Breaking Changes。纯新增导出，无签名破坏。
+
 - **机房域贡献类型补全（平台 Issue IKYMRY）**：新增导出 `ComputerLabSeatingSaveHookConfig`（`computer_lab.seating.save_hook` 保存前校验钩子贡献，`{ id, label, commandType }`，`commandType` 必填——宿主保存排座前派发该命令，`result.ok === false` 否决保存）。纯新增导出，无破坏性变更。
 - **班级管理域贡献类型 P1/P2 补全（平台 Issue IKYOXD）**：新增导出 `StudentRowBadgeConfig`、`ClassListBatchActionConfig`、`ClassCardBadgeConfig`、`StudentSettingsAddonConfig`、`StudentRowTabConfig`（含可选 `view`，声明式沙箱面板）、`StudentRosterFilterConfig`、`StudentRosterSummaryConfig`、`ClassCreateSourceConfig`。纯新增导出，无破坏性变更。
 

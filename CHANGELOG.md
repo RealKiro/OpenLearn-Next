@@ -140,6 +140,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Breaking Changes
 
+- **`progress:read` 默认拒绝 + 进度事件订阅需要白名单（IKZHVA P2/P3）**：新增能力 `progress:read` 只门禁 `IProgressReadService` 的 `list*`（`listLessonProgress` / `listActivityProgress` / `listLessonAttempts`），`getMyProgress` 在学生上下文免声明；未声明该能力时调用 `list*` 返回 `403 PROGRESS_READ_FORBIDDEN`。订阅进度类事件（`activity.progress_updated` / `student.progress_updated`）现在需要**同时**在 manifest 声明 `capabilities: ['progress:read']` 与 `subscribes: ['activity.progress_updated', …]`，否则 `eventBus.subscribe` 在注册前直接拒绝并返回 `code = 'PROGRESS_SUBSCRIPTION_DENIED'`（`reason` 区分 `missing-capability` / `not-declared`）。其它事件的订阅不受影响。**迁移方式**：在 manifest 的 `capabilities` 补 `progress:read`，并把要订阅的进度事件写进新增的 `subscribes` 字段后重新安装/启用插件；只读本人进度的学生端插件不需要声明能力。
+- **`student.progress_updated` 的 socket 投递面收敛（IKZHVA P3）**：该事件从「课节 + 班级房间」改为「学生本人 + 课节教师房间 `lesson-staff-<lessonId>` + 班主任个人房间」，同班学生不再收到他人进度（此前在 WebSocket 帧里可读到同学的课节进度）。**迁移方式**：依赖「同学进度」做聚合的插件必须改用 `progressRead.listLessonProgress` 并在教师角色下使用（该接口的逐生视图本来就只对教师 / 管理员开放）；学生上下文只能用 `progressRead.getMyProgress` 读本人。
 - **`class.batch.action` slotProps 实体切换为白名单投影**：`cls` 由完整 `ClassType` 改为 `ClassRosterSummary`（不再含 `class_passcode` / `class_passcode_expires_at`），`selectedStudents` / `allStudents` 由完整 `StudentType[]` 改为 `StudentRosterSummary[]`（不再含 `password` / `private_notes` / `lock_mode` / `lock_target`）。此前第三方插件前端可读到学生密码字段与教师私密备忘录，属敏感数据越界；依赖这些字段的插件请改走服务端命令或 `requiresSensitive` 授予通道。既有依赖 `id` / `name` / `student_number` / `email` / `gender` / `avatar` / `locked_lesson_id` / `created_at` 的插件不受影响。
 - `AssessmentResultItemAddonProps` 改为与批改槽位同构的判别联合：标准答案与本人作答经 `sensitive` 注入，`item.answerKey` 已移除（运行时此前就未提供）。
 
