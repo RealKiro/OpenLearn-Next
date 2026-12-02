@@ -1,0 +1,9 @@
+# actionlint 配置（本地与可选 CI 使用）。
+#
+# actionlint 只认识 GitHub 托管镜像的标签，自建 runner 的标签必须在这里声明，
+# 否则 `harmonyos`、`loong64` 会被判成拼错的镜像名。
+self-hosted-runner:
+  labels:
+    - linux
+    - harmonyos
+    - loong64
