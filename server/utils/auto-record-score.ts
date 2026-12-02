@@ -139,7 +139,7 @@ function loadAttempt(db: SqliteLike, attemptId: string): AttemptRow | null {
     if (!row) return null;
     const override = loadSurfaceScoreOverride(db, attemptId);
     return override ? { ...row, ...override } : row;
-  } catch (e) {
+  } catch {
     return null;
   }
 }
@@ -876,7 +876,7 @@ export function autoRecordForLesson(
          LIMIT ?`,
       )
       .all(classId, ...scopeArgs, limit) as any[];
-  } catch (e) {
+  } catch {
     return { recorded: 0, skipped: 0, details: [], scope };
   }
 
@@ -1017,7 +1017,7 @@ function generateAttendanceAbsentRows(
          WHERE s.class_id = ? AND s.lesson_id = ? AND att.status = 'absent'`,
       )
       .all(classId, lessonId) as Array<{ student_id: string }>;
-  } catch (e) {
+  } catch {
     // schedules/attendance 表缺失（老库未建考勤数据）时静默跳过，不阻断补录
     return;
   }
@@ -1058,7 +1058,7 @@ function generateAttendanceAbsentRows(
           score: null,
           recorded: true,
         });
-      } catch (e) {
+      } catch {
         // 单行生成失败不阻断其余缺考行
       }
     }
@@ -1087,7 +1087,7 @@ function getRecordedGrade(
       .get(assignment.id, studentId) as
       { score: number | null; status: string | null; source: string | null } | undefined;
     return row ?? null;
-  } catch (e) {
+  } catch {
     return null;
   }
 }
@@ -1138,7 +1138,7 @@ export function findActiveLessonForStudent(
       .get(studentId) as { lesson_id: string; class_id: string } | undefined;
     if (!row?.lesson_id || !row?.class_id) return null;
     return { lessonId: row.lesson_id, classId: row.class_id };
-  } catch (e) {
+  } catch {
     return null;
   }
 }
