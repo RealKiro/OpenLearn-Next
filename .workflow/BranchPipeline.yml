@@ -1,0 +1,61 @@
+# Gitee Go · 特性分支门禁
+#
+# 与 GitHub 的 `.github/workflows/branch-ci.yml` 同一口径：特性分支 push 即测，
+# 不等开 PR。
+#
+# 上游主仓（aymwoo/openlearn-next）只有两条流水线：
+#   · MasterPipeline.yml —— push → main，文档一致性
+#   · PRPipeline.yml     —— pr   → main，文档一致性
+# 也就是说**特性分支推送没有任何检查**，问题要等 PR 打开后才暴露。本流水线补
+# 这个洞，主要给 fork（realiy/openlearn-next）在推分支时用。
+#
+# 与 GitHub 的分工一致：这里只跑「改坏会立刻红」的核心门禁（类型 / 预算棘轮 /
+# 单元测试）；E2E、覆盖率、Windows 探针等全量 job 仍由 PR 上的 ci.yml 承担。
+#
+# 触发：除 main 外的所有分支 push（main 由 MasterPipeline.yml 负责，避免重复）。
+# 一次性配置：Gitee Go → 仓库流水线 → 新建流水线 → 选择本 YAML → 保存并启用。
+version: '1.0'
+name: branch-gate
+displayName: 特性分支门禁
+
+triggers:
+  push:
+    branches:
+      # include 是正则匹配，`.*` 表示全部；exclude 精确排除优先级最高。
+      include:
+        - .*
+      exclude:
+        - main
+
+stages:
+  - stage: branch_gate
+    displayName: 分支门禁（类型 / 预算 / 测试）
+    # fast：任一命令非零退出即终止，不继续跑后续步骤浪费构建时长。
+    strategy: fast
+    trigger: auto
+    steps:
+      - step: build@nodejs
+        name: branch_gate
+        displayName: 类型检查 + 单元测试
+        # 与 MasterPipeline / ReleasePipeline 同一 Node 版本；老版本镜像会被
+        # preinstall 的运行时守卫直接拦下。
+        nodeVersion: 24.22.1
+        commands:
+          - npm i -g pnpm@10.33.4
+          - pnpm install --frozen-lockfile
+          # prepare 已构建 SDK；显式再跑一次，避免缓存层跳过 lifecycle 导致 tsc 找不到 dist。
+          - node scripts/build-plugin-sdk.mjs
+          - pnpm lint:encoding
+          - pnpm lint
+          - pnpm lint:strict
+          - node scripts/check-lint-budget.mjs
+          - pnpm lint:i18n
+          - node scripts/check-format-budget.mjs
+          # 移动端壳只在带 mobile/ 的分支上存在，其余分支跳过而不是报文件不存在。
+          - 'if [ -f scripts/ci/check-mobile.mjs ]; then node scripts/ci/check-mobile.mjs; else echo "本分支没有移动端工程，跳过静态校验"; fi'
+          - pnpm test
+        caches:
+          - /root/.local/share/pnpm/store
+        notify: []
+        strategy:
+          retry: '0'

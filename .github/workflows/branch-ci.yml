@@ -1,0 +1,109 @@
+name: Branch CI
+
+# 特性分支推送即测，不等开 PR。
+#
+# 背景：`.github/workflows/ci.yml` 的触发是 `push/pull_request → main`，所以向
+# 特性分支推送代码时**没有任何检查**，问题要等到 PR 打开（或更晚、等上游作者
+# 点合并）才暴露。而在 fork 上开发的贡献者往往连 PR 都还没开就已经推了十几版。
+#
+# 分工：
+#   · 本工作流（分支 push）跑「改坏会立刻红」的核心门禁，十分钟级反馈；
+#   · ci.yml（PR / main）跑全量 12 个 job（Windows 探针、E2E、覆盖率棘轮、
+#     功能巡检、插件兼容矩阵）。两者检查集刻意不同 —— 分支上重复跑 E2E 与
+#     覆盖率只会拖慢反馈，并不增加信息量。
+#
+# 因此这里**不复制** ci.yml 的 job 结构，只保留一条串行链路：装依赖 → 类型 →
+# 预算棘轮 → 单元测试。门禁项与 ci.yml 的 typecheck-and-test / format-check /
+# mobile-shell 三个 job 保持同源脚本，避免两套口径。
+on:
+  push:
+    branches-ignore:
+      - main
+    tags-ignore:
+      - '**'
+  workflow_dispatch:
+
+# 同一分支连续推送时取消上一次运行：分支上没人关心中间版本的测试结果，
+# 但会把 runner 占满，也会让「最新一次到底过没过」变得难判断。
+concurrency:
+  group: branch-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# 与 ci.yml 全局口径一致：漏声明数据范围的路由在测试里直接抛错，
+# 而不是只打一条容易被忽略的告警。
+env:
+  ROUTE_SCOPE_ENFORCE: 'true'
+
+permissions:
+  contents: read
+
+jobs:
+  branch-gate:
+    name: Branch gate (typecheck / budget / test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      # pnpm 必须先于 setup-node，否则 `cache: 'pnpm'` 找不到 store。
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # prepare 已在 install 时构建 SDK；这里显式再跑一次，避免 --ignore-scripts
+      # 或缓存层跳过 lifecycle 时 tsc 找不到 dist。
+      - name: Build plugin SDK
+        run: node scripts/build-plugin-sdk.mjs
+
+      - name: Source encoding check
+        run: pnpm lint:encoding
+
+      - name: Type check
+        run: pnpm lint
+
+      - name: Strict type check
+        run: pnpm lint:strict
+
+      - name: ESLint warning budget
+        run: node scripts/check-lint-budget.mjs
+
+      - name: i18n hardcode check
+        run: pnpm lint:i18n
+
+      - name: Format budget ratchet
+        run: node scripts/check-format-budget.mjs
+
+      # 移动端壳只在带 mobile/ 的分支上存在（例如新增客户端的分支），
+      # 其余分支跳过而不是报「文件不存在」。
+      - name: Mobile shell static check
+        run: |
+          set -euo pipefail
+          if [ -f scripts/ci/check-mobile.mjs ]; then
+            node scripts/ci/check-mobile.mjs
+          else
+            echo "本分支没有 scripts/ci/check-mobile.mjs，跳过移动端静态校验"
+          fi
+
+      - name: Run tests
+        run: pnpm test
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Branch CI"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "| --- | --- |"
+            echo "| 分支 | \`${GITHUB_REF_NAME}\` |"
+            echo "| 提交 | \`${GITHUB_SHA}\` |"
+            echo "| 结论 | ${{ job.status }} |"
+            echo ""
+            echo "全量 12 个 job（Windows 探针 / E2E / 覆盖率 / 功能巡检）由 PR 与 main 上的 \`ci.yml\` 承担。"
+          } >> "$GITHUB_STEP_SUMMARY"
