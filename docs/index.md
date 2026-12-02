@@ -44,6 +44,7 @@ architecture/classroom-runtime
 architecture/activity-contract
 architecture/xuean-activities
 architecture/progress-plugin-extension-contract
+architecture/progress-write-debounce-proposal
 architecture/extension-points
 architecture/resource-runtime
 architecture/learning-surface
