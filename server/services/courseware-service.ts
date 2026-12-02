@@ -650,6 +650,39 @@ export class CoursewareService {
       }
     }
 
+    // P3：关联的 Surface attempt 有分时以它为准，旧 submission_result 作为回退。
+    try {
+      const surface = this.db
+        .prepare(
+          `SELECT score, auto_score, completion, state_json
+             FROM learning_surface_attempts
+            WHERE courseware_attempt_id = ? AND is_preview = 0
+            ORDER BY updated_at DESC
+            LIMIT 1`,
+        )
+        .get(attemptId) as
+        | { score: number | null; auto_score: number | null; completion: number | null; state_json: string | null }
+        | undefined;
+      const surfaceScore = surface ? (surface.score ?? surface.auto_score) : null;
+      if (surfaceScore !== null && surfaceScore !== undefined) {
+        let surfaceExtra = {};
+        try {
+          surfaceExtra = JSON.parse(surface?.state_json || '{}');
+        } catch {}
+        return {
+          score: surfaceScore,
+          comment: null,
+          completion:
+            surface?.completion === null || surface?.completion === undefined
+              ? null
+              : normalizeCompletionForDisplay(surface.completion),
+          extra: surfaceExtra,
+        };
+      }
+    } catch {
+      // 未迁移库没有该表时走旧链路
+    }
+
     const result = this.db
       .prepare('SELECT score, comment, completion, extra_json FROM submission_result WHERE attempt_id = ?')
       .get(attemptId) as any;

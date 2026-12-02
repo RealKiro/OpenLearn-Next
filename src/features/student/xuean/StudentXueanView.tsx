@@ -9,6 +9,8 @@ import { getXuean, type ActivitySubmission } from '../../../services/lessonActiv
 import { onSocketInstance } from '../../../services/socket-service';
 import { sanitizeRichTextHtml } from '../../../../packages/core/security/html-sanitize';
 import { LearningSurfaceHost } from '../../learning-surface/LearningSurfaceHost';
+import { CoursewareHost } from '../../courseware/CoursewareHost';
+import { CoursewareScoresOverlay } from '../../courseware/CoursewareScoresOverlay';
 import { AssessmentActivityCard } from './AssessmentActivityCard';
 import { ReadingActivityCard } from './activities/ReadingActivityCard';
 import { SubmissionActivityCard } from './activities/SubmissionActivityCard';
@@ -671,6 +673,26 @@ function BlockCard({ block, preview = false }: { block: Block; preview?: boolean
               title={typeof record.title === 'string' ? record.title : undefined}
               preview={preview}
               lazy={false}
+              className="w-full h-full"
+            />
+          </div>
+        );
+      }
+      // 未迁移的存量块（迁移 077 只覆盖带 coursewareUuid / resourceId 的块）没有 surface_id，
+      // 用 CoursewareHost 兜底，与白板残留 html-applet 的处理保持一致，避免渲染成属性列表。
+      const coursewareUuid = typeof record.coursewareUuid === 'string' ? record.coursewareUuid : undefined;
+      const resourceId = typeof record.resourceId === 'string' ? record.resourceId : undefined;
+      const code = typeof record.code === 'string' ? record.code : undefined;
+      if (coursewareUuid || resourceId || code) {
+        const title = typeof record.title === 'string' ? record.title : undefined;
+        return (
+          <div className="h-[420px] w-full overflow-hidden rounded-lg border border-theme">
+            <CoursewareHost
+              source={{ coursewareUuid, resourceId, code, title }}
+              lessonId={block.lesson_id}
+              elementId={block.id}
+              title={title}
+              overlay={coursewareUuid ? <CoursewareScoresOverlay coursewareUuid={coursewareUuid} /> : undefined}
               className="w-full h-full"
             />
           </div>

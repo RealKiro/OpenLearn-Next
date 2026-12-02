@@ -41,6 +41,7 @@ export interface UnifiedScoreViewOptions {
 }
 
 type AttemptRow = {
+  attempt_id: string;
   courseware_uuid: string;
   courseware_name: string;
   student_id: string;
@@ -60,6 +61,7 @@ type SurfaceAttemptRow = {
   status: string;
   updated_at: number;
   content_ref_json: string;
+  courseware_attempt_id: string | null;
 };
 
 function parseCoursewareRef(contentRefJson: string | null): string | null {
@@ -110,7 +112,7 @@ function loadCoursewareAttempts(
     const rows = db
       .prepare(
         `SELECT cw.uuid AS courseware_uuid, cw.name AS courseware_name,
-                a.student_id, a.status, a.started_at,
+                a.id AS attempt_id, a.student_id, a.status, a.started_at,
                 s.name AS student_name,
                 r.score, r.completion
            FROM courseware_attempt a
@@ -147,7 +149,7 @@ function loadSurfaceAttempts(
     const rows = db
       .prepare(
         `SELECT sa.student_id, sa.lesson_id, sa.score, sa.max_score, sa.completion,
-                sa.status, sa.updated_at, s.content_ref_json
+                sa.status, sa.updated_at, sa.courseware_attempt_id, s.content_ref_json
            FROM learning_surface_attempts sa
            JOIN learning_surfaces s ON s.id = sa.surface_id
           WHERE ${where.join(' AND ')}
@@ -178,9 +180,12 @@ export function buildCoursewareScoreView(
   if (allowedStudentIds && allowedStudentIds.size === 0) return [];
 
   const merged = new Map<string, UnifiedCoursewareScoreRow>();
+  /** courseware_attempt.id → 合并键与课件 uuid，优先于按 (课件, 学生) 推测。 */
+  const attemptIdKey = new Map<string, { key: string; coursewareUuid: string }>();
 
   for (const row of loadCoursewareAttempts(db, options, allowedStudentIds)) {
     const key = keyOf(row.courseware_uuid, row.student_id);
+    attemptIdKey.set(row.attempt_id, { key, coursewareUuid: row.courseware_uuid });
     merged.set(key, {
       coursewareUuid: row.courseware_uuid,
       coursewareName: row.courseware_name,
@@ -200,16 +205,20 @@ export function buildCoursewareScoreView(
   for (const row of loadSurfaceAttempts(db, options, allowedStudentIds)) {
     const coursewareUuid = parseCoursewareRef(row.content_ref_json);
     if (!coursewareUuid) continue;
-    if (options.coursewareUuid && coursewareUuid !== options.coursewareUuid) continue;
-    const key = keyOf(coursewareUuid, row.student_id);
+    // 有显式关联时优先按 attemptId 命中同一条作答；否则回退到 (课件, 学生)。
+    const linked = row.courseware_attempt_id ? attemptIdKey.get(row.courseware_attempt_id) : undefined;
+    const key = linked?.key ?? keyOf(coursewareUuid, row.student_id);
+    // 关联键指向的课件才是权威来源：Surface 内容引用过期/改名时仍能归到正确课件。
+    const effectiveUuid = linked?.coursewareUuid ?? coursewareUuid;
+    if (options.coursewareUuid && effectiveUuid !== options.coursewareUuid) continue;
     const existing = merged.get(key);
     const surfaceScore = row.score === null ? null : Number(row.score);
     const surfaceCompletion = row.completion === null ? null : normalizeCompletionForDisplay(row.completion);
     if (!existing) {
       // 只有 Surface 作答、没有 courseware_attempt 的学生也要出现在视图里
       merged.set(key, {
-        coursewareUuid,
-        coursewareName: coursewareUuid,
+        coursewareUuid: effectiveUuid,
+        coursewareName: effectiveUuid,
         studentId: row.student_id,
         studentName: row.student_id,
         lessonId: row.lesson_id || null,

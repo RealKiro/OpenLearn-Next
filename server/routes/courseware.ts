@@ -8,6 +8,7 @@ import { mintCoursewareToken, verifyCoursewareTokenClaims } from '../utils/cours
 import { resolveOrCreateCoursewareAttempt, resolveLaunchIdentity } from '../utils/courseware-attempt.js';
 import { CoursewareService } from '../services/courseware-service.js';
 import { buildCoursewareScoreView } from '../services/courseware-score-view.js';
+import { parsePagination } from '../utils/pagination.js';
 import { resolveCoursewareHost } from '../services/courseware-host-catalog.js';
 import {
   authorizeClass,
@@ -129,24 +130,42 @@ export function registerCoursewareRoutes(ctx: ServerContext) {
 
   // ── 3. 榜单查询与进度 ──────────────────────────────────────────────────────
   // 阶段 G：courseware_attempt 与 learning_surface_attempts 的统一只读成绩视图。
-  // 教师必须给 classId（按班授权）；管理员可跨班查询。
-  app.get('/api/courseware/scores/view', requireScopedAuth('class-staff'), (req, res) => {
+  // 教师必须给 classId（按班授权）；管理员可跨班查询；学生沿用 /attempts 的口径，
+  // 只能看到自己的成绩（沙箱课件浮层也要读同一份合并视图）。
+  app.get('/api/courseware/scores/view', requireScopedAuth('authenticated'), (req, res) => {
     try {
       const session = (req as any).session;
-      const classId = typeof req.query.classId === 'string' ? req.query.classId : '';
-      if (classId) {
-        const decision = authorizeClass(kernelContainer.db, session, classId, 'staff');
-        if (rejectUnless(res, decision)) return;
-      } else if (!isAdministrator(session)) {
-        return res.status(400).json({ success: false, error: 'classId is required for teachers' });
+      const coursewareUuid = typeof req.query.coursewareUuid === 'string' ? req.query.coursewareUuid : undefined;
+      const lessonId = typeof req.query.lessonId === 'string' ? req.query.lessonId : undefined;
+      let all: ReturnType<typeof buildCoursewareScoreView>;
+      if (!isAdministrator(session) && !isTeacher(session)) {
+        const selfId = session?.studentId || session?.userId || '';
+        if (!selfId) return res.status(403).json({ success: false, error: 'Forbidden' });
+        all = buildCoursewareScoreView(kernelContainer.db, { coursewareUuid, lessonId, studentId: selfId });
+      } else {
+        const classId = typeof req.query.classId === 'string' ? req.query.classId : '';
+        if (classId) {
+          const decision = authorizeClass(kernelContainer.db, session, classId, 'staff');
+          if (rejectUnless(res, decision)) return;
+        } else if (!isAdministrator(session)) {
+          return res.status(400).json({ success: false, error: 'classId is required for teachers' });
+        }
+        all = buildCoursewareScoreView(kernelContainer.db, {
+          coursewareUuid,
+          lessonId,
+          classId: classId || undefined,
+          studentId: typeof req.query.studentId === 'string' ? req.query.studentId : undefined,
+        });
       }
-      const data = buildCoursewareScoreView(kernelContainer.db, {
-        coursewareUuid: typeof req.query.coursewareUuid === 'string' ? req.query.coursewareUuid : undefined,
-        lessonId: typeof req.query.lessonId === 'string' ? req.query.lessonId : undefined,
-        classId: classId || undefined,
-        studentId: typeof req.query.studentId === 'string' ? req.query.studentId : undefined,
+      const pg = parsePagination(req.query as Record<string, unknown>);
+      const data = pg.isAll ? all : all.slice(pg.offset, pg.offset + pg.pageSize);
+      res.json({
+        success: true,
+        data,
+        total: all.length,
+        page: pg.page,
+        pageSize: pg.isAll ? all.length : pg.pageSize,
       });
-      res.json({ success: true, data });
     } catch (e: any) {
       sendSafeError(res, e);
     }

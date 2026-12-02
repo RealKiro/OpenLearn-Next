@@ -21,6 +21,11 @@ describe('unified courseware score view (Issue IKYP8P)', () => {
   const surfaceId = `surf-${branch}`;
   const surfaceAttemptA = `sa-a-${branch}`;
   const surfaceAttemptB = `sa-b-${branch}`;
+  const linkedCoursewareId = `cw-linked-${branch}`;
+  const linkedCoursewareUuid = `cw-linked-uuid-${branch}`;
+  const linkedAttempt = `att-linked-${branch}`;
+  const linkedSurfaceAttempt = `sa-linked-${branch}`;
+  const staleUuid = `cw-stale-${branch}`;
 
   beforeAll(() => {
     const db = kernelContainer.db;
@@ -84,6 +89,7 @@ describe('unified courseware score view (Issue IKYP8P)', () => {
       max_score REAL,
       completion REAL,
       state_json TEXT,
+      courseware_attempt_id TEXT,
       is_preview INTEGER NOT NULL DEFAULT 0,
       submitted_at INTEGER,
       graded_at INTEGER,
@@ -132,17 +138,60 @@ describe('unified courseware score view (Issue IKYP8P)', () => {
       now,
       now + 20,
     );
+
+    // 内容引用已过期（指向 staleUuid），但显式关联到 linkedAttempt：
+    // 统一视图应按 attemptId 把它归到 linkedCoursewareUuid，而不是按过期引用丢弃。
+    db.prepare(
+      'INSERT OR REPLACE INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(linkedCoursewareId, linkedCoursewareUuid, '关联课件', 'html', 'index.html', now);
+    db.prepare(
+      'INSERT OR REPLACE INTO courseware_attempt (id, courseware_id, student_id, started_at, status) VALUES (?, ?, ?, ?, ?)',
+    ).run(linkedAttempt, linkedCoursewareId, stuA, now, 'completed');
+    db.prepare(
+      'INSERT OR REPLACE INTO learning_surfaces (id, lesson_id, kind, owner_id, content_ref_json, deleted_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(
+      `surf-linked-${branch}`,
+      'lesson-sv',
+      'whiteboard_element',
+      'owner-linked',
+      JSON.stringify({ rendererId: 'html_courseware', source: { kind: 'courseware', id: staleUuid } }),
+      null,
+      now,
+      now,
+    );
+    db.prepare(
+      `INSERT OR REPLACE INTO learning_surface_attempts
+         (id, lesson_id, surface_id, student_id, attempt_no, renderer_id, status, score, max_score, completion,
+          courseware_attempt_id, is_preview, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      linkedSurfaceAttempt,
+      'lesson-sv',
+      `surf-linked-${branch}`,
+      stuA,
+      1,
+      'html_courseware',
+      'graded',
+      88,
+      100,
+      1,
+      linkedAttempt,
+      0,
+      now,
+      now + 30,
+    );
   });
 
   afterAll(() => {
     const db = kernelContainer.db;
-    db.prepare('DELETE FROM learning_surface_attempts WHERE id IN (?, ?)').run(surfaceAttemptA, surfaceAttemptB);
-    db.prepare('DELETE FROM learning_surfaces WHERE id = ?').run(surfaceId);
-    for (const id of [attemptA, attemptB]) {
-      db.prepare('DELETE FROM submission_result WHERE attempt_id = ?').run(id);
-      db.prepare('DELETE FROM courseware_attempt WHERE id = ?').run(id);
-    }
-    db.prepare('DELETE FROM courseware WHERE id = ?').run(coursewareId);
+    db.prepare('DELETE FROM learning_surface_attempts WHERE id IN (?, ?, ?)').run(
+      surfaceAttemptA,
+      surfaceAttemptB,
+      linkedSurfaceAttempt,
+    );
+    db.prepare('DELETE FROM learning_surfaces WHERE id IN (?, ?)').run(surfaceId, `surf-linked-${branch}`);
+    db.prepare('DELETE FROM courseware_attempt WHERE id = ?').run(linkedAttempt);
+    db.prepare('DELETE FROM courseware WHERE id IN (?, ?)').run(coursewareId, linkedCoursewareId);
     db.prepare('DELETE FROM class_students WHERE class_id IN (?, ?)').run(classId, otherClassId);
     db.prepare('DELETE FROM students WHERE id IN (?, ?, ?)').run(stuA, stuB, stuOut);
     db.prepare('DELETE FROM classes WHERE id IN (?, ?)').run(classId, otherClassId);
@@ -167,14 +216,26 @@ describe('unified courseware score view (Issue IKYP8P)', () => {
     expect(rowB?.hasSurfaceAttempt).toBe(true);
   });
 
+  it('显式 attemptId 关联优先于过期的 Surface 内容引用', () => {
+    const rows = buildCoursewareScoreView(kernelContainer.db, {
+      classId,
+      coursewareUuid: linkedCoursewareUuid,
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].studentId).toBe(stuA);
+    expect(rows[0].score).toBe(88);
+    expect(rows[0].source).toBe('learning-surface');
+    expect(rows[0].hasSurfaceAttempt).toBe(true);
+  });
+
   it('班级过滤生效：外班学生不出现', () => {
-    const rows = buildCoursewareScoreView(kernelContainer.db, { classId });
+    const rows = buildCoursewareScoreView(kernelContainer.db, { classId, coursewareUuid });
     expect(rows.some((row) => row.studentId === stuOut)).toBe(false);
     expect(rows.map((row) => row.studentId).sort()).toEqual([stuA, stuB].sort());
   });
 
   it('按 studentId 过滤', () => {
-    const rows = buildCoursewareScoreView(kernelContainer.db, { classId, studentId: stuA });
+    const rows = buildCoursewareScoreView(kernelContainer.db, { classId, coursewareUuid, studentId: stuA });
     expect(rows).toHaveLength(1);
     expect(rows[0].studentId).toBe(stuA);
   });

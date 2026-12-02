@@ -360,6 +360,8 @@ export function registerLearningSurfaceRoutes(ctx: ServerContext): void {
           autoScore: body.autoScore == null ? null : Number(body.autoScore),
           maxScore: body.maxScore == null ? null : Number(body.maxScore),
           completion: body.completion == null ? null : Number(body.completion),
+          coursewareAttemptId:
+            typeof body.coursewareAttemptId === 'string' && body.coursewareAttemptId ? body.coursewareAttemptId : null,
           payload: 'payload' in body ? body.payload : undefined,
         });
         if (!result.ok) return res.status(result.status).json({ success: false, error: result.error });

@@ -27,25 +27,25 @@
 
 `server/routes/courseware.ts` 中 `registerCoursewareRoutes` 注册的全部端点（按注册顺序）：
 
-| 方法   | 路径                                           | 角色           | 用途                                      |
-| ------ | ---------------------------------------------- | -------------- | ----------------------------------------- |
-| POST   | `/api/courseware/upload`                       | 教师/管理员    | 上传课件（base64）→ 落 VFS                |
-| POST   | `/api/courseware/confirm`                      | 教师/管理员    | 上传后登记 `courseware` 行                |
-| GET    | `/api/courseware`                              | 任意登录       | 课件列表（**无 `/list` 后缀**）           |
-| DELETE | `/api/courseware/:id`                          | 教师/管理员    | 删除课件（**不是 POST**）                 |
-| POST   | `/api/courseware/attempts/:attemptId/log`      | 学生/教师      | 学生答题过程事件流                        |
-| POST   | `/api/courseware/attempts/:attemptId/submit`   | 学生/教师      | 学生最终提交分数                          |
-| POST   | `/api/courseware/attempts/:attemptId/adopt`    | 任意登录       | 把无主 attempt 认领到当前学生名下         |
-| GET    | `/api/courseware/attempts`                     | 任意登录       | 成绩榜（分页信封 + 角色脱敏，见 §4）      |
-| GET    | `/api/courseware/scores/view`                  | 教师/管理员    | 课件成绩统一只读视图（attempt + Surface） |
-| GET    | `/api/courseware/attempts/:attemptId/raw`      | 本人/教师      | 拉取 attempt 的原始事件流                 |
-| GET    | `/api/courseware/attempts/:attemptId/progress` | 本人/教师      | 拉取 attempt 当前成绩快照                 |
-| POST   | `/api/courseware/attempts/mark-absent`         | 教师/管理员    | 教师标记缺考                              |
-| POST   | `/api/courseware/attempts/:attemptId/promote`  | 教师/管理员    | 把成绩写入作业/进度                       |
-| POST   | `/api/courseware/attempts/auto-record`         | 教师/管理员    | 按规则批量补录成绩                        |
-| GET    | `/api/courseware/:id/access-token`             | 任意登录       | 铸造绑定 attempt/user 的短时访问令牌      |
-| POST   | `/api/courseware/inline`                       | 任意登录       | 手写 HTML 课件落库（按内容 sha256 幂等）  |
-| GET    | `/api/courseware/:id`                          | 持 `?ct=` 令牌 | 单课件详情（VFS 节点 → HTML）             |
+| 方法   | 路径                                           | 角色                   | 用途                                      |
+| ------ | ---------------------------------------------- | ---------------------- | ----------------------------------------- |
+| POST   | `/api/courseware/upload`                       | 教师/管理员            | 上传课件（base64）→ 落 VFS                |
+| POST   | `/api/courseware/confirm`                      | 教师/管理员            | 上传后登记 `courseware` 行                |
+| GET    | `/api/courseware`                              | 任意登录               | 课件列表（**无 `/list` 后缀**）           |
+| DELETE | `/api/courseware/:id`                          | 教师/管理员            | 删除课件（**不是 POST**）                 |
+| POST   | `/api/courseware/attempts/:attemptId/log`      | 学生/教师              | 学生答题过程事件流                        |
+| POST   | `/api/courseware/attempts/:attemptId/submit`   | 学生/教师              | 学生最终提交分数                          |
+| POST   | `/api/courseware/attempts/:attemptId/adopt`    | 任意登录               | 把无主 attempt 认领到当前学生名下         |
+| GET    | `/api/courseware/attempts`                     | 任意登录               | 成绩榜（分页信封 + 角色脱敏，见 §4）      |
+| GET    | `/api/courseware/scores/view`                  | 任意登录（学生仅本人） | 课件成绩统一只读视图（attempt + Surface） |
+| GET    | `/api/courseware/attempts/:attemptId/raw`      | 本人/教师              | 拉取 attempt 的原始事件流                 |
+| GET    | `/api/courseware/attempts/:attemptId/progress` | 本人/教师              | 拉取 attempt 当前成绩快照                 |
+| POST   | `/api/courseware/attempts/mark-absent`         | 教师/管理员            | 教师标记缺考                              |
+| POST   | `/api/courseware/attempts/:attemptId/promote`  | 教师/管理员            | 把成绩写入作业/进度                       |
+| POST   | `/api/courseware/attempts/auto-record`         | 教师/管理员            | 按规则批量补录成绩                        |
+| GET    | `/api/courseware/:id/access-token`             | 任意登录               | 铸造绑定 attempt/user 的短时访问令牌      |
+| POST   | `/api/courseware/inline`                       | 任意登录               | 手写 HTML 课件落库（按内容 sha256 幂等）  |
+| GET    | `/api/courseware/:id`                          | 持 `?ct=` 令牌         | 单课件详情（VFS 节点 → HTML）             |
 
 > **路由顺序陷阱**：`/api/courseware/attempts/:attemptId/promote` 等 `:attemptId` 形态的路由与 `/api/courseware/attempts/mark-absent`、`/api/courseware/attempts/auto-record` 这类**字面量**路径共存时，Express 按注册顺序匹配。新增 `/api/courseware/attempts/<字面量>` 端点时必须注册在 `attempts/:attemptId/*` 之前，否则会被当作 attemptId 吞掉。
 >
@@ -272,11 +272,11 @@ LIMIT ? OFFSET ?;   -- pageSize='all' 时 LIMIT 传 -1
 
 ## 4.1 `GET /api/courseware/scores/view` — 统一成绩视图
 
-**角色**：教师/管理员（`requireScopedAuth('class-staff')`）。教师必须传 `classId` 并经 `authorizeClass` 校验；管理员可跨班查询。
+**角色**：任意登录（`requireScopedAuth('authenticated')`）。学生沿用 `/attempts` 的口径，只能读到自己的成绩行（浮层也读同一视图）；教师必须传 `classId` 并经 `authorizeClass` 校验；管理员可跨班查询。
 
-**Query**：`coursewareUuid?` / `lessonId?` / `classId?` / `studentId?`。
+**Query**：`coursewareUuid?` / `lessonId?` / `classId?` / `studentId?` / `page?` / `pageSize?`（`pageSize=all` 返回全量）。
 
-**响应**：`{ success: true, data: UnifiedCoursewareScoreRow[] }`。每行以 `(coursewareUuid, studentId)` 合并 `courseware_attempt` 与 `learning_surface_attempts`：
+**响应**：`{ success: true, data: UnifiedCoursewareScoreRow[], total, page, pageSize }`。每行以 `(coursewareUuid, studentId)` 合并 `courseware_attempt` 与 `learning_surface_attempts`：
 
 - `source: 'learning-surface' | 'courseware-attempt'` 表示当前采用的主数据源；
 - Surface 有分时以 Surface 为准；Surface 无分时保留旧链路分数；

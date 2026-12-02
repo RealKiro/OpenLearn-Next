@@ -166,6 +166,102 @@ describe('Security Scope: Courseware Attempts & Cross-Class Authorization (Issue
     }
   });
 
+  describe('统一成绩视图的访问范围 (GET /api/courseware/scores/view)', () => {
+    const viewUrl = () => `${baseUrl}/api/courseware/scores/view?coursewareUuid=${encodeURIComponent(cwUuid)}`;
+    type ScoreRow = { studentId: string; score: number | null };
+    type ScoreViewBody = { data: ScoreRow[]; total: number; page: number; pageSize: number };
+
+    it('学生只能看到自己的成绩行', async () => {
+      const res = await fetch(viewUrl(), { headers: cookieStudentA1 });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as ScoreViewBody;
+      expect(body.data.some((item) => item.studentId === studentA1Id)).toBe(true);
+      expect(body.data.some((item) => item.studentId === studentB1Id)).toBe(false);
+
+      const otherRes = await fetch(viewUrl(), { headers: cookieStudentB1 });
+      expect(otherRes.status).toBe(200);
+      const otherBody = (await otherRes.json()) as ScoreViewBody;
+      expect(otherBody.data.some((item) => item.studentId === studentA1Id)).toBe(false);
+    });
+
+    it('教师未提供 classId 返回 400，管理员可跨班', async () => {
+      const teacherRes = await fetch(viewUrl(), { headers: cookieTeacherA });
+      expect(teacherRes.status).toBe(400);
+
+      const adminRes = await fetch(viewUrl(), { headers: cookieAdmin });
+      expect(adminRes.status).toBe(200);
+      const body = (await adminRes.json()) as ScoreViewBody;
+      expect(body.data.some((item) => item.studentId === studentB1Id)).toBe(true);
+    });
+
+    it('支持 page/pageSize 分页信封', async () => {
+      const res = await fetch(`${viewUrl()}&page=1&pageSize=1`, { headers: cookieAdmin });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as ScoreViewBody;
+      expect(body.data).toHaveLength(1);
+      expect(body.total).toBeGreaterThanOrEqual(2);
+      expect(body.page).toBe(1);
+      expect(body.pageSize).toBe(1);
+    });
+
+    it('关联的 Surface 分数覆盖旧 progress 快照', async () => {
+      const db = kernelContainer.db;
+      const now = Date.now();
+      const surfaceId = `surf-progress-${now}`;
+      const surfaceAttemptId = `lsa-progress-${now}`;
+      db.prepare(
+        'INSERT INTO learning_surfaces (id, lesson_id, kind, owner_id, content_ref_json, deleted_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run(
+        surfaceId,
+        lessonAId,
+        'whiteboard_element',
+        'owner-progress',
+        JSON.stringify({ rendererId: 'html_courseware', source: { kind: 'courseware', id: cwUuid } }),
+        null,
+        now,
+        now,
+      );
+      db.prepare(
+        `INSERT INTO learning_surface_attempts
+           (id, lesson_id, surface_id, student_id, attempt_no, renderer_id, status,
+            auto_score, score, max_score, completion, state_json, courseware_attempt_id,
+            is_preview, submitted_at, graded_at, graded_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        surfaceAttemptId,
+        lessonAId,
+        surfaceId,
+        studentA1Id,
+        1,
+        'html_courseware',
+        'submitted',
+        99,
+        null,
+        100,
+        1,
+        '{"q1":"B"}',
+        attemptA1,
+        0,
+        now,
+        null,
+        null,
+        now,
+        now,
+      );
+      try {
+        const res = await fetch(`${baseUrl}/api/courseware/attempts/${attemptA1}/progress`, {
+          headers: cookieStudentA1,
+        });
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as { progress: { score: number | null } | null };
+        expect(body.progress?.score).toBe(99);
+      } finally {
+        db.prepare('DELETE FROM learning_surface_attempts WHERE id = ?').run(surfaceAttemptId);
+        db.prepare('DELETE FROM learning_surfaces WHERE id = ?').run(surfaceId);
+      }
+    });
+  });
+
   describe('1. 课件作答记录列表隔离 (GET /api/courseware/attempts)', () => {
     it('教师 A 只能看到管辖班级学生 A1 和自测记录，无法看到班级 B 学生 B1', async () => {
       const res = await fetch(`${baseUrl}/api/courseware/attempts?coursewareUuid=${encodeURIComponent(cwUuid)}`, {

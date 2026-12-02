@@ -231,55 +231,64 @@ export function CoursewareHost({
         const score = pickNumber(payload.score ?? payload.grade);
         const total = pickNumber(payload.total ?? payload.fullScore);
         onEventRef.current?.({ type: 'submit', completion, score, total, attemptId });
-        whiteboardEventSlot.ingest({
-          source: 'iframe.postMessage',
-          type: 'courseware.submitted',
-          lessonId,
-          elementId: shapeId,
-          coursewareUuid: uuid,
-          attemptId,
-          payload: {
-            score,
-            total,
-            completion,
-            comment: typeof payload.comment === 'string' ? payload.comment : undefined,
+        whiteboardEventSlot.ingest(
+          {
+            source: 'iframe.postMessage',
+            type: 'courseware.submitted',
+            lessonId,
+            elementId: shapeId,
+            coursewareUuid: uuid,
+            attemptId,
+            payload: {
+              score,
+              total,
+              completion,
+              comment: typeof payload.comment === 'string' ? payload.comment : undefined,
+            },
+            raw: msg,
           },
-          raw: msg,
-        });
+          { skipBusSync: true },
+        );
       } else if (msg.type === 'LMS_SAVE_PROGRESS') {
         const payload = (msg.payload ?? {}) as Record<string, unknown>;
         const attemptId = typeof msg.attempt_id === 'string' ? msg.attempt_id : undefined;
         const completion = pickNumber(payload.completion ?? payload.progress);
         const score = pickNumber(payload.score);
         onEventRef.current?.({ type: 'progress', completion, score, attemptId });
-        whiteboardEventSlot.ingest({
-          source: 'iframe.postMessage',
-          type: 'courseware.progress_saved',
-          lessonId,
-          elementId: shapeId,
-          coursewareUuid: uuid,
-          attemptId,
-          payload: {
-            score,
-            completion,
+        whiteboardEventSlot.ingest(
+          {
+            source: 'iframe.postMessage',
+            type: 'courseware.progress_saved',
+            lessonId,
+            elementId: shapeId,
+            coursewareUuid: uuid,
+            attemptId,
+            payload: {
+              score,
+              completion,
+            },
+            raw: msg,
           },
-          raw: msg,
-        });
+          { skipBusSync: true },
+        );
       } else if (msg.type === 'LMS_FINISH') {
         const payload = (msg.payload ?? {}) as Record<string, unknown>;
         const attemptId = typeof msg.attempt_id === 'string' ? msg.attempt_id : undefined;
         const completion = pickNumber(payload.completion ?? payload.progress);
         onEventRef.current?.({ type: 'finish', completion, attemptId });
-        whiteboardEventSlot.ingest({
-          source: 'iframe.postMessage',
-          type: 'courseware.finished',
-          lessonId,
-          elementId: shapeId,
-          coursewareUuid: uuid,
-          attemptId,
-          payload: {},
-          raw: msg,
-        });
+        whiteboardEventSlot.ingest(
+          {
+            source: 'iframe.postMessage',
+            type: 'courseware.finished',
+            lessonId,
+            elementId: shapeId,
+            coursewareUuid: uuid,
+            attemptId,
+            payload: {},
+            raw: msg,
+          },
+          { skipBusSync: true },
+        );
       } else if (msg.type === 'courseware:score' || msg.type === 'openlearn-cw-sdk:score') {
         // v2_plugins/courseware-hub SDK 协议
         const payload = (msg.payload ?? msg) as Record<string, unknown>;

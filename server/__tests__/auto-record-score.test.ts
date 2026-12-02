@@ -278,6 +278,52 @@ describe('promoteAttemptToGrade', () => {
     expect(submissionRow('分数乐园', 's1').score).toBe(92);
   });
 
+  it('关联的 Surface 分数覆盖旧链路（P3 单一数据源）', () => {
+    seedStudent('s1', '学生一');
+    // 旧链路没有 submission_result：历史上这里会因为「无分数」拒绝录入。
+    seedAttempt({ attemptId: 'att_surface_link', studentId: 's1', score: null });
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS learning_surface_attempts (
+        id TEXT PRIMARY KEY, lesson_id TEXT, surface_id TEXT, student_id TEXT,
+        attempt_no INTEGER, renderer_id TEXT, status TEXT,
+        auto_score REAL, score REAL, completion REAL, state_json TEXT,
+        courseware_attempt_id TEXT, is_preview INTEGER DEFAULT 0,
+        submitted_at INTEGER, graded_at INTEGER, graded_by TEXT,
+        created_at INTEGER, updated_at INTEGER
+      );
+    `);
+    db.prepare(
+      `INSERT INTO learning_surface_attempts
+         (id, lesson_id, surface_id, student_id, attempt_no, renderer_id, status,
+          auto_score, score, completion, state_json, courseware_attempt_id, is_preview, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      'lsa-surface-link',
+      LESSON,
+      'surf-link',
+      's1',
+      1,
+      'html_courseware',
+      'submitted',
+      88,
+      null,
+      0.8,
+      '{"q1":"B"}',
+      'att_surface_link',
+      0,
+      Date.now(),
+      Date.now(),
+    );
+
+    const result = promoteAttemptToGrade(asSqlite(db), 'att_surface_link', {
+      lessonId: LESSON,
+      classId: CLASS_ID,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.score).toBe(88);
+    expect(submissionRow('分数乐园', 's1').score).toBe(88);
+  });
+
   it('访客/教师预览记录不记入学生成绩', () => {
     seedAttempt({ attemptId: 'att_guest', studentId: 'guest', score: 100 });
     const result = promoteAttemptToGrade(db as any, 'att_guest', { lessonId: LESSON, classId: CLASS_ID });

@@ -3,43 +3,52 @@ import { listFromEnvelope } from '../../utils/listEnvelope.js';
 import { useAppStore } from '../../store/appStore';
 import { getSocketInstance } from '../../services/socket-service';
 
-interface CoursewareAttempt {
-  attemptId: string;
+/** 与 `GET /api/courseware/scores/view` 的 UnifiedCoursewareScoreRow 对齐。 */
+export interface CoursewareScoreRow {
+  coursewareUuid: string;
+  coursewareName: string;
   studentId: string;
   studentName: string;
+  lessonId: string | null;
   score: number | null;
   completion: number | null;
-  started_at: number;
-  finished_at: number | null;
+  maxScore: number | null;
   status: string;
+  source: 'learning-surface' | 'courseware-attempt';
+  hasSurfaceAttempt: boolean;
+  updatedAt: number;
 }
 
 const PLACEHOLDER_STUDENT_IDS = new Set(['guest', 'teacher', 'teacher_preview']);
+const SUBMITTED_STATUSES = new Set(['completed', 'submitted', 'finished', 'graded']);
+const REFRESH_INTERVAL_MS = 5000;
+/** 浮层一次渲染的榜单行数：名次仍按全量数据算，只分批展示以控住 DOM 规模。 */
+const PAGE_ROWS = 50;
 
 /** 名次：按分数降序，同分并列（88/88/70 → 1/1/3）；未评分不参与排名。 */
-export function computeAttemptRanks(attempts: CoursewareAttempt[]): Map<string, number> {
-  const scored = attempts
-    .filter((a) => typeof a.score === 'number')
+export function computeAttemptRanks(rows: CoursewareScoreRow[]): Map<string, number> {
+  const scored = rows
+    .filter((row) => typeof row.score === 'number')
     .slice()
     .sort((a, b) => (b.score as number) - (a.score as number));
   const ranks = new Map<string, number>();
   let rank = 0;
   let prevScore: number | null = null;
-  scored.forEach((attempt, index) => {
-    const score = attempt.score as number;
+  scored.forEach((row, index) => {
+    const score = row.score as number;
     if (prevScore === null || score < prevScore) {
       rank = index + 1;
       prevScore = score;
     }
-    ranks.set(attempt.attemptId, rank);
+    ranks.set(row.studentId, rank);
   });
   return ranks;
 }
 
-export function sortAttemptsByRank(attempts: CoursewareAttempt[], ranks: Map<string, number>): CoursewareAttempt[] {
-  return attempts.slice().sort((a, b) => {
-    const ra = ranks.get(a.attemptId) ?? Number.MAX_SAFE_INTEGER;
-    const rb = ranks.get(b.attemptId) ?? Number.MAX_SAFE_INTEGER;
+export function sortAttemptsByRank(rows: CoursewareScoreRow[], ranks: Map<string, number>): CoursewareScoreRow[] {
+  return rows.slice().sort((a, b) => {
+    const ra = ranks.get(a.studentId) ?? Number.MAX_SAFE_INTEGER;
+    const rb = ranks.get(b.studentId) ?? Number.MAX_SAFE_INTEGER;
     if (ra !== rb) return ra - rb;
     return (a.studentName || a.studentId).localeCompare(b.studentName || b.studentId, 'zh-Hans-CN');
   });
@@ -48,8 +57,12 @@ export function sortAttemptsByRank(attempts: CoursewareAttempt[], ranks: Map<str
 /**
  * 白板课件 / 学习面的实时成绩浮层。
  *
- * 从已删除的 `HtmlAppletFrame` 迁出：只负责拉取某个课件的 attempts 并展示榜单，
+ * 从已删除的 `HtmlAppletFrame` 迁出：只负责拉取某个课件的成绩并展示榜单，
  * 沙箱与内容渲染由 `CoursewareHost` / `LearningSurfaceHost` 承担。
+ *
+ * 数据源是 courseware_attempt + learning_surface_attempts 的**统一只读视图**：
+ * Surface 有分时以 Surface 为准，旧链路成绩作为回退。Surface attempt 尚无独立
+ * socket 事件，故面板展开时额外做低频轮询兜底。
  */
 export function CoursewareScoresOverlay({
   coursewareUuid,
@@ -60,46 +73,46 @@ export function CoursewareScoresOverlay({
   myStudentId?: string | null;
 }) {
   const session = useAppStore((s) => s.session);
-  const [attempts, setAttempts] = useState<CoursewareAttempt[]>([]);
+  const [rows, setRows] = useState<CoursewareScoreRow[]>([]);
   const [showScores, setShowScores] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(PAGE_ROWS);
 
   useEffect(() => {
+    if (!coursewareUuid) return;
     let cancelled = false;
-    const fetchAttempts = () => {
-      fetch(`/api/courseware/attempts?coursewareUuid=${encodeURIComponent(coursewareUuid)}&pageSize=all`)
+    const fetchScores = () => {
+      fetch(`/api/courseware/scores/view?coursewareUuid=${encodeURIComponent(coursewareUuid)}&pageSize=all`)
         .then((r) => (r.ok ? r.json() : { data: [] }))
         .then((body: unknown) => {
-          if (!cancelled) setAttempts(listFromEnvelope<CoursewareAttempt>(body));
+          if (cancelled) return;
+          setRows(listFromEnvelope<CoursewareScoreRow>(body));
+          setVisibleCount(PAGE_ROWS);
         })
         .catch(() => {});
     };
 
-    fetchAttempts();
+    fetchScores();
 
     let socket: ReturnType<typeof getSocketInstance> | null = null;
-    let timer: ReturnType<typeof setInterval> | null = null;
-    const onUpdate = () => fetchAttempts();
-
     try {
       socket = getSocketInstance();
-      socket.on('courseware-attempt-updated', onUpdate);
+      socket?.on('courseware-attempt-updated', fetchScores);
     } catch {
-      timer = setInterval(fetchAttempts, 5000);
+      // socket 不可用时由轮询兜底
     }
+    const timer = showScores ? setInterval(fetchScores, REFRESH_INTERVAL_MS) : null;
 
     return () => {
       cancelled = true;
-      if (socket) socket.off('courseware-attempt-updated', onUpdate);
+      if (socket) socket.off('courseware-attempt-updated', fetchScores);
       if (timer) clearInterval(timer);
     };
-  }, [coursewareUuid]);
+  }, [coursewareUuid, showScores]);
 
-  const submittedAttempts = attempts.filter((a) => a.finished_at !== null && a.finished_at !== undefined);
-  const scoredAttempts = submittedAttempts.filter((a) => a.score !== null && a.score !== undefined);
+  const submittedRows = rows.filter((row) => SUBMITTED_STATUSES.has(row.status));
+  const scoredRows = submittedRows.filter((row) => typeof row.score === 'number');
   const avgScore =
-    scoredAttempts.length > 0
-      ? scoredAttempts.reduce((sum, a) => sum + (a.score || 0), 0) / scoredAttempts.length
-      : null;
+    scoredRows.length > 0 ? scoredRows.reduce((sum, row) => sum + (row.score || 0), 0) / scoredRows.length : null;
   const passScore = 60;
 
   const myStudentId =
@@ -108,16 +121,16 @@ export function CoursewareScoresOverlay({
       : session?.role === 'student'
         ? session.studentId || session.userId || null
         : null;
-  const ranks = computeAttemptRanks(attempts);
-  const leaderboardAttempts = submittedAttempts.filter(
-    (a) => !PLACEHOLDER_STUDENT_IDS.has(a.studentId) || a.studentId === myStudentId,
+  const ranks = computeAttemptRanks(rows);
+  const leaderboardRows = submittedRows.filter(
+    (row) => !PLACEHOLDER_STUDENT_IDS.has(row.studentId) || row.studentId === myStudentId,
   );
-  const orderedAttempts = sortAttemptsByRank(leaderboardAttempts, ranks);
-  const myAttempt = myStudentId ? (leaderboardAttempts.find((a) => a.studentId === myStudentId) ?? null) : null;
-  const myRank = myAttempt ? (ranks.get(myAttempt.attemptId) ?? null) : null;
+  const orderedRows = sortAttemptsByRank(leaderboardRows, ranks);
+  const myAttempt = myStudentId ? (leaderboardRows.find((row) => row.studentId === myStudentId) ?? null) : null;
+  const myRank = myStudentId ? (ranks.get(myStudentId) ?? null) : null;
   const rankedCount = ranks.size;
 
-  if (attempts.length === 0) return null;
+  if (rows.length === 0) return null;
 
   return (
     <>
@@ -127,7 +140,7 @@ export function CoursewareScoresOverlay({
         data-testid="courseware-scores-toggle"
         className="absolute top-2 right-2 z-[60] px-3 py-1.5 bg-white/95 backdrop-blur-sm rounded-lg shadow-lg border border-gray-200 text-xs font-medium text-gray-700 hover:bg-white transition-colors"
       >
-        {showScores ? '隐藏成绩' : `查看成绩 (${orderedAttempts.length})`}
+        {showScores ? '隐藏成绩' : `查看成绩 (${orderedRows.length})`}
       </button>
 
       {showScores && (
@@ -137,7 +150,7 @@ export function CoursewareScoresOverlay({
         >
           <div className="text-xs text-gray-400 mb-2 flex items-center justify-between">
             <span>
-              {orderedAttempts.length} 人已提交
+              {orderedRows.length} 人已提交
               {avgScore !== null && ` · 均分 ${avgScore.toFixed(1)}`}
             </span>
           </div>
@@ -155,26 +168,26 @@ export function CoursewareScoresOverlay({
             </div>
           )}
 
-          {orderedAttempts.length === 0 ? (
+          {orderedRows.length === 0 ? (
             <div className="text-xs text-gray-400 text-center py-4">暂无提交</div>
           ) : (
             <div className="space-y-1.5">
-              {orderedAttempts.map((a) => {
-                const scoreNum = typeof a.score === 'number' ? a.score : null;
-                const completionPct = typeof a.completion === 'number' ? Math.round(a.completion * 100) : null;
-                const rank = ranks.get(a.attemptId);
-                const isSelf = !!myStudentId && a.studentId === myStudentId;
+              {orderedRows.slice(0, visibleCount).map((row) => {
+                const scoreNum = typeof row.score === 'number' ? row.score : null;
+                const completionPct = typeof row.completion === 'number' ? Math.round(row.completion * 100) : null;
+                const rank = ranks.get(row.studentId);
+                const isSelf = !!myStudentId && row.studentId === myStudentId;
                 return (
                   <div
-                    key={a.attemptId}
+                    key={row.studentId}
                     className={`flex items-center justify-between gap-2 text-xs rounded-md px-1.5 py-1 ${
                       isSelf ? 'bg-blue-50 ring-1 ring-blue-200' : ''
                     }`}
-                    data-testid={`courseware-attempt-row-${a.attemptId}`}
+                    data-testid={`courseware-attempt-row-${row.studentId}`}
                   >
                     <span className="w-4 shrink-0 text-right font-mono text-gray-400">{rank ?? '-'}</span>
                     <span className="font-medium text-gray-700 truncate flex-1">
-                      {a.studentName || a.studentId}
+                      {row.studentName || row.studentId}
                       {isSelf && <span className="ml-1 font-normal text-blue-600">（我）</span>}
                     </span>
                     <span
@@ -190,6 +203,16 @@ export function CoursewareScoresOverlay({
                   </div>
                 );
               })}
+              {orderedRows.length > visibleCount && (
+                <button
+                  type="button"
+                  data-testid="courseware-scores-load-more"
+                  onClick={() => setVisibleCount((count) => count + PAGE_ROWS)}
+                  className="w-full py-1 text-xs text-primary-theme hover:underline"
+                >
+                  加载更多（剩余 {orderedRows.length - visibleCount} 人）
+                </button>
+              )}
             </div>
           )}
         </div>

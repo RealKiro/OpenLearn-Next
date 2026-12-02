@@ -78,6 +78,51 @@ interface AttemptRow {
   courseware_uuid: string | null;
 }
 
+/**
+ * Surface 侧成绩覆盖（P3 单一数据源）。
+ *
+ * 迁移 085 起 `learning_surface_attempts.courseware_attempt_id` 显式关联同一作答。
+ * 只要该 Surface attempt 有分数/完成度，就以它为准——gradebook 不再依赖旧链路的
+ * submission_result 是否落库；没有关联或没有分数时回退旧链路，保持历史数据可用。
+ */
+function loadSurfaceScoreOverride(
+  db: SqliteLike,
+  coursewareAttemptId: string,
+): Pick<AttemptRow, 'score' | 'completion' | 'status' | 'extra_json' | 'comment'> | null {
+  try {
+    const row = db
+      .prepare(
+        `SELECT status, score, auto_score, completion, state_json
+           FROM learning_surface_attempts
+          WHERE courseware_attempt_id = ? AND is_preview = 0
+          ORDER BY updated_at DESC
+          LIMIT 1`,
+      )
+      .get(coursewareAttemptId) as
+      | {
+          status: string;
+          score: number | null;
+          auto_score: number | null;
+          completion: number | null;
+          state_json: string | null;
+        }
+      | undefined;
+    if (!row) return null;
+    const score = row.score ?? row.auto_score;
+    if (score === null && row.completion === null) return null;
+    return {
+      score,
+      completion: row.completion,
+      status: row.status === 'graded' ? 'completed' : row.status,
+      extra_json: row.state_json,
+      comment: null,
+    };
+  } catch {
+    // 测试库 / 未迁移库没有该表时静默回退旧链路
+    return null;
+  }
+}
+
 function loadAttempt(db: SqliteLike, attemptId: string): AttemptRow | null {
   try {
     const row = db
@@ -91,7 +136,9 @@ function loadAttempt(db: SqliteLike, attemptId: string): AttemptRow | null {
          WHERE a.id = ?`,
       )
       .get(attemptId) as AttemptRow | undefined;
-    return row ?? null;
+    if (!row) return null;
+    const override = loadSurfaceScoreOverride(db, attemptId);
+    return override ? { ...row, ...override } : row;
   } catch (e) {
     return null;
   }

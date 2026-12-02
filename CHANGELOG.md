@@ -69,7 +69,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixes
 
-- **互动课件数据采集对齐白板与学案**：学案教师预览弹窗现在把 `preview` 透传到首页块与活动绑定的 LearningSurface，`learning_surface_attempts.is_preview` 与白板一致写 1，不再污染学生统计与统一成绩视图。课件 `LMS.submit` / `LMS.finish` 上报的完成度贯穿 `CoursewareHost → HtmlCoursewareRenderer → useLearningSurfaceAttempt → /api/learning-surface-attempts/:id/submit` 写入 attempt（0~1 校验，缺省仍为 1），不再被提交动作强制改成 100%。
+- **课件数据采集 P2/P3（双链路收敛）**：`learning_surface_attempts` 新增 `courseware_attempt_id`（迁移 085），课件提交时把 LMS Bridge 的 attemptId 一并写入；统一成绩视图、`/progress` 快照、`promote` / `auto-record` 成绩册写入改为以 Surface 分数为准，旧 `courseware_attempt` / `submission_result` 退为兼容镜像与回退。统一成绩端点支持 `page` / `pageSize` 分页信封，实时浮层改为分批渲染并支持「加载更多」；课件局部事件槽不再重复向前端 EventBus 发布 `courseware.submitted`（由全局 bridge 唯一发布）。剩余：逐事件流水仍由旧 `submission_raw` 承载，Surface 侧只存状态快照。
+- **互动课件数据采集对齐白板与学案（P1）**：学案未迁移的 `interactive_courseware` 首页块（无 `surface_id`）改为用 `CoursewareHost` 兜底并附成绩浮层，不再掉进通用对象渲染而丢失课件；实时成绩浮层改读 `GET /api/courseware/scores/view` 统一视图，Surface 有分时以 Surface 为准，该端点同时对学生开放但只返回本人成绩行。Surface attempt 暂无独立 socket 事件，浮层展开时增加 5 秒轮询兜底。
+- **互动课件数据采集对齐白板与学案（P0）**：学案教师预览弹窗现在把 `preview` 透传到首页块与活动绑定的 LearningSurface，`learning_surface_attempts.is_preview` 与白板一致写 1，不再污染学生统计与统一成绩视图。课件 `LMS.submit` / `LMS.finish` 上报的完成度贯穿 `CoursewareHost → HtmlCoursewareRenderer → useLearningSurfaceAttempt → /api/learning-surface-attempts/:id/submit` 写入 attempt（0~1 校验，缺省仍为 1），不再被提交动作强制改成 100%。
 
 - **白板文字对象的新增 / 移动 / 删除变得可预期且可恢复（Issue IKZ57Y）**：
   - **新增**：文本工具点击画布不再落一个内容写死为 `Click to edit...` 的僵尸对象，而是当场打开内联编辑器（原生 `<textarea>`，支持中文 IME、`Enter` 提交 / `Shift+Enter` 换行 / `Esc` 取消），工具同时切回选择态 —— 一次手势只产生一个对象，连点两下不会多建空对象；空内容提交直接丢弃，不落库。提交时客户端自带元素 id 并立即选中，落库往返期间也有明确反馈。

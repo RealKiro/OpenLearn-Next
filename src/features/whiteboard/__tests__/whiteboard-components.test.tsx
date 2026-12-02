@@ -6,6 +6,7 @@ import { WhiteboardDialog } from '../components/WhiteboardDialog';
 import { RollCallWrapper } from '../widgets/RollCallWrapper';
 import { wrapSrcDocWithBridge } from '../utils/bridgeUtils';
 import { CoursewareHost } from '../../courseware/CoursewareHost';
+import { frontendEventBus } from '../../../services/event-bus';
 import { WidgetTitleBar } from '../widgets/WidgetTitleBar';
 
 afterEach(() => {
@@ -226,6 +227,31 @@ describe('Whiteboard Extracted Components & Utilities', () => {
       expect(iframe?.getAttribute('credentialless')).toBe('true');
       expect(iframe?.getAttribute('sandbox')).toContain('allow-scripts');
       expect(iframe?.getAttribute('referrerpolicy')).toBe('no-referrer');
+    });
+
+    it('LMS_SUBMIT 的局部事件槽写入不重复发布到 EventBus', () => {
+      const publishSpy = vi.spyOn(frontendEventBus, 'publish');
+      const { container } = render(
+        <CoursewareHost
+          source={{ coursewareUuid: 'cw-dedupe', title: '去重课件' }}
+          lessonId="lesson-1"
+          elementId="el-dedupe"
+          lazy={false}
+        />,
+      );
+      const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+      expect(iframe).toBeTruthy();
+
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'LMS_SUBMIT', attempt_id: 'att-dedupe', payload: { score: 88 } },
+          source: iframe.contentWindow,
+        }),
+      );
+
+      // 全局 lms-bridge 负责唯一一次 courseware.submitted 发布，局部 slot 只喂 UI。
+      expect(publishSpy.mock.calls.filter(([event]) => event.type === 'courseware.submitted')).toHaveLength(0);
+      publishSpy.mockRestore();
     });
   });
 

@@ -54,6 +54,8 @@ export interface SubmitPayload {
   maxScore?: number;
   /** 课件上报的完成度（0~1）；未上报时服务端按 1 处理。 */
   completion?: number;
+  /** Bridge 侧的 courseware_attempt.id，供双链路对账。 */
+  coursewareAttemptId?: string;
   data?: unknown;
 }
 

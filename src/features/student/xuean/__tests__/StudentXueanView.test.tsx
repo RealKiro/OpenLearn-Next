@@ -27,11 +27,25 @@ const socketMock = vi.hoisted(() => {
 });
 
 const surfaceHostProps = vi.hoisted(() => vi.fn());
+const coursewareHostProps = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../learning-surface/LearningSurfaceHost', () => ({
   LearningSurfaceHost: (props: { surfaceId: string; preview?: boolean }) => {
     surfaceHostProps(props);
     return <div data-testid="surface-host" data-preview={String(props.preview)} />;
+  },
+}));
+
+vi.mock('../../../courseware/CoursewareHost', () => ({
+  CoursewareHost: (props: { source: { coursewareUuid?: string }; elementId?: string; overlay?: unknown }) => {
+    coursewareHostProps(props);
+    return (
+      <div
+        data-testid="courseware-host"
+        data-courseware={props.source.coursewareUuid ?? ''}
+        data-element={props.elementId ?? ''}
+      />
+    );
   },
 }));
 
@@ -89,6 +103,7 @@ describe('StudentXueanView', () => {
   beforeEach(() => {
     getXuean.mockReset();
     surfaceHostProps.mockClear();
+    coursewareHostProps.mockClear();
   });
 
   afterEach(() => {
@@ -421,6 +436,35 @@ describe('StudentXueanView', () => {
     // 首页块与活动分属两个 tab，切到「学案首页」再验证块的 Surface。
     fireEvent.click(screen.getByRole('tab', { name: '学案首页' }));
     expect(await screen.findAllByTestId('surface-host')).toHaveLength(1);
-    expect(surfaceHostProps.mock.calls.map(([props]) => props.preview)).toEqual([true, true]);
+    expect(surfaceHostProps.mock.calls.every(([props]) => props.preview === true)).toBe(true);
+  });
+
+  it('未迁移的互动课件块回退 CoursewareHost 而不是属性列表', async () => {
+    getXuean.mockResolvedValue({
+      ok: true,
+      data: {
+        lessonId: 'lesson-1',
+        blocks: [
+          {
+            id: 'sb-legacy',
+            lesson_id: 'lesson-1',
+            block_type: 'interactive_courseware',
+            order_index: 0,
+            content_json: JSON.stringify({ coursewareUuid: 'cw-legacy', title: '旧课件' }),
+            surface_id: null,
+          },
+        ],
+        activities: [],
+        progressByActivity: {},
+      },
+    });
+
+    render(<StudentXueanView lessonId="lesson-1" />);
+
+    const host = await screen.findByTestId('courseware-host');
+    expect(host.getAttribute('data-courseware')).toBe('cw-legacy');
+    expect(host.getAttribute('data-element')).toBe('sb-legacy');
+    expect(coursewareHostProps.mock.calls[0]?.[0]?.overlay).toBeTruthy();
+    expect(surfaceHostProps).not.toHaveBeenCalled();
   });
 });

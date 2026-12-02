@@ -86,30 +86,38 @@ Surface 的稳定身份。容器删除后只做软删，attempt 仍可追溯。
 
 ### 4.3 `learning_surface_attempts`
 
-| 字段                        | 类型                       | 说明                                   |
-| --------------------------- | -------------------------- | -------------------------------------- |
-| `id`                        | TEXT PK                    | Attempt id                             |
-| `lesson_id`                 | TEXT NOT NULL              | 冗余，便于按课时查询                   |
-| `surface_id`                | TEXT NOT NULL              | 关联 `learning_surfaces.id`            |
-| `student_id`                | TEXT NOT NULL              | 学生                                   |
-| `attempt_no`                | INTEGER NOT NULL           | 从 1 开始                              |
-| `renderer_id`               | TEXT NOT NULL              | 创建时的渲染器                         |
-| `status`                    | TEXT NOT NULL              | `in_progress` / `submitted` / `graded` |
-| `auto_score`                | REAL NULL                  | 渲染器自动分                           |
-| `score`                     | REAL NULL                  | 最终分（教师可覆盖）                   |
-| `max_score`                 | REAL NULL                  | 满分                                   |
-| `completion`                | REAL NULL                  | 0–1                                    |
-| `state_json`                | TEXT NULL                  | 渲染器进度快照                         |
-| `is_preview`                | INTEGER NOT NULL DEFAULT 0 | 教师预览                               |
-| `submitted_at`              | INTEGER NULL               | 提交时间                               |
-| `graded_at` / `graded_by`   | INTEGER/TEXT NULL          | 评分时间与评分人                       |
-| `created_at` / `updated_at` | INTEGER NOT NULL           | 时间戳                                 |
+| 字段                        | 类型                       | 说明                                                                  |
+| --------------------------- | -------------------------- | --------------------------------------------------------------------- |
+| `id`                        | TEXT PK                    | Attempt id                                                            |
+| `lesson_id`                 | TEXT NOT NULL              | 冗余，便于按课时查询                                                  |
+| `surface_id`                | TEXT NOT NULL              | 关联 `learning_surfaces.id`                                           |
+| `student_id`                | TEXT NOT NULL              | 学生                                                                  |
+| `attempt_no`                | INTEGER NOT NULL           | 从 1 开始                                                             |
+| `renderer_id`               | TEXT NOT NULL              | 创建时的渲染器                                                        |
+| `status`                    | TEXT NOT NULL              | `in_progress` / `submitted` / `graded`                                |
+| `auto_score`                | REAL NULL                  | 渲染器自动分                                                          |
+| `score`                     | REAL NULL                  | 最终分（教师可覆盖）                                                  |
+| `max_score`                 | REAL NULL                  | 满分                                                                  |
+| `completion`                | REAL NULL                  | 0–1                                                                   |
+| `state_json`                | TEXT NULL                  | 渲染器进度快照                                                        |
+| `courseware_attempt_id`     | TEXT NULL                  | 关联的 LMS Bridge `courseware_attempt.id`（迁移 085），用于双链路对账 |
+| `is_preview`                | INTEGER NOT NULL DEFAULT 0 | 教师预览                                                              |
+| `submitted_at`              | INTEGER NULL               | 提交时间                                                              |
+| `graded_at` / `graded_by`   | INTEGER/TEXT NULL          | 评分时间与评分人                                                      |
+| `created_at` / `updated_at` | INTEGER NOT NULL           | 时间戳                                                                |
 
 约束与索引：
 
 - `UNIQUE(surface_id, student_id, attempt_no)`
 - `INDEX(lesson_id, student_id)`
 - `INDEX(surface_id, is_preview)`
+- `INDEX(courseware_attempt_id)`（部分索引，仅非空；统一成绩视图按 attemptId 对账）
+
+**成绩单一真源**：课件作答一旦提交并写入 `courseware_attempt_id`，`learning_surface_attempts`
+的 `score` / `auto_score` / `completion` 就是权威值——统一成绩视图、`/progress` 快照与
+`promote` / `auto-record` 成绩册写入都优先读它；旧 `courseware_attempt` /
+`submission_result` 仅作兼容镜像与无关联数据的回退。逐事件流水目前仍由旧
+`submission_raw` 承载，Surface 侧只存状态快照（`state_json`）。
 
 作业域全量迁移后，文件、版本、互评等明细表统一以 `attempt_id` 关联；量规仍属于活动/作业定义，不进入 attempt。
 
