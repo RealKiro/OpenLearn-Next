@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  长按桌面图标的快捷方式：公开课换教室/换学校时改服务器地址，不必卸载重装。
+
+  刻意不写 android:targetPackage：debug 变体带 applicationIdSuffix(.debug)，
+  包名是 com.openlearn.next.debug，写死正式包名会让调试包的快捷方式直接
+  ActivityNotFoundException。不指定时系统按「定义该快捷方式的应用」解析包名，
+  正式包与调试包都能正确落到同一个 MainActivity 上。
+-->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="switch_server"
+        android:shortcutLongLabel="@string/shortcut_setup"
+        android:shortcutShortLabel="@string/shortcut_setup_short">
+
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.openlearn.next.MainActivity">
+            <extra
+                android:name="com.openlearn.next.extra.OPEN_SETUP"
+                android:value="true" />
+        </intent>
+    </shortcut>
+
+</shortcuts>

@@ -122,6 +122,12 @@ chmod +x deploy.sh
 脚本将自动执行：环境依赖预检 ➔ 生产构建 ➔ Nginx 反向代理配置 ➔ PM2 进程守护与加密密钥初始化。  
 更多部署方式（Docker Compose、多实例集群与环境变量全集）请查阅 [生产部署指南](https://openlearn-next-v2.readthedocs.io/zh-cn/latest/deployment/production-guide.html) 与 [系统配置手册](https://openlearn-next-v2.readthedocs.io/zh-cn/latest/configuration/system-configuration.html)。
 
+### 平板 / 大屏（公开课场景）
+
+教室现场推荐「服务端跑在教室主机 + 平板与大屏装客户端」的形态：完全走局域网，
+不依赖公网，断网也能上课。Android APK 与 HarmonyOS HAP 由 CI 随 Release 一起产出，
+构建、签名与使用方式见 [mobile/README.md](mobile/README.md)。
+
 ---
 
 ## 📖 更多文档

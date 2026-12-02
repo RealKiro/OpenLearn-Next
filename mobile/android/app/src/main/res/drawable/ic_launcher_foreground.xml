@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标前景：翻开的书（与 Web 端 favicon 的「翻页」意象一致）。
+     108dp 画布，内容落在中心 72dp 安全区内。
+     几何要点：书脊一侧低于外侧边缘，否则两条上边会在中间上凸，读成立方体。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M32,38.5 L52.5,42.5 L52.5,77.5 L32,73 Z" />
+    <path
+        android:fillColor="#DCE7FF"
+        android:pathData="M55.5,42.5 L76,38.5 L76,73 L55.5,77.5 Z" />
+    <path
+        android:fillColor="#93C5FD"
+        android:pathData="M52.5,42.5 L55.5,42.5 L55.5,77.5 L52.5,77.5 Z" />
+</vector>
