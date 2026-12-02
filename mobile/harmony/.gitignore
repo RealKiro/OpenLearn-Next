@@ -1,0 +1,13 @@
+# hvigor / ohpm 产物
+build/
+.hvigor/
+oh_modules/
+entry/oh_modules/
+.hvigor-cache/
+local.properties
+
+# 签名材料绝不入库
+signing/
+*.p12
+*.cer
+*.p7b

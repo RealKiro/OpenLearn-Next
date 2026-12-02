@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OpenLearn Next</string>
+
+    <string name="setup_title">连接教室服务器</string>
+    <string name="setup_desc">输入本机可以访问的平台地址。教室本地部署一般是 http://192.168.x.x:3000，校园网统一部署则是学校给的域名。填写后会被记住，下次直接进入。</string>
+    <string name="setup_placeholder">http://192.168.1.10:3000</string>
+    <string name="setup_connect">连接</string>
+    <string name="setup_error_invalid">地址格式不对，需要形如 http://192.168.1.10:3000 或 https://openlearn.school.edu.cn</string>
+    <string name="setup_error_unreachable">打不开 %1$s\n%2$s\n请检查服务器地址、教师机是否已启动服务、以及平板是否连在同一个网络。</string>
+    <string name="setup_hint_switch">换教室或换学校时，长按桌面图标 →「切换服务器」即可改地址，不用重装。</string>
+
+    <string name="shortcut_setup">切换服务器</string>
+    <string name="shortcut_setup_short">服务器</string>
+
+    <string name="pick_file">选择文件</string>
+    <string name="file_picker_missing">没有可用的文件选择器</string>
+    <string name="download_started">开始下载 %1$s</string>
+    <string name="download_failed">下载失败</string>
+    <string name="external_app_missing">没有可以打开这个链接的应用</string>
+</resources>

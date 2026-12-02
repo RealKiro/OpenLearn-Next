@@ -98,4 +98,9 @@ docs/**/*.pdf
 
 # Phase 2.0：未知扩展点 slot 的启动期汇总日志（运行时产物）
 _extension-points-unknown.log
+
 /skills
+
+# 移动端构建期生成的签名材料：CI 从 Secrets 落盘，绝不入库。
+mobile/**/signing/
+mobile/android/local.properties
