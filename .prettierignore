@@ -40,3 +40,19 @@ packages/plugin-sdk/generated.d.ts
 # Agent 事实表由 audit-tools/agent_facts.py 生成（键序与换行由脚本决定），
 # prettier 化后下次生成会再次改写，造成无意义 diff。
 docs/agent/contracts/
+
+# ══════════════════════════════════════════════════════════════════════════════
+# 移动端原生工程：由各自平台的 IDE / 构建工具负责格式
+# ══════════════════════════════════════════════════════════════════════════════
+#
+# mobile/android/**.{java,kts,gradle,xml} 与 mobile/harmony/**.{ets,json5}
+# 不属于 Web 仓库的代码风格体系：
+#   · Android Studio / DevEco Studio 保存时会按平台规范重排（缩进、XML 属性顺序），
+#     prettier 的改写会被 IDE 直接覆盖回去，工作区永远脏；
+#   · 鸿蒙的 build-profile.json5 / module.json5 是 JSON5，prettier 的 json5 解析器
+#     会按自己的规则重写键序与引号，与 DevEco 的写回结果来回拉锯；
+#   · 这些文件里有平台强约束（如 product 字段顺序），改错会直接构建失败。
+#
+# 仓库自有的 CI 脚本（scripts/ci/*.mjs）不在此列，照常参与格式检查。
+mobile/android/
+mobile/harmony/

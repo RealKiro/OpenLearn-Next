@@ -1,0 +1,12 @@
+# Gradle / AGP 产物
+.gradle/
+build/
+local.properties
+captures/
+.cxx/
+
+# 签名材料绝不入库
+*.jks
+*.keystore
+*.p12
+signing/

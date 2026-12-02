@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 夜间模式：教室投影时更护眼，也让「设置服务器」页不刺眼。 -->
+<resources>
+    <color name="brand_primary">#60A5FA</color>
+    <color name="brand_accent">#A78BFA</color>
+    <color name="surface">#0B1220</color>
+    <color name="on_surface">#E2E8F0</color>
+    <color name="muted">#94A3B8</color>
+    <color name="danger">#F87171</color>
+</resources>

@@ -1,0 +1,9 @@
+{
+  "name": "entry",
+  "version": "0.8.0",
+  "description": "OpenLearn Next entry module",
+  "main": "",
+  "author": "OpenLearn Team",
+  "license": "MIT",
+  "dependencies": {}
+}

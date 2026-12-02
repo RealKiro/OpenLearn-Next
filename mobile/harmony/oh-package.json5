@@ -1,0 +1,11 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "openlearn-next-harmony",
+  "version": "0.8.0",
+  "description": "OpenLearn Next HarmonyOS client shell",
+  "main": "",
+  "author": "OpenLearn Team",
+  "license": "MIT",
+  "dependencies": {},
+  "devDependencies": {}
+}

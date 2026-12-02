@@ -211,6 +211,29 @@ jobs:
       - name: Format budget ratchet
         run: node scripts/check-format-budget.mjs
 
+  # ═══════════════════════════════════════════════════════════════════════════
+  # 移动端壳静态校验（Android / 鸿蒙）
+  # ═══════════════════════════════════════════════════════════════════════════
+  #
+  # 两套原生工程在托管 runner 上都编不了（缺 Android SDK / HarmonyOS SDK），
+  # 但「R.string 拼错」「main_pages 指向不存在的页面」「版本号与 package.json
+  # 不同频」这类错误不必等到下载 Gradle 才暴露。本 job 只跑纯 Node 的静态核对，
+  # 无依赖安装，10 秒内给出可定位的 file:line。
+  mobile-shell:
+    name: Mobile shell static check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Check Android resources and Harmony config
+        run: node scripts/ci/check-mobile.mjs
+
   # 固定版本的真实插件作为宿主兼容性金丝雀。
   # 更新插件基线时同步修改下方三处 ref；每个门禁运行都可复现相同插件源码。
   # ═══════════════════════════════════════════════════════════════════════════

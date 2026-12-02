@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "OpenLearn Next 平板 / 大屏客户端"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "OpenLearn Next 教学平台客户端"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "OpenLearn Next"
+    }
+  ]
+}
