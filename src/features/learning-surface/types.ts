@@ -52,6 +52,8 @@ export interface ProgressPatch {
 export interface SubmitPayload {
   autoScore?: number;
   maxScore?: number;
+  /** 课件上报的完成度（0~1）；未上报时服务端按 1 处理。 */
+  completion?: number;
   data?: unknown;
 }
 

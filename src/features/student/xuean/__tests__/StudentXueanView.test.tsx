@@ -26,6 +26,15 @@ const socketMock = vi.hoisted(() => {
   };
 });
 
+const surfaceHostProps = vi.hoisted(() => vi.fn());
+
+vi.mock('../../../learning-surface/LearningSurfaceHost', () => ({
+  LearningSurfaceHost: (props: { surfaceId: string; preview?: boolean }) => {
+    surfaceHostProps(props);
+    return <div data-testid="surface-host" data-preview={String(props.preview)} />;
+  },
+}));
+
 vi.mock('../../../../services/socket-service', () => ({
   onSocketInstance: (listener: (socket: unknown) => void) => {
     listener(socketMock.socket);
@@ -79,6 +88,7 @@ const baseActivity = {
 describe('StudentXueanView', () => {
   beforeEach(() => {
     getXuean.mockReset();
+    surfaceHostProps.mockClear();
   });
 
   afterEach(() => {
@@ -379,5 +389,38 @@ describe('StudentXueanView', () => {
     await new Promise((resolve) => setTimeout(resolve, 400));
 
     expect(getXuean).toHaveBeenCalledTimes(1);
+  });
+
+  it('preview 透传到学案首页块与活动的 Surface 宿主', async () => {
+    getXuean.mockResolvedValue({
+      ok: true,
+      data: {
+        lessonId: 'lesson-1',
+        blocks: [
+          {
+            id: 'sb-1',
+            lesson_id: 'lesson-1',
+            block_type: 'interactive_courseware',
+            order_index: 0,
+            content_json: JSON.stringify({ coursewareUuid: 'cw-1' }),
+            surface_id: 'surf-block',
+          },
+        ],
+        activities: [
+          { ...baseActivity, id: 'a1', type: 'reading', title: '互动课件活动', surface_id: 'surf-activity' },
+        ],
+        progressByActivity: {},
+      },
+    });
+
+    render(<StudentXueanView lessonId="lesson-1" preview />);
+
+    // 默认展示第一个活动，活动绑定的 Surface 应拿到 preview。
+    expect(await screen.findByTestId('surface-host')).toBeTruthy();
+
+    // 首页块与活动分属两个 tab，切到「学案首页」再验证块的 Surface。
+    fireEvent.click(screen.getByRole('tab', { name: '学案首页' }));
+    expect(await screen.findAllByTestId('surface-host')).toHaveLength(1);
+    expect(surfaceHostProps.mock.calls.map(([props]) => props.preview)).toEqual([true, true]);
   });
 });

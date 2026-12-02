@@ -269,6 +269,46 @@ describe('learning-surface 路由（阶段 1 状态底座）', () => {
     expect(otherTeacherView.status).toBe(403);
   });
 
+  it('提交透传 completion，缺省仍为 1，越界返回 400', async () => {
+    const surface = await createSurface(teacherToken, { ownerId: 'wb-el-completion', title: '完成度透传' });
+    const surfaceId = surface.body.id as string;
+    const createForStudent = async () =>
+      api('/api/learning-surface-attempts', {
+        method: 'POST',
+        headers: cookie(tokenA),
+        body: JSON.stringify({ surfaceId, lessonId }),
+      });
+
+    const created = await createForStudent();
+    expect(created.status).toBe(201);
+    const submitted = await api(`/api/learning-surface-attempts/${created.body.id}/submit`, {
+      method: 'POST',
+      headers: cookie(tokenA),
+      body: JSON.stringify({ completion: 0.6, autoScore: 60, maxScore: 100 }),
+    });
+    expect(submitted.status).toBe(200);
+    expect(submitted.body.completion).toBeCloseTo(0.6);
+
+    // 越界完成度拒绝；上一次已提交，所以这里创建的是新 attempt。
+    const invalid = await createForStudent();
+    expect(invalid.status).toBe(201);
+    const rejected = await api(`/api/learning-surface-attempts/${invalid.body.id}/submit`, {
+      method: 'POST',
+      headers: cookie(tokenA),
+      body: JSON.stringify({ completion: 1.2 }),
+    });
+    expect(rejected.status).toBe(400);
+
+    const fallback = await createForStudent();
+    const defaulted = await api(`/api/learning-surface-attempts/${fallback.body.id}/submit`, {
+      method: 'POST',
+      headers: cookie(tokenA),
+      body: JSON.stringify({ autoScore: 80 }),
+    });
+    expect(defaulted.status).toBe(200);
+    expect(defaulted.body.completion).toBe(1);
+  });
+
   it('教师预览写入 is_preview 且默认不出现在全班列表', async () => {
     const surface = await createSurface(teacherToken, { ownerId: 'wb-el-preview' });
     const preview = await api('/api/learning-surface-attempts', {

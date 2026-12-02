@@ -57,7 +57,7 @@ export interface CoursewareHostProps {
 export type CoursewareHostEvent =
   | { type: 'progress'; completion?: number; score?: number; total?: number; attemptId?: string }
   | { type: 'submit'; completion?: number; score?: number; total?: number; attemptId?: string }
-  | { type: 'finish'; attemptId?: string };
+  | { type: 'finish'; completion?: number; attemptId?: string };
 
 /** `GET /api/courseware/host` 返回的插件宿主信息（只取渲染所需字段）。 */
 interface PluginCoursewareHost {
@@ -266,8 +266,10 @@ export function CoursewareHost({
           raw: msg,
         });
       } else if (msg.type === 'LMS_FINISH') {
+        const payload = (msg.payload ?? {}) as Record<string, unknown>;
         const attemptId = typeof msg.attempt_id === 'string' ? msg.attempt_id : undefined;
-        onEventRef.current?.({ type: 'finish', attemptId });
+        const completion = pickNumber(payload.completion ?? payload.progress);
+        onEventRef.current?.({ type: 'finish', completion, attemptId });
         whiteboardEventSlot.ingest({
           source: 'iframe.postMessage',
           type: 'courseware.finished',

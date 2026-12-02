@@ -67,6 +67,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixes
 
+- **互动课件数据采集对齐白板与学案**：学案教师预览弹窗现在把 `preview` 透传到首页块与活动绑定的 LearningSurface，`learning_surface_attempts.is_preview` 与白板一致写 1，不再污染学生统计与统一成绩视图。课件 `LMS.submit` / `LMS.finish` 上报的完成度贯穿 `CoursewareHost → HtmlCoursewareRenderer → useLearningSurfaceAttempt → /api/learning-surface-attempts/:id/submit` 写入 attempt（0~1 校验，缺省仍为 1），不再被提交动作强制改成 100%。
+
 - **白板文字对象的新增 / 移动 / 删除变得可预期且可恢复（Issue IKZ57Y）**：
   - **新增**：文本工具点击画布不再落一个内容写死为 `Click to edit...` 的僵尸对象，而是当场打开内联编辑器（原生 `<textarea>`，支持中文 IME、`Enter` 提交 / `Shift+Enter` 换行 / `Esc` 取消），工具同时切回选择态 —— 一次手势只产生一个对象，连点两下不会多建空对象；空内容提交直接丢弃，不落库。提交时客户端自带元素 id 并立即选中，落库往返期间也有明确反馈。
   - **编辑**：双击已有文字对象即可进入同一套内联编辑器（画布上那份同时隐藏，避免文字重叠），内容为空时提交视为删除该对象。

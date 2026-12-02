@@ -294,7 +294,7 @@ function TeacherPreviewModal({
               </div>
             }
           >
-            <StudentXueanView lessonId={lessonId} lessonTitle={lessonTitle} />
+            <StudentXueanView lessonId={lessonId} lessonTitle={lessonTitle} preview />
           </Suspense>
         </div>
       </div>

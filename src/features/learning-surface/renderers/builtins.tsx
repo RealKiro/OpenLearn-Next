@@ -31,6 +31,8 @@ function HtmlCoursewareRenderer({ contentRef, lessonId, hostId, onProgress, onSu
     onSubmit({
       autoScore: event.type === 'submit' ? event.score : undefined,
       maxScore: event.type === 'submit' ? event.total : undefined,
+      // submit / finish 都携带完成度，交给宿主写入 attempt，避免提交后被强制改成 100%。
+      completion: normalizeCompletion(event.completion),
       data: { event: event.type },
     });
   };

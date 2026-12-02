@@ -359,6 +359,7 @@ export function registerLearningSurfaceRoutes(ctx: ServerContext): void {
         const result = submitAttempt(db, access.attempt, {
           autoScore: body.autoScore == null ? null : Number(body.autoScore),
           maxScore: body.maxScore == null ? null : Number(body.maxScore),
+          completion: body.completion == null ? null : Number(body.completion),
           payload: 'payload' in body ? body.payload : undefined,
         });
         if (!result.ok) return res.status(result.status).json({ success: false, error: result.error });
