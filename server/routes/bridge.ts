@@ -35,6 +35,13 @@ interface SystemResourceRow {
   created_at?: number;
 }
 
+interface VfsNodeRow {
+  id: string;
+  name: string;
+  type: string;
+  content?: string;
+}
+
 export function registerBridgeRoutes(ctx: ServerContext) {
   const { app } = ctx;
 
@@ -268,6 +275,41 @@ export function registerBridgeRoutes(ctx: ServerContext) {
               }
             }
           }
+        }
+      }
+
+      // 5.5 VFS 正文回退：VFS 课件（courseware.id === vfs 节点 id）的正文只存在于
+      // vfs_nodes.content，磁盘缓存天然不存在，此前只有 /api/courseware/:id 能渲染它。
+      // 学案活动预览改走 /runtime 后，这里补齐同等能力，避免 VFS 课件预览回归。
+      // 边界：仅当课件行已登记时回退（不把任意 vfs 文件变成可访问课件）；
+      // 仅入口请求命中（子资源仍走 404，避免把 VFS 目录伪装成静态站点）。
+      if (!fs.existsSync(filePath)) {
+        const vfsNode = kernelContainer.db
+          .prepare('SELECT id, name, type, content FROM vfs_nodes WHERE id = ? AND type = ? LIMIT 1')
+          .get(courseware.id, 'file') as VfsNodeRow | undefined;
+        const isEntryRequest =
+          !subpath ||
+          subpath === '' ||
+          subpath === 'index.html' ||
+          subpath === 'index.htm' ||
+          subpath === courseware.entry;
+        if (vfsNode && isEntryRequest && typeof vfsNode.content === 'string') {
+          setCoursewareDocumentCsp(res, resolveCoursewarePolicy(kernelContainer.db, courseware.id).network);
+          const protocol = resolveCoursewareProtocol(courseware);
+          const launch = claims?.attemptId ? resolveLaunchIdentity(kernelContainer.db, claims) : null;
+          const html = injectLmsSdk(
+            vfsNode.content,
+            req,
+            { id: courseware.id, name: courseware.name || vfsNode.name, uuid: courseware.uuid },
+            {
+              protocol,
+              launch: launch || undefined,
+              launchToken: launchToken || undefined,
+            },
+          );
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          return res.send(html);
         }
       }
 

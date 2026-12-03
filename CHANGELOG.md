@@ -98,6 +98,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixes
 
+- **学案活动里的 HTML 课件预览报 `Courseware not found`**：学案「编辑活动」弹窗的课件只读预览把 iframe 指向 `/api/courseware/:id?ct=`，而该路由**只认 VFS 正文**（`vfs_nodes`）——资源库来源（`res_*`）与上传来源（`cw_*`/uuidv7）的课件都不在 `vfs_nodes` 里，于是预览 iframe 直接 404 `Courseware not found`（同一份课件在资源管理器里却能正常预览，因为它走的是 `/api/resources/:id`）。预览地址改为与学生端渲染完全一致的 `/runtime/:uuid/?ct=<token>`（`/runtime` 按 uuid 统一收敛磁盘缓存 / `system_resources` / `vfs_nodes` 三种来源）。同时给 `/runtime` 补 **VFS 正文回退**：课件行已登记且为入口请求时，从 `vfs_nodes.content` 直出并注入 LMS 桥接 SDK，使 VFS 课件在改路由后不回归；子资源路径仍 404，`?ct=` token 闸门不变（无 token 依旧 401），教师预览仍走固定的 `teacher` attempt、不写学生学情。新增回归测试 `server/__tests__/courseware-preview-route.test.ts` 与 `src/features/teacher/xuean/__tests__/CoursewarePreviewFrame.test.tsx`。
+
 - **Gitee Go 文档门禁的槽位契约检查假红（!104 起每个 PR 都失败）**：`audit-tools/run.sh` 末行的 `node scripts/generate-slot-contracts.mjs --check` 依赖 devDependencies 里的 `prettier` / `typescript`，而 `.workflow/*Pipeline.yml` 的 `build@python` 容器既没有 `node_modules`、也没有任何依赖安装步骤，于是每个 PR 都在约 50 秒内以 `ERR_MODULE_NOT_FOUND: Cannot find package 'prettier'` 失败（此时 `drift_count=0`，文档其实没漂）。修复分两处：run.sh 改为依赖缺失时打 `::warning::` 跳过，`build@nodejs` 步骤在 `check-doc-version.mjs` 之后执行 `pnpm install --frozen-lockfile --ignore-scripts` 再跑同一契约检查（PR 与 main 两条流水线同改），让这项检查从「必然假红」变成「真正执行」。
 
 - **演示文稿铺满白板时内部幻灯片等比铺满**：此前「铺满白板」只放大了演示文稿组件外框，内部 Markdown 幻灯片仍被 `max-w-2xl` 钉成小卡片居中，`aspect-video` + `max-h-full` 还会互相夹住高度导致比例失真、字号不随组件放大。新增 `SlideStage`：幻灯片按 672×378（16:9）设计画布排版，再用 `ResizeObserver` 量出可用空间按 `scale(min(w/672, h/378))` 整体等比缩放，字号、内边距、页眉页脚随画布一起放大；白板内嵌与全屏放映合并为同一份 `renderMarkdownSlide()`，消除两处版式漂移，全屏分支为底部页码胶囊留出 `pb-16`。无 `ResizeObserver` / jsdom 环境保留 1 倍渲染。
