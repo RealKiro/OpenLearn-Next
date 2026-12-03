@@ -132,6 +132,7 @@ deployment/multi-school
 ops/sqlite-capacity
 ops/gitee-github-main-sync
 ops/gitee-mirror-sync-verification
+ops/gitee-pr-merge-gates
 beta/README
 beta/announcement
 beta/known-issues

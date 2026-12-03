@@ -172,7 +172,8 @@ All AI coding agents (including Antigravity, CodeBuddy, Cursor, Claude Code, Cop
 
 - **严禁擅自合并**：AI Agent **绝对不得自主合并（Merge）任何 Pull Request**。所有 PR 的合并必须等待人类开发者/维护者的明确授权指令（如「确认合并」、「合并这个 PR」）。
 - **合并策略**：在获得人类明确授权后，推荐采用 Squash Merge 方式合并入 `main`（`gitee pr merge <pr-number> --method squash --delete-branch`），保持主干历史线性清晰。
-- **分支生命周期闭环**：合并完成后，切回本地 `main` 分支，执行 `git pull` 对齐最新代码，并清理已合入的本地及远程临时分支。
+- **双闸门禁（审查 + 测试）**：Gitee 仓库开启了审查与测试两道合并闸，未通过时 `gitee pr merge` 只回一句 405（两道闸的文案不同，可据此判断卡在哪）。完整命令序列、CLI 误报陷阱（`HTTP 200: … 已成功合并` 实际是成功、`--delete-branch` 在误报路径上不执行）与「为什么不把闸门自动化」见 [`docs/ops/gitee-pr-merge-gates.md`](docs/ops/gitee-pr-merge-gates.md)。**授权规则不因闸门存在而放宽**：置位 `force` 属于管理员能力，仍需人类指令。
+- **分支生命周期闭环**：合并完成后，切回本地 `main` 分支，执行 `git pull` 对齐最新代码，并清理已合入的本地及远程临时分支。注意 `--delete-branch` 在 CLI 的「已成功合并」误报路径上不会执行，需要手动 `git push origin --delete <branch>` 兜底。
 
 ## Release & CHANGELOG Workflow
 
