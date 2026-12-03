@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { CoursewarePicker } from '../../teacher/xuean/CoursewarePicker';
+import { ResourcePicker } from '../../teacher/xuean/ResourcePicker';
 
 interface RendererDescriptor {
   id: string;
@@ -48,7 +49,6 @@ export function LearningSurfaceBindingPanel({
   onUnbound,
 }: LearningSurfaceBindingPanelProps) {
   const [renderers, setRenderers] = useState<RendererDescriptor[]>([]);
-  const [resources, setResources] = useState<Array<{ id: string; title: string }>>([]);
   const [rendererId, setRendererId] = useState('');
   const [sourceKind, setSourceKind] = useState('courseware');
   const [sourceId, setSourceId] = useState('');
@@ -72,31 +72,6 @@ export function LearningSurfaceBindingPanel({
       })
       .catch(() => {
         if (!cancelled) setError('渲染器目录加载失败');
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // 资源型内容的下拉候选；加载失败与渲染器目录一样在面板内可见。
-  useEffect(() => {
-    let cancelled = false;
-    fetch('/api/resources')
-      .then((r) => {
-        if (!r.ok) throw new Error('resource list failed');
-        return r.json();
-      })
-      .then((rows: unknown) => {
-        if (cancelled || !Array.isArray(rows)) return;
-        const list = rows as Array<{ id?: unknown; title?: unknown }>;
-        setResources(
-          list
-            .filter((row) => typeof row?.id === 'string')
-            .map((row) => ({ id: String(row.id), title: String(row.title ?? row.id) })),
-        );
-      })
-      .catch(() => {
-        if (!cancelled) setError('资源列表加载失败');
       });
     return () => {
       cancelled = true;
@@ -270,28 +245,17 @@ export function LearningSurfaceBindingPanel({
             placeholder={'# 第一页\n---\n## 第二页'}
           />
         ) : sourceKind === 'courseware' ? (
-          <CoursewarePicker
-            value={sourceId}
-            onChange={(uuid) => setSourceId(uuid)}
-            placeholder="请选择互动课件"
-            allowUpload={false}
-          />
+          <>
+            <CoursewarePicker
+              value={sourceId}
+              onChange={(uuid) => setSourceId(uuid)}
+              placeholder="请选择互动课件"
+              allowUpload={false}
+            />
+            <p className="text-[10px] text-muted">需要上传新文件？把「内容来源」切到「资源库」即可直接上传。</p>
+          </>
         ) : (
-          <select
-            value={sourceId}
-            onChange={(e) => setSourceId(e.target.value)}
-            className="w-full px-2 py-1.5 border border-theme rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-primary-theme bg-surface text-main"
-          >
-            <option value="">请选择资源</option>
-            {sourceId && !resources.some((row) => row.id === sourceId) ? (
-              <option value={sourceId}>{sourceId}（历史绑定）</option>
-            ) : null}
-            {resources.map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.title}
-              </option>
-            ))}
-          </select>
+          <ResourcePicker value={sourceId} onChange={(id) => setSourceId(id)} label="资源库（选择或上传）" />
         )}
       </div>
 

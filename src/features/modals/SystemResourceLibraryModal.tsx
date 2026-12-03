@@ -8,6 +8,7 @@ import AccessibleDialog, {
 } from '../../components/AccessibleDialog';
 import type { VFSNode } from '../../types/app';
 import { CloudDrivePanel } from './CloudDriveModal';
+import { uploadFolderResource, uploadHtmlResource } from '../../services/resourceUploadService.js';
 
 interface LibraryResource {
   id: string;
@@ -148,28 +149,14 @@ export function SystemResourceLibraryModal(props: SystemResourceLibraryModalProp
                       className="hidden"
                       onChange={async (e) => {
                         const file = e.target.files?.[0];
+                        e.target.value = '';
                         if (!file) return;
-                        const reader = new FileReader();
-                        reader.onload = async (event) => {
-                          const text = event.target?.result as string;
-                          try {
-                            const res = await fetch('/api/resources', {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({
-                                name: file.name,
-                                type: 'html',
-                                content: text,
-                              }),
-                            });
-                            if (res.ok) {
-                              fetchLibraryResources();
-                            }
-                          } catch (err) {
-                            console.error('Library upload failed:', err);
-                          }
-                        };
-                        reader.readAsText(file);
+                        try {
+                          await uploadHtmlResource(file);
+                          fetchLibraryResources();
+                        } catch (err) {
+                          console.error('Library upload failed:', err);
+                        }
                       }}
                     />
                   </label>
@@ -190,52 +177,11 @@ export function SystemResourceLibraryModal(props: SystemResourceLibraryModalProp
                       className="hidden"
                       onChange={async (e) => {
                         const files = e.target.files;
+                        e.target.value = '';
                         if (!files || files.length === 0) return;
-
-                        const filesToUpload: { path: string; content: string }[] = [];
-                        let folderName = '';
-
-                        for (let i = 0; i < files.length; i++) {
-                          const file = files[i];
-                          const relPath = file.webkitRelativePath || file.name;
-                          if (!folderName) {
-                            folderName = relPath.split('/')[0] || 'library_resource';
-                          }
-
-                          const ext = file.name.split('.').pop()?.toLowerCase();
-                          const isBinary = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'ico'].includes(ext || '');
-
-                          await new Promise<void>((resolve) => {
-                            const reader = new FileReader();
-                            reader.onload = (evt) => {
-                              const content = evt.target?.result as string;
-                              filesToUpload.push({
-                                path: relPath,
-                                content: content,
-                              });
-                              resolve();
-                            };
-                            if (isBinary) {
-                              reader.readAsDataURL(file);
-                            } else {
-                              reader.readAsText(file);
-                            }
-                          });
-                        }
-
                         try {
-                          const res = await fetch('/api/resources', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                              name: folderName,
-                              type: 'folder',
-                              content: JSON.stringify(filesToUpload),
-                            }),
-                          });
-                          if (res.ok) {
-                            fetchLibraryResources();
-                          }
+                          await uploadFolderResource(files);
+                          fetchLibraryResources();
                         } catch (err) {
                           console.error('Folder upload failed:', err);
                         }
