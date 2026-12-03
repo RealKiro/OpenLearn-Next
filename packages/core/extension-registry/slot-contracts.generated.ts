@@ -22,10 +22,10 @@ export interface SlotPropsContract {
 }
 
 /** 槽位总数（`ExtensionSlot` 联合类型成员数，用于目录 API 的自描述）。 */
-export const SLOT_TOTAL = 186;
+export const SLOT_TOTAL = 188;
 
 /** 有 props 契约的槽位数。 */
-export const SLOT_WITH_PROPS_CONTRACT = 89;
+export const SLOT_WITH_PROPS_CONTRACT = 91;
 
 export const SLOT_PROPS_CONTRACTS: Readonly<Record<string, SlotPropsContract>> = {
   'admin.dashboard.card': {
@@ -1160,6 +1160,33 @@ export const SLOT_PROPS_CONTRACTS: Readonly<Record<string, SlotPropsContract>> =
       },
     ],
   },
+  'xuean.activity.editor.section': {
+    propsType: 'XueanActivityEditorSectionSlotProps',
+    fields: [
+      {
+        name: 'sectionId',
+        type: "'basic' | 'config' | 'schedule' | 'flags' | 'grading' | 'surface'",
+        optional: false,
+        description: '分组标识，与弹窗里的 6 个 `FormSection` 一一对应',
+      },
+      { name: 'activityType', type: 'string', optional: false },
+      { name: 'activity', type: 'XueanActivitySummary | null', optional: false },
+      { name: 'lessonId', type: 'string', optional: false },
+      { name: 'lang', type: 'string', optional: true },
+      {
+        name: 'onSaved',
+        type: '() => void | Promise<void>',
+        optional: true,
+        description: '插件写入自己的字段后，可调用它通知宿主刷新活动列表。',
+      },
+      {
+        name: 'commandPayload',
+        type: '{ activityId?: string; lessonId: string; activityType: string; sectionId: string }',
+        optional: true,
+      },
+      { name: 'dispatcher', type: 'IHostActionDispatcher', optional: true },
+    ],
+  },
   'xuean.activity.student': {
     propsType: 'XueanActivityStudentSlotProps',
     fields: [
@@ -1239,6 +1266,22 @@ export const SLOT_PROPS_CONTRACTS: Readonly<Record<string, SlotPropsContract>> =
         optional: true,
         description: '`progress` 中的最大 `revision`；宿主每次落库都会推进，可用来跳过重复渲染。',
       },
+    ],
+  },
+  'xuean.courseware.card.action': {
+    propsType: 'XueanCoursewareCardActionSlotProps',
+    fields: [
+      { name: 'coursewareUuid', type: 'string', optional: false },
+      { name: 'coursewareName', type: 'string', optional: false },
+      { name: 'activityId', type: 'string', optional: true },
+      { name: 'lessonId', type: 'string', optional: true },
+      { name: 'lang', type: 'string', optional: true },
+      {
+        name: 'commandPayload',
+        type: '{ coursewareUuid: string; activityId?: string; lessonId?: string }',
+        optional: false,
+      },
+      { name: 'dispatcher', type: 'IHostActionDispatcher', optional: true },
     ],
   },
   'xuean.editor.toolbar': {

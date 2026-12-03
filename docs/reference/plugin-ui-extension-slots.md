@@ -9,7 +9,7 @@
 
 ## 1. 完整扩展槽位清单
 
-### 前端 `ExtensionSlot` 联合类型（`src/plugin-host/types.ts` 的 `ExtensionSlot`，共 **186** 个字符串字面量成员，2026-12-03 复核；`anchor:*` 是**另一套**开放命名空间，见 `AnchorSlot`。本节代码块与 `types.ts` 逐条对齐）
+### 前端 `ExtensionSlot` 联合类型（`src/plugin-host/types.ts` 的 `ExtensionSlot`，共 **188** 个字符串字面量成员，2026-12-03 复核；`anchor:*` 是**另一套**开放命名空间，见 `AnchorSlot`。本节代码块与 `types.ts` 逐条对齐）
 
 > 计数口径（可复跑）：取 `export type ExtensionSlot =` 到其结尾 `;` 之间的所有 `  | '...'` 行去重计数。**不要**用 `grep -c "^  | '" src/plugin-host/types.ts` —— 该文件里还有别的联合类型用了同样的缩进，会把数字虚高。
 >
@@ -237,6 +237,8 @@ export type ExtensionSlot =
   | 'xuean.activity.card.action' // 教师活动卡片操作区
   | 'xuean.activity.card.badge' // 教师活动卡片状态角标
   | 'xuean.activity.editor.footer' // 活动编辑弹窗底部操作栏（按 activityType 分发）
+  | 'xuean.activity.editor.section' // 活动编辑弹窗的单个分组内追加字段（按 sectionId 分发）
+  | 'xuean.courseware.card.action' // 已选课件卡操作区（课件元数据旁的动作）
   | 'xuean.activity.student.addon' // 学生活动卡片附加区（按 activityType 分发）
   | 'xuean.progress.summary' // 学生学案进度摘要区
   | 'xuean.home.block' // 学生学案首页块区域（聚合卡片 / 推荐内容）
@@ -261,7 +263,7 @@ export type AnyExtensionSlot = ExtensionSlot | AnchorSlot | (string & {});
 
 ### 后端 manifest `contributes` 键（`packages/core/plugin-host/contribution-registry.ts`，镜像 `packages/plugin-sdk/openlearn.d.ts`）
 
-> **一致性不变量（Issue IKZWW7）**：`CONTRIBUTES_SLOT_KEYS` 现为 **198** 个键 —— 其中 **186** 个是与上文 `ExtensionSlot` 同名的槽位键（A 组严格 87 + B 组宽松 105，两组不相交），另有 **12** 个非槽位声明键：`locales`、`timeline.segments`、`palette.items`、`teacher.cockpit.widget`、`workspace.view`、`assessment.question_type`、`learning.surface`、`mode.pack`、`ai.persona.provider`、`schedules`、`automations`、`ai_tools`。
+> **一致性不变量（Issue IKZWW7）**：`CONTRIBUTES_SLOT_KEYS` 现为 **200** 个键 —— 其中 **188** 个是与上文 `ExtensionSlot` 同名的槽位键（A 组严格 79 + B 组宽松 109，两组不相交），另有 **12** 个非槽位声明键：`locales`、`timeline.segments`、`palette.items`、`teacher.cockpit.widget`、`workspace.view`、`assessment.question_type`、`learning.surface`、`mode.pack`、`ai.persona.provider`、`schedules`、`automations`、`ai_tools`。
 > 此前有 31 个槽位只存在于联合类型、未进 manifest 白名单：第三方声明后安装期不校验，且注册链在 `assertSlotExists` 中判为未知 slot（`OPENLEARN_EXTENSION_STRICT_SLOTS=strict` 下直接抛错）。现已全部补齐，并由 `scripts/__tests__/extension-points-parity.test.ts` 直接解析 `types.ts` 联合类型与 `CONTRIBUTES_SLOT_KEYS` 比对，漂移即红。分组明细见 `docs/agent/contracts/contributes-groups.json`。
 
 - `classroom.tool` → `ClassroomToolConfig`
@@ -315,7 +317,7 @@ export type AnyExtensionSlot = ExtensionSlot | AnchorSlot | (string & {});
 
 实测口径：遍历 `src/**/*.tsx`（排除 `__tests__`），解析 `<ExtensionPointRenderer ... slot="…">`。
 
-- 生产调用点上的**固定名槽位值随版本增长**（当前联合类型 186 个成员，以 `docs/agent/contracts/slots.json` 为准；`command_palette.item` / `quick_insert.item` / `ai.prompt.template` / `ai.skill.provider` 等是**数据型或服务端消费**槽位，不经过渲染器，契约见 §12.7。消费率口径见文末统计节，复核命令见下）；
+- 生产调用点上的**固定名槽位值随版本增长**（当前联合类型 188 个成员，以 `docs/agent/contracts/slots.json` 为准；`command_palette.item` / `quick_insert.item` / `ai.prompt.template` / `ai.skill.provider` 等是**数据型或服务端消费**槽位，不经过渲染器，契约见 §12.7。消费率口径见文末统计节，复核命令见下）；
 - 另有 **8 个** `anchor:*` 锚点槽位（见 §1.1 附注）。
 
 | 槽位                                    | 渲染调用点（`src/` 下）                                                                                                                 | 调用点传入的 `slotProps`                                                                                                                                                                                                                                  |
@@ -500,6 +502,8 @@ export type AnyExtensionSlot = ExtensionSlot | AnchorSlot | (string & {});
 | `xuean.activity.card.action`            | `XueanActivitiesPanel.tsx`（活动卡片操作区）                                                                                            | `{ activity, index, lang, commandPayload }`                                                                                                                                                                                                               |
 | `xuean.activity.card.badge`             | `XueanActivitiesPanel.tsx`（活动卡片状态角标行）                                                                                        | `{ activity, index, lang }`                                                                                                                                                                                                                               |
 | `xuean.activity.editor.footer`          | `XueanActivitiesPanel.tsx`（活动编辑弹窗底部操作栏，按 `activityType` 分发）                                                            | `{ activityType, activity, lessonId, onSaved, commandPayload, lang }`                                                                                                                                                                                     |
+| `xuean.activity.editor.section`         | `XueanActivitiesPanel.tsx` 的 `FormSection`（编辑弹窗的 6 个分组内，按 `sectionId` 分发）                                               | `{ sectionId, activityType, activity, lessonId, onSaved, commandPayload, lang }`                                                                                                                                                                          |
+| `xuean.courseware.card.action`          | `SelectedCoursewareCard.tsx`（已选课件卡的操作区，紧邻「更换 / 解绑」）                                                                 | `{ coursewareUuid, coursewareName, activityId, lessonId, lang, commandPayload }`                                                                                                                                                                          |
 | `xuean.activity.student.addon`          | `StudentXueanView.tsx`（学生活动卡片底部，按 `activityType` 分发）                                                                      | `{ activity, activityType, lessonId, progress, lang }`                                                                                                                                                                                                    |
 | `xuean.progress.summary`                | `StudentXueanView.tsx`（学案头部进度条旁）                                                                                              | `{ lessonId, completedCount, total, percent, lang }`                                                                                                                                                                                                      |
 | `xuean.home.block`                      | `StudentXueanView.tsx`（学案首页块区域，整块渲染一次）                                                                                  | `{ lessonId, blocks, lang }`                                                                                                                                                                                                                              |
@@ -1689,15 +1693,17 @@ ctx.ui.registerExtensionPoint('xuean.activity.student', {
 
 ### 12.10 学案编排与学习过程槽位
 
-| 槽位                           | 容器语义   | 用途                                                          |
-| ------------------------------ | ---------- | ------------------------------------------------------------- |
-| `xuean.editor.toolbar`         | ActionItem | 编排器工具栏：批量导入、AI 生成活动、模板                     |
-| `xuean.activity.card.action`   | ActionItem | 活动卡片操作：复制、导出、预览                                |
-| `xuean.activity.card.badge`    | 微徽章     | 活动状态角标：覆盖度预警、未交提醒                            |
-| `xuean.activity.editor.footer` | ActionItem | 编辑弹窗底部操作（按 `activityType` 分发）                    |
-| `xuean.activity.student.addon` | Panel      | 学生活动附加区：笔记、提问、AI 辅导（按 `activityType` 分发） |
-| `xuean.progress.summary`       | Panel      | 学案进度摘要：完成度分析、学习路径                            |
-| `xuean.home.block`             | Panel      | 学案首页块区域：聚合卡片、推荐内容                            |
+| 槽位                            | 容器语义   | 用途                                                          |
+| ------------------------------- | ---------- | ------------------------------------------------------------- |
+| `xuean.editor.toolbar`          | ActionItem | 编排器工具栏：批量导入、AI 生成活动、模板                     |
+| `xuean.activity.card.action`    | ActionItem | 活动卡片操作：复制、导出、预览                                |
+| `xuean.activity.card.badge`     | 微徽章     | 活动状态角标：覆盖度预警、未交提醒                            |
+| `xuean.activity.editor.footer`  | ActionItem | 编辑弹窗底部操作（按 `activityType` 分发）                    |
+| `xuean.activity.editor.section` | Panel      | 编辑弹窗分组内追加字段（按 `sectionId` 分发）                 |
+| `xuean.courseware.card.action`  | ActionItem | 已选课件卡操作：AI 分析、换封面、打开课件库（声明式可直用）   |
+| `xuean.activity.student.addon`  | Panel      | 学生活动附加区：笔记、提问、AI 辅导（按 `activityType` 分发） |
+| `xuean.progress.summary`        | Panel      | 学案进度摘要：完成度分析、学习路径                            |
+| `xuean.home.block`              | Panel      | 学案首页块区域：聚合卡片、推荐内容                            |
 
 约定：
 
@@ -1826,20 +1832,60 @@ inline 插件则拿到下表列出的上下文。
 `security_warnings` 与 HTML 正文。`refresh` 重载课件列表；发布、转码、版权登记这类动作
 建议先派发命令再由插件自己调 `refresh`，宿主不在成功后隐式刷新。
 
+### 12.15 活动编辑弹窗分组扩展与已选课件卡动作（IL00IP）
+
+`xuean.activity.editor.section` 把编辑弹窗拆成 6 个可插槽的分组，插件只出现在它声明的分组里；`xuean.courseware.card.action` 给「已选课件卡」加动作。
+
+| 槽位                            | 分发键                                      | 声明示例                                                                                     |
+| ------------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `xuean.activity.editor.section` | `sectionId`（必填）+ `activityType`（可选） | `{ "id": "rubric-helper", "sectionId": "grading", "commandType": "acme.ai_rubric_suggest" }` |
+| `xuean.courseware.card.action`  | 无（整卡共享）                              | `{ "id": "analyze", "label": "AI 分析课件", "commandType": "acme.analyze_courseware" }`      |
+
+`sectionId` 取值与弹窗分组一一对应：
+
+| sectionId  | 分组       | 典型用途                       |
+| ---------- | ---------- | ------------------------------ |
+| `basic`    | 基本信息   | 活动编号 / 关联知识点          |
+| `config`   | 内容配置   | 给内置类型的正文追加结构化字段 |
+| `schedule` | 提交与时间 | 分段截止、补交通道             |
+| `flags`    | 标记       | 额外可见性策略                 |
+| `grading`  | 评分       | 量规模板、AI 预评分            |
+| `surface`  | 互动组件   | 课件质量检查、封面生成         |
+
+约定：
+
+- `activityType` 不声明 = 所有活动类型通用；声明了则精确匹配（与 `xuean.activity.editor` 同构）。
+- 按分组渲染的是**追加**区域，不替换宿主字段；插件自己的数据走 `commandType` 或自己的 REST 端点，不要塞进 `config_json`。
+- `xuean.courseware.card.action` 的 `commandPayload` 已带 `coursewareUuid` / `activityId` / `lessonId`，声明式命令可直接读取。
+- 编辑弹窗整体在 `<form>` 内，`section` 槽位里的按钮同样要显式写 `type="button"`。
+
+```json
+{
+  "contributes": {
+    "xuean.activity.editor.section": [
+      { "id": "rubric-helper", "label": "AI 量规建议", "sectionId": "grading", "commandType": "acme.ai_rubric_suggest" }
+    ],
+    "xuean.courseware.card.action": [
+      { "id": "analyze", "label": "AI 分析课件", "commandType": "acme.analyze_courseware" }
+    ]
+  }
+}
+```
+
 ---
 
 ## 13. 统计口径
 
 | 指标                                                           | 数值                                                                                                                                                                                                      |
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ExtensionSlot` 联合类型成员                                   | **186**                                                                                                                                                                                                   |
-| 生产调用点（`src/**/*.tsx`，排除 `__tests__`）上的固定名槽位值 | **169**（`99` / `98` / `116` / `121` 为历史记录）                                                                                                                                                         |
-| 其中属于 `ExtensionSlot` 联合类型                              | **169**                                                                                                                                                                                                   |
+| `ExtensionSlot` 联合类型成员                                   | **188**                                                                                                                                                                                                   |
+| 生产调用点（`src/**/*.tsx`，排除 `__tests__`）上的固定名槽位值 | **179**（`99` / `98` / `116` / `121` / `169` 为历史记录）                                                                                                                                                 |
+| 其中属于 `ExtensionSlot` 联合类型                              | **179**                                                                                                                                                                                                   |
 | 不在联合类型内但有渲染器的字符串槽位                           | **0**                                                                                                                                                                                                     |
 | 已挂载的 `anchor:*` 锚点槽位                                   | **8**                                                                                                                                                                                                     |
 | 无渲染器的 `ExtensionSlot` 成员（数据型 / 服务端消费）         | **9**（`ai.prompt.template`、`ai.skill.provider`、`command_palette.item`、`quick_insert.item`、`computer_lab.seating.save_hook`、`courseware.host`、`global.setting`、`nav.item`、`xuean.activity.type`） |
 | `ExtensionPointRenderer` 唯一槽位值总数（固定名 + 锚点）       | 随版本增长（含 8 个 `anchor:*` 锚点）                                                                                                                                                                     |
-| 在本页有使用说明的槽位（含 props 表 / 专项小节 / 代码示例）    | **186 / 186**                                                                                                                                                                                             |
+| 在本页有使用说明的槽位（含 props 表 / 专项小节 / 代码示例）    | **188 / 188**                                                                                                                                                                                             |
 
 > 复核命令：`python3 audit-tools/extract_slots.py --repo .`（槽位清单真值）与 `python3 audit-tools/slots_coverage.py --repo .`（文档覆盖分级）。两者均已接入 `bash audit-tools/run.sh`：**L0（文档中完全不存在）计为 drift 并阻断门禁**，L1/L2 仅作提示输出。
 >
@@ -1861,3 +1907,4 @@ inline 插件则拿到下表列出的上下文。
 > 2026-12-03 更新（Issue IKZWW7）：**不新增槽位**，把 31 个「联合类型已有、manifest 白名单未登记」的槽位补进 `frontendSlotsShape`（`assignment.grade.*`、`classroom.active_segment.*`、`classroom.outline.*`、`classroom.prep*`、互动课堂顶栏 8 项、备课端 4 项、学生端 3 项、课表与向导 3 项、`header.async_task.item`、`xuean.activity.teacher`、`peer_review.work.preview`）。manifest 的槽位键与 `ExtensionSlot` **178** 项现已一一对应（另有 9 个非槽位声明键），并新增 `scripts/__tests__/extension-points-parity.test.ts` 防漂移护栏。
 > 2026-12-03 更新（IKZWW7 · P0-2）：新增 5 个业务闭环槽位 —— `gradebook.toolbar.action`、`gradebook.column.addon`、`notification.item`、`assignment.list.toolbar.action`、`assignment.card.action`，`ExtensionSlot` 成员数增至 **183**，manifest 槽位键同步对齐为 183（当时合计 192 个 contributes 键），契约见 §12.12。
 > 2026-12-03 更新（IKZWW7 · P1/P2）：P1 新增 3 个非槽位声明键（`schedules` / `automations` / `ai_tools`）；P2 新增 `plugin.center.tab`，`ExtensionSlot` 成员数增至 **184**，contributes 键合计 **198**；同批新增课件库 `courseware.hub.toolbar` / `courseware.card.action`，成员数 **186**，契约见 §12.13 / §12.14。
+> 2026-12-03 更新（IL00IP 后续）：新增 `xuean.activity.editor.section`（编辑弹窗按 `sectionId` 分组分发，`activityType` 可选）与 `xuean.courseware.card.action`（已选课件卡操作区），`ExtensionSlot` 成员数增至 **188**，contributes 键合计 **200**，props 契约 **91** 个，契约见 §12.15。

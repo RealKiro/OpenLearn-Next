@@ -294,7 +294,7 @@ sync.register('ext-sync', {
 | `student.lesson.tool`      | 学生端课中互动小工具                       | `id`, `label`, `icon`                                  |
 | `anchor:*`                 | 宿主原生按钮/元素前后（锚点槽位，v0.2.6+） | `id`, `label`, `icon`, `placement`（`before`/`after`） |
 
-> **注意**：上表仅列举最早一批核心槽位，**并非全集**。manifest `contributes` 现有 **198** 个键：**186** 个与前端 `ExtensionSlot` 联合类型同名且一一对应（Issue IKZWW7 已把此前漏登记的 31 个补齐，并新增 `gradebook.*` / `notification.item` / `assignment.list.*` 5 个业务闭环槽位），另有 12 个非槽位声明键（`locales` / `timeline.segments` / `palette.items` / `teacher.cockpit.widget` / `workspace.view` / `assessment.question_type` / `learning.surface` / `mode.pack` / `ai.persona.provider` / `schedules` / `automations` / `ai_tools`）。完整清单与配置字段以 [UI 扩展槽位全目录](../reference/plugin-ui-extension-slots.md) 为权威，分组明细见 `docs/agent/contracts/contributes-groups.json`。
+> **注意**：上表仅列举最早一批核心槽位，**并非全集**。manifest `contributes` 现有 **200** 个键：**188** 个与前端 `ExtensionSlot` 联合类型同名且一一对应（Issue IKZWW7 已把此前漏登记的 31 个补齐，并新增 `gradebook.*` / `notification.item` / `assignment.list.*` 5 个业务闭环槽位），另有 12 个非槽位声明键（`locales` / `timeline.segments` / `palette.items` / `teacher.cockpit.widget` / `workspace.view` / `assessment.question_type` / `learning.surface` / `mode.pack` / `ai.persona.provider` / `schedules` / `automations` / `ai_tools`）。完整清单与配置字段以 [UI 扩展槽位全目录](../reference/plugin-ui-extension-slots.md) 为权威，分组明细见 `docs/agent/contracts/contributes-groups.json`。
 
 > 锚点槽位是开放命名空间，具体锚点 id 由宿主定义并公布，见 [`anchor-slots.md`](./anchor-slots.md)。
 

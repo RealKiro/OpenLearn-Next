@@ -8,12 +8,17 @@ import { useEffect, useState } from 'react';
 import { CoursewarePreviewFrame } from './CoursewarePreviewFrame';
 import { normalizeCoursewareList, type CoursewareRow } from './CoursewarePicker';
 import { formatBytes } from '../../../utils/formatBytes';
+import { ExtensionPointRenderer } from '../../../plugin-host/extension-point-renderer';
 
 interface SelectedCoursewareCardProps {
   /** 已绑定的课件 uuid（活动 contentRef.source.id） */
   uuid: string;
   /** 选择器刚回传的行；缺省时卡片自行按 uuid 回查列表 */
   row?: CoursewareRow | null;
+  /** 所属活动与课节：下发给 `xuean.courseware.card.action` 的插件 */
+  activityId?: string;
+  lessonId?: string;
+  lang?: string;
   /** 打开选择器更换课件 */
   onChange: () => void;
   /** 清空绑定 */
@@ -25,7 +30,15 @@ function formatTime(timestamp: number | undefined): string {
   return new Date(timestamp).toLocaleString('zh-CN', { hour12: false });
 }
 
-export function SelectedCoursewareCard({ uuid, row, onChange, onClear }: SelectedCoursewareCardProps) {
+export function SelectedCoursewareCard({
+  uuid,
+  row,
+  activityId,
+  lessonId,
+  lang,
+  onChange,
+  onClear,
+}: SelectedCoursewareCardProps) {
   const [resolved, setResolved] = useState<CoursewareRow | null>(row ?? null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -117,7 +130,21 @@ export function SelectedCoursewareCard({ uuid, row, onChange, onClear }: Selecte
             <span className="font-mono">{resolved.uuid.slice(0, 8)}</span>
           </p>
         </div>
-        <div className="flex shrink-0 gap-1">
+        <div className="flex shrink-0 items-center gap-1">
+          {/* 插件动作区：声明式 `{ id, label, commandType }` 会被渲染成行内按钮 */}
+          <ExtensionPointRenderer
+            slot="xuean.courseware.card.action"
+            slotProps={{
+              coursewareUuid: resolved.uuid,
+              coursewareName: title,
+              activityId,
+              lessonId,
+              lang,
+              commandPayload: { coursewareUuid: resolved.uuid, activityId, lessonId },
+            }}
+            lang={lang}
+            fallback={null}
+          />
           <button
             type="button"
             onClick={onChange}

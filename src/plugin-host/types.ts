@@ -313,6 +313,8 @@ export type ExtensionSlot =
   | 'xuean.activity.card.action' // 教师活动卡片操作区（复制 / 导出 / 预览）
   | 'xuean.activity.card.badge' // 教师活动卡片状态角标（覆盖度预警 / 未交提醒）
   | 'xuean.activity.editor.footer' // 活动编辑弹窗底部操作栏（按 activityType 分发）
+  | 'xuean.activity.editor.section' // 活动编辑弹窗的单个分组内追加字段（按 sectionId 分发）
+  | 'xuean.courseware.card.action' // 已选课件卡操作区（课件元数据旁的动作，如 AI 分析 / 换封面）
   | 'xuean.activity.student.addon' // 学生活动卡片附加区（笔记 / 提问 / AI 辅导）
   | 'xuean.progress.summary' // 学生学案进度摘要区（完成度分析 / 学习路径）
   | 'xuean.home.block' // 学生学案首页块区域（聚合卡片 / 推荐内容）
@@ -1652,6 +1654,31 @@ export interface XueanActivityCardBadgeSlotProps {
   activity: XueanActivitySummary;
   index: number;
   lang?: string;
+}
+
+/** Props passed to xuean.activity.editor.section extensions（编辑弹窗内按分组追加字段） */
+export interface XueanActivityEditorSectionSlotProps {
+  /** 分组标识，与弹窗里的 6 个 `FormSection` 一一对应 */
+  sectionId: 'basic' | 'config' | 'schedule' | 'flags' | 'grading' | 'surface';
+  activityType: string;
+  activity: XueanActivitySummary | null;
+  lessonId: string;
+  lang?: string;
+  /** 插件写入自己的字段后，可调用它通知宿主刷新活动列表。 */
+  onSaved?: () => void | Promise<void>;
+  commandPayload?: { activityId?: string; lessonId: string; activityType: string; sectionId: string };
+  dispatcher?: IHostActionDispatcher;
+}
+
+/** Props passed to xuean.courseware.card.action extensions（已选课件卡操作区） */
+export interface XueanCoursewareCardActionSlotProps {
+  coursewareUuid: string;
+  coursewareName: string;
+  activityId?: string;
+  lessonId?: string;
+  lang?: string;
+  commandPayload: { coursewareUuid: string; activityId?: string; lessonId?: string };
+  dispatcher?: IHostActionDispatcher;
 }
 
 /** Props passed to xuean.activity.editor.footer extensions */

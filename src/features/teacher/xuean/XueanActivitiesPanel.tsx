@@ -84,16 +84,24 @@ const FORM_SECTION_TONES = {
 
 type FormSectionTone = keyof typeof FORM_SECTION_TONES;
 
+/** 活动编辑弹窗的分组标识，与 `xuean.activity.editor.section` 的 sectionId 一一对应。 */
+type EditorSectionId = 'basic' | 'config' | 'schedule' | 'flags' | 'grading' | 'surface';
+
 /** 表单分区块：fieldset/legend 承担语义分组，颜色只是视觉锚点。 */
 function FormSection({
   tone,
   title,
   hint,
+  sectionId,
+  extensionProps,
   children,
 }: {
   tone: FormSectionTone;
   title: string;
   hint?: string;
+  sectionId?: EditorSectionId;
+  /** 传给 section 槽位的白名单上下文（activityType / activity / lessonId / onSaved / lang） */
+  extensionProps?: Record<string, unknown>;
   children: ReactNode;
 }) {
   const palette = FORM_SECTION_TONES[tone];
@@ -102,6 +110,13 @@ function FormSection({
       <legend className={`px-1 text-[11px] font-bold tracking-wide ${palette.legend}`}>{title}</legend>
       {hint ? <p className="text-[10px] text-muted">{hint}</p> : null}
       {children}
+      {sectionId ? (
+        <ExtensionPointRenderer
+          slot="xuean.activity.editor.section"
+          slotProps={{ ...extensionProps, sectionId }}
+          fallback={null}
+        />
+      ) : null}
     </fieldset>
   );
 }
@@ -672,6 +687,16 @@ function ActivityEditor({
     onSaved();
   };
 
+  // 分组级扩展槽（xuean.activity.editor.section）的共享上下文：
+  // 只下发这些白名单字段，不把整个表单状态交给插件。
+  const editorExtensionProps = {
+    activityType: form.type,
+    activity: existing ? toActivitySummary(existing) : null,
+    lessonId,
+    onSaved,
+    lang,
+  };
+
   return (
     <div
       className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4"
@@ -699,7 +724,13 @@ function ActivityEditor({
         </div>
 
         {/* 区块 1：基本信息。分组用 fieldset/legend 表达语义，颜色只做视觉锚点。 */}
-        <FormSection tone="neutral" title="基本信息" hint="先确定活动类型与标题，下方区块会随类型变化。">
+        <FormSection
+          tone="neutral"
+          title="基本信息"
+          hint="先确定活动类型与标题，下方区块会随类型变化。"
+          sectionId="basic"
+          extensionProps={editorExtensionProps}
+        >
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
               <label className="block text-xs font-semibold text-muted">活动类型</label>
@@ -737,6 +768,8 @@ function ActivityEditor({
             tone="sky"
             title="内容配置"
             hint="这部分由活动类型决定：插件活动由插件接管，测验引用试卷，其余填写练习要求等。"
+            sectionId="config"
+            extensionProps={editorExtensionProps}
           >
             {/* 插件活动：编辑能力由插件提供；未加载时仍可保存通用字段。 */}
             {isPluginActivityType(form.type) ? (
@@ -796,7 +829,13 @@ function ActivityEditor({
         ) : null}
 
         {/* 区块 3：提交与时间 */}
-        <FormSection tone="violet" title="提交与时间" hint="留空即「立即对学生可见」与「无截止时间」。">
+        <FormSection
+          tone="violet"
+          title="提交与时间"
+          hint="留空即「立即对学生可见」与「无截止时间」。"
+          sectionId="schedule"
+          extensionProps={editorExtensionProps}
+        >
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="space-y-2">
               <label className="block text-xs font-semibold text-muted">提交物类型（可选）</label>
@@ -832,7 +871,13 @@ function ActivityEditor({
         </FormSection>
 
         {/* 区块 4：标记 */}
-        <FormSection tone="emerald" title="标记" hint="决定学生端是否必须完成、是否可见，以及是否开放互评。">
+        <FormSection
+          tone="emerald"
+          title="标记"
+          hint="决定学生端是否必须完成、是否可见，以及是否开放互评。"
+          sectionId="flags"
+          extensionProps={editorExtensionProps}
+        >
           <div className="flex flex-wrap gap-4">
             <label className="flex items-center gap-2 text-sm cursor-pointer">
               <input
@@ -862,7 +907,13 @@ function ActivityEditor({
         </FormSection>
 
         {/* 区块 5：评分 */}
-        <FormSection tone="amber" title="评分" hint="批阅时参考此量规打分。留空则使用自由分。">
+        <FormSection
+          tone="amber"
+          title="评分"
+          hint="批阅时参考此量规打分。留空则使用自由分。"
+          sectionId="grading"
+          extensionProps={editorExtensionProps}
+        >
           <label className="block text-xs font-semibold text-muted">评价量规（可选，JSON）</label>
           <textarea
             value={form.rubricJson}
@@ -878,6 +929,8 @@ function ActivityEditor({
           tone="primary"
           title="互动组件内容（可选）"
           hint="绑定后学生端由统一宿主渲染；选「不绑定」则只保留上方内容。"
+          sectionId="surface"
+          extensionProps={editorExtensionProps}
         >
           <div role="radiogroup" aria-label="互动组件渲染方式" className="grid gap-2 sm:grid-cols-2">
             <button
@@ -949,6 +1002,9 @@ function ActivityEditor({
                   <SelectedCoursewareCard
                     uuid={surfaceSourceId}
                     row={selectedCourseware}
+                    activityId={existing?.id}
+                    lessonId={lessonId}
+                    lang={lang}
                     onChange={() => setCoursewarePickerOpen(true)}
                     onClear={() => {
                       setSurfaceSourceId('');

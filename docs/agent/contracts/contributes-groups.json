@@ -163,6 +163,8 @@
     "xuean.activity.student.addon",
     "xuean.progress.summary",
     "xuean.home.block",
+    "xuean.activity.editor.section",
+    "xuean.courseware.card.action",
     "assignment.grade.toolbar.action",
     "assignment.grade.item.addon",
     "assignment.grade.rubric.addon",
@@ -204,7 +206,7 @@
     "courseware.card.action"
   ],
   "a_total": 90,
-  "b_total": 108,
+  "b_total": 110,
   "a_not_in_extension_slot": [
     "ai.persona.provider",
     "ai_tools",

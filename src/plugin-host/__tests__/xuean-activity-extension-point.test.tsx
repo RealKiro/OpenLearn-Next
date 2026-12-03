@@ -191,4 +191,69 @@ describe('ExtensionPointRenderer — xuean.activity.* 按活动类型分发', ()
     expect(await screen.findByTestId('lab-footer')).toBeTruthy();
     expect(await screen.findByTestId('lab-addon')).toBeTruthy();
   });
+
+  it('xuean.activity.editor.section 只渲染命中 sectionId 的扩展，并按 activityType 过滤', async () => {
+    const register = usePluginHostStore.getState().registerExtensionPoint;
+    register('xuean.activity.editor.section', {
+      id: 'grading-helper',
+      label: 'AI 量规建议',
+      pluginId: 'ext-acme',
+      slotProps: { sectionId: 'grading' },
+      component: lazyComponent(<span data-testid="grading-helper">grading</span>),
+    });
+    register('xuean.activity.editor.section', {
+      id: 'basic-helper',
+      label: '关联知识点',
+      pluginId: 'ext-acme',
+      slotProps: { sectionId: 'basic' },
+      component: lazyComponent(<span data-testid="basic-helper">basic</span>),
+    });
+    register('xuean.activity.editor.section', {
+      id: 'lab-grading',
+      label: '实验专用量规',
+      pluginId: 'ext-acme',
+      slotProps: { sectionId: 'grading', activityType: '@acme/lab:experiment' },
+      component: lazyComponent(<span data-testid="lab-grading">lab grading</span>),
+    });
+
+    renderWithHost(
+      <ExtensionPointRenderer
+        slot="xuean.activity.editor.section"
+        slotProps={{ sectionId: 'grading', activityType: 'reading', lessonId: 'lesson-1' }}
+      />,
+    );
+
+    expect(await screen.findByTestId('grading-helper')).toBeTruthy();
+    // 其它分组的扩展不串场
+    expect(screen.queryByTestId('basic-helper')).toBeNull();
+    // 声明了 activityType 但不匹配的扩展也不出现
+    expect(screen.queryByTestId('lab-grading')).toBeNull();
+  });
+
+  it('xuean.courseware.card.action 下发课件与活动的白名单上下文', async () => {
+    const factory = () =>
+      Promise.resolve({
+        default: (props: { coursewareUuid?: string; activityId?: string }) => (
+          <span data-testid="cw-action">
+            {String(props.coursewareUuid)}:{String(props.activityId)}
+          </span>
+        ),
+      });
+    (factory as unknown as { __isLazyFactory?: boolean }).__isLazyFactory = true;
+    usePluginHostStore.getState().registerExtensionPoint('xuean.courseware.card.action', {
+      id: 'analyze',
+      label: 'AI 分析课件',
+      pluginId: 'ext-acme',
+      component: factory,
+    });
+
+    renderWithHost(
+      <ExtensionPointRenderer
+        slot="xuean.courseware.card.action"
+        slotProps={{ coursewareUuid: 'u1', activityId: 'act-1', lessonId: 'lesson-1' }}
+      />,
+    );
+
+    expect((await screen.findByTestId('cw-action')).textContent).toBe('u1:act-1');
+  });
 });

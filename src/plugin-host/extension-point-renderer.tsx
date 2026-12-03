@@ -565,6 +565,22 @@ export function ExtensionPointRenderer({
     }
   }
 
+  // xuean.activity.editor.section —— 活动编辑弹窗按**分组**分发（IL00IP 后续）。
+  // 只给「评分」分组加字段的插件不该出现在「基本信息」里；所以 sectionId 必填，
+  // activityType 可选 —— 声明了就只在对应活动类型出现，不声明则是全类型通用。
+  if (slot === 'xuean.activity.editor.section') {
+    const wantedSection = String(slotProps?.sectionId ?? '');
+    if (!wantedSection) return null;
+    const wantedType = String(slotProps?.activityType ?? slotProps?.activity?.type ?? '');
+    extensions = extensions.filter((ext) => {
+      const cfg = (ext.slotProps ?? {}) as Record<string, unknown>;
+      const declaredSection = (ext as { sectionId?: string }).sectionId ?? cfg.sectionId;
+      if (String(declaredSection ?? '') !== wantedSection) return false;
+      const declaredType = (ext as { activityType?: string }).activityType ?? cfg.activityType;
+      return declaredType == null || String(declaredType) === wantedType;
+    });
+  }
+
   if (slot === 'classroom.prep' || slot === 'classroom.outline') {
     const wanted =
       slot === 'classroom.outline'

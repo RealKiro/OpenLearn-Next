@@ -181,10 +181,12 @@
     "xuean.activity.card.badge",
     "xuean.activity.editor",
     "xuean.activity.editor.footer",
+    "xuean.activity.editor.section",
     "xuean.activity.student",
     "xuean.activity.student.addon",
     "xuean.activity.teacher",
     "xuean.activity.type",
+    "xuean.courseware.card.action",
     "xuean.editor.toolbar",
     "xuean.home.block",
     "xuean.progress.summary"
@@ -199,5 +201,5 @@
     "anchor:whiteboard-toolbar:presentation",
     "anchor:whiteboard-toolbar:rollcall"
   ],
-  "total": 186
+  "total": 188
 }

@@ -925,6 +925,9 @@ const frontendSlotsShape = {
   'xuean.activity.student.addon': z.array(xueanActivityRendererSchema).optional(),
   'xuean.progress.summary': z.array(frontendSlotEntrySchema).optional(),
   'xuean.home.block': z.array(frontendSlotEntrySchema).optional(),
+  // 活动编辑弹窗的分组级扩展与已选课件卡操作区（按 sectionId 分发，宽松兜底）
+  'xuean.activity.editor.section': z.array(frontendSlotEntrySchema).optional(),
+  'xuean.courseware.card.action': z.array(frontendSlotEntrySchema).optional(),
   // ── Issue IKZWW7：宿主编译期已有、manifest 白名单漏登记的槽位 ──
   // 这些槽位在 `src/plugin-host/types.ts` 的 ExtensionSlot 联合类型里已存在，
   // 但没进本白名单 —— 后果是第三方声明时安装期不校验，且注册链在
