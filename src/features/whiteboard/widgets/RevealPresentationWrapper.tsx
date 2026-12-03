@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import Markdown from 'react-markdown';
 import { FileDown } from 'lucide-react';
@@ -83,6 +83,67 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { shouldHandleSurfaceShortcut } from '../../learning-surface/keyboard';
+
+// ── 幻灯片缩放舞台 ────────────────────────────────────────────────────────
+/**
+ * 幻灯片是固定比例的演示介质：组件被拉大（如「铺满白板」）时，内部这张幻灯片
+ * 必须跟着铺满可用空间，而不是停在 `max-w-2xl` 的小卡片上。
+ *
+ * 做法是先把幻灯片按 672×378（16:9）设计尺寸排版，再整体等比缩放到可用空间
+ * 能容纳的最大 16:9 矩形。这样既不会像 `aspect-video` + `max-h-full` 那样被
+ * 夹住高度导致比例失真，字号与内边距也会随幻灯片一起等比放大 —— 等价于把
+ * 幻灯片当成一张画布来放大，而不是只放大一个外侧容器。
+ */
+const SLIDE_STAGE_WIDTH = 672;
+const SLIDE_STAGE_HEIGHT = 378;
+
+function SlideStage({
+  className,
+  testId,
+  children,
+}: {
+  className?: string;
+  testId?: string;
+  children: React.ReactNode;
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  // 首帧按 1 倍渲染：测量在 layout 阶段完成，不会有人看到未缩放的一帧；
+  // jsdom 里 clientWidth/clientHeight 恒为 0，保留 1 倍才能让内容照常进 DOM。
+  const [scale, setScale] = useState(1);
+
+  useLayoutEffect(() => {
+    const node = hostRef.current;
+    if (!node) return;
+    const measure = () => {
+      const width = node.clientWidth;
+      const height = node.clientHeight;
+      if (width <= 0 || height <= 0) return;
+      const next = Math.min(width / SLIDE_STAGE_WIDTH, height / SLIDE_STAGE_HEIGHT);
+      setScale((prev) => (Math.abs(prev - next) < 0.001 ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div ref={hostRef} className={`relative min-h-0 min-w-0 overflow-hidden ${className ?? ''}`}>
+      <div
+        data-testid={testId}
+        className="absolute left-1/2 top-1/2"
+        style={{
+          width: SLIDE_STAGE_WIDTH,
+          height: SLIDE_STAGE_HEIGHT,
+          transform: `translate(-50%, -50%) scale(${scale})`,
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
 
 export function RevealPresentationWrapper({
   elementId,
@@ -431,6 +492,39 @@ export function RevealPresentationWrapper({
       </div>
     );
   };
+
+  /**
+   * Markdown 幻灯片本体：按 672×378 设计尺寸排版，由 SlideStage 等比铺满可用空间。
+   * 全屏放映与白板内嵌共用这一份，避免两处版式各自漂移。
+   */
+  const renderMarkdownSlide = () => (
+    <div
+      data-testid="presentation-markdown-slide"
+      className="w-full h-full bg-white rounded-xl border border-slate-100 shadow-md flex flex-col overflow-hidden p-8"
+    >
+      <div className="flex justify-between items-center text-xs font-semibold text-slate-400 border-b border-slate-100 pb-2 mb-4 shrink-0">
+        <span className="tracking-wide uppercase text-indigo-650">SMART CLASS SLIDE DECK</span>
+        <span className="font-mono">
+          SLIDE {slideIndex + 1} / {totalSlides}
+        </span>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto pr-1">
+        <div className="markdown-body text-slate-800 leading-relaxed font-sans prose prose-neutral max-w-none text-xs">
+          {slides[slideIndex] ? (
+            <Markdown>{slides[slideIndex]}</Markdown>
+          ) : (
+            <div className="text-center text-slate-400 italic py-8">幻灯片没有内容，请在“编辑文档”中添加。</div>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-4 pt-2 border-t border-slate-50 flex items-center justify-between text-xs text-slate-400 shrink-0 font-sans">
+        <span>智慧互动教室白板演示系统</span>
+        <span>Page {slideIndex + 1}</span>
+      </div>
+    </div>
+  );
 
   // Autoplay function (For markdown slides only)
   useEffect(() => {
@@ -810,32 +904,10 @@ export function RevealPresentationWrapper({
                 </div>
               ) : (
                 // Markdown mode
-                <div className="flex-1 w-full flex items-center justify-center max-w-[90vw] min-h-0">
-                  <div className="w-full bg-white rounded-xl shadow-md border border-slate-100 flex flex-col overflow-y-auto p-6 md:p-8 aspect-video relative transition-all duration-300 hover:shadow-lg max-h-[82vh] max-w-none p-12 md:p-16 border-neutral-850 rounded-3xl shadow-2xl">
-                    <div className="flex justify-between items-center text-xs font-semibold text-slate-400 border-b border-slate-100 pb-2 mb-4 shrink-0">
-                      <span className="tracking-wide uppercase text-indigo-650">SMART CLASS SLIDE DECK</span>
-                      <span className="font-mono">
-                        SLIDE {slideIndex + 1} / {totalSlides}
-                      </span>
-                    </div>
-
-                    <div className="flex-1 min-h-0 overflow-y-auto pr-1">
-                      <div className="markdown-body text-slate-800 leading-relaxed font-sans prose prose-neutral max-w-none text-xs">
-                        {slides[slideIndex] ? (
-                          <Markdown>{slides[slideIndex]}</Markdown>
-                        ) : (
-                          <div className="text-center text-slate-400 italic py-8">
-                            幻灯片没有内容，请在“编辑文档”中添加。
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="mt-4 pt-2 border-t border-slate-50 flex items-center justify-between text-xs text-slate-400 shrink-0 font-sans">
-                      <span>智慧互动教室白板演示系统</span>
-                      <span>Page {slideIndex + 1}</span>
-                    </div>
-                  </div>
+                <div className="flex-1 self-stretch w-full max-w-[90vw] min-h-0 flex flex-col pb-16">
+                  <SlideStage className="flex-1 min-h-0 w-full" testId="presentation-slide-stage">
+                    {renderMarkdownSlide()}
+                  </SlideStage>
                 </div>
               )}
             </div>
@@ -1109,36 +1181,10 @@ export function RevealPresentationWrapper({
                   {renderPptxViewer(false)}
                 </div>
               ) : (
-                // Markdown mode
-                <div className="flex-1 w-full flex items-center justify-center max-w-2xl min-h-0">
-                  <div
-                    className={`w-full bg-white rounded-xl shadow-md border border-slate-100 flex flex-col overflow-y-auto p-6 md:p-8 aspect-video relative transition-all duration-300 hover:shadow-lg max-h-full ${isContainerFullscreen ? 'max-w-4xl p-12 md:p-16 border-neutral-850 rounded-3xl shadow-2xl' : ''}`}
-                  >
-                    <div className="flex justify-between items-center text-xs font-semibold text-slate-400 border-b border-slate-100 pb-2 mb-4 shrink-0">
-                      <span className="tracking-wide uppercase text-indigo-650">SMART CLASS SLIDE DECK</span>
-                      <span className="font-mono">
-                        SLIDE {slideIndex + 1} / {totalSlides}
-                      </span>
-                    </div>
-
-                    <div className="flex-1 min-h-0 overflow-y-auto pr-1">
-                      <div className="markdown-body text-slate-800 leading-relaxed font-sans prose prose-neutral max-w-none text-xs">
-                        {slides[slideIndex] ? (
-                          <Markdown>{slides[slideIndex]}</Markdown>
-                        ) : (
-                          <div className="text-center text-slate-400 italic py-8">
-                            幻灯片没有内容，请在“编辑文档”中添加。
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="mt-4 pt-2 border-t border-slate-50 flex items-center justify-between text-xs text-slate-400 shrink-0 font-sans">
-                      <span>智慧互动教室白板演示系统</span>
-                      <span>Page {slideIndex + 1}</span>
-                    </div>
-                  </div>
-                </div>
+                // Markdown mode：组件被放大（如铺满白板）时，幻灯片本体等比铺满可用空间
+                <SlideStage className="flex-1 self-stretch w-full" testId="presentation-slide-stage">
+                  {renderMarkdownSlide()}
+                </SlideStage>
               )}
             </div>
 

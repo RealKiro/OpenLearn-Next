@@ -147,6 +147,34 @@ describe('RevealPresentationWrapper (Presentation & PPTX Async Loading)', () => 
     expect(screen.queryByTestId('course-package-file-clear')).toBeNull();
   });
 
+  it('铺满白板后，内部幻灯片等比铺满可用空间（16:9）', () => {
+    // jsdom 里 clientWidth/clientHeight 恒为 0，这里桩成 1344×756：
+    // 幻灯片按 672×378 设计尺寸排版，可用空间正好是其 2 倍，
+    // 期望舞台整体放大 2 倍铺满 —— 而不是停在 max-w-2xl 的小卡片上。
+    const widthSpy = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1344);
+    const heightSpy = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(756);
+    try {
+      render(
+        <RevealPresentationWrapper
+          elementId="pres-fill"
+          data={{ markdown: '# 探秘二进制', fileType: 'md' }}
+          userRole="teacher"
+        />,
+      );
+
+      const stage = screen.getByTestId('presentation-slide-stage');
+      expect(stage.style.transform).toContain('scale(2)');
+
+      // 幻灯片本体填满舞台：字号与内边距随舞台一起等比放大
+      const slide = screen.getByTestId('presentation-markdown-slide');
+      expect(slide.className).toContain('w-full');
+      expect(slide.className).toContain('h-full');
+    } finally {
+      widthSpy.mockRestore();
+      heightSpy.mockRestore();
+    }
+  });
+
   it('白板内演示文稿保持全局方向键行为', () => {
     const onSlideChange = vi.fn();
     render(
