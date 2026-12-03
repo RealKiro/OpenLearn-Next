@@ -41,6 +41,14 @@ export const MIN_API_BODY_LIMIT_MB = 1;
 export const MAX_API_BODY_LIMIT_MB = 50;
 
 /**
+ * 题库批量导入文件上限（Issue IL01UJ）。默认 10MB，是原 5MB 硬编码的两倍；
+ * 最大 20MB：请求体以 base64 传输（膨胀约 1.37 倍），必须留在 30MB 中等上传解析器内。
+ */
+export const DEFAULT_QUESTION_IMPORT_MAX_FILE_MB = 10;
+export const MIN_QUESTION_IMPORT_MAX_FILE_MB = 1;
+export const MAX_QUESTION_IMPORT_MAX_FILE_MB = 20;
+
+/**
  * 把任意来源（数据库 / 请求体）的上限值归一化为可用的 MB 整数。
  *
  * 非法值（空、非整数、越界）一律回落到安全默认值，避免坏配置把服务带崩。
@@ -67,6 +75,28 @@ export function resolveApiBodyLimitMb(db: Pick<Database.Database, 'prepare'>): n
     return normalizeApiBodyLimitMb(row?.api_body_limit_mb);
   } catch {
     return DEFAULT_API_BODY_LIMIT_MB;
+  }
+}
+
+/** 题库导入上限归一化；NULL / 非法值 / 越界一律回落默认 10MB。 */
+export function normalizeQuestionImportMaxFileMb(raw: unknown): number {
+  if (raw === null || raw === undefined || raw === '') return DEFAULT_QUESTION_IMPORT_MAX_FILE_MB;
+  const value = Number(raw);
+  if (!Number.isInteger(value)) return DEFAULT_QUESTION_IMPORT_MAX_FILE_MB;
+  if (value < MIN_QUESTION_IMPORT_MAX_FILE_MB || value > MAX_QUESTION_IMPORT_MAX_FILE_MB) {
+    return DEFAULT_QUESTION_IMPORT_MAX_FILE_MB;
+  }
+  return value;
+}
+
+/** 读取管理员配置的题库导入文件上限（字节）；缺列（旧库）时回落默认 10MB。 */
+export function resolveQuestionImportMaxFileBytes(db: Pick<Database.Database, 'prepare'>): number {
+  try {
+    const row = db.prepare('SELECT question_import_max_file_mb FROM site_settings WHERE id = ?').get('global') as
+      { question_import_max_file_mb?: unknown } | undefined;
+    return normalizeQuestionImportMaxFileMb(row?.question_import_max_file_mb) * 1024 * 1024;
+  } catch {
+    return DEFAULT_QUESTION_IMPORT_MAX_FILE_MB * 1024 * 1024;
   }
 }
 
@@ -133,9 +163,11 @@ export const MEDIUM_UPLOAD_ENDPOINTS = [
   '/api/timetable/ocr',
   '/api/site-settings',
   '/api/agent/chat',
-  // 题库批量导入（Issue IL011H）：XLSX 以 base64 内联，需越过全局 2MB 解析器，
-  // 业务侧再按 BANK_IMPORT_MAX_FILE_BYTES（5MB）做真实上限校验。
+  // 题库批量导入（Issue IL011H / IL01UJ）：XLSX 以 base64 内联，需越过全局 2MB 解析器；
+  // parse 与 commit 都会收到文件 payload（commit 用于抽取嵌入图片），
+  // 业务侧再按站点设置 question_import_max_file_mb 做真实上限校验。
   '/api/question-bank/batch/parse',
+  '/api/question-bank/batch',
 ];
 
 /** 中等体量上传端点的解析上限。 */

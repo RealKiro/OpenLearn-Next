@@ -6,6 +6,7 @@
 import React, { Fragment, useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, Download, Loader2, Minus, Plus, RefreshCw } from 'lucide-react';
 import { assessmentApi, ApiError, type AssessmentAssignment, type AssessmentStats } from './api';
+import { MarkdownText } from './MarkdownText.js';
 import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
 import { toAssessmentStatsCardProps } from './extension-slot-props';
 import { AccessibleTableRegion } from '../../components/AccessibleTableRegion';
@@ -155,7 +156,7 @@ export function StatsPanel({
                             {index + 1}
                           </th>
                           <td className="px-3 py-2 text-main max-w-[320px] truncate" title={item.stem}>
-                            {item.stem}
+                            <MarkdownText text={item.stem} />
                           </td>
                           <td className="px-3 py-2 text-right text-main">{item.answered}</td>
                           <td className="px-3 py-2 text-right text-main">

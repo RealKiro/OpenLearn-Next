@@ -13,6 +13,7 @@ import {
   type AssessmentAssignment,
   type TeacherAttempt,
 } from './api';
+import { MarkdownText } from './MarkdownText.js';
 import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
 import { projectAssessmentSensitive } from './sensitive-props';
 
@@ -305,7 +306,10 @@ export function GradingPanel({
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-2xs font-bold text-muted">#{index + 1}</span>
-                    <span className="text-xs font-semibold text-main flex-1 min-w-0 line-clamp-2">{item.stem}</span>
+                    <MarkdownText
+                      text={item.stem}
+                      className="text-xs font-semibold text-main flex-1 min-w-0 line-clamp-2"
+                    />
                     <span className="text-2xs text-muted">
                       {item.score ?? '—'}/{item.maxScore}
                     </span>

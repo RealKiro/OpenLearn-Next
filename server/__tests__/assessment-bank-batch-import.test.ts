@@ -39,6 +39,7 @@ interface TestJson {
   errorCount: number;
   missingTypes: string[];
   warnings: string[];
+  imageDescriptors: Array<{ row: number; col: number; name: string }>;
   items: Array<{
     stem: string;
     type: string;
@@ -48,7 +49,7 @@ interface TestJson {
     difficulty: number | null;
     visibility: string;
   }>;
-  created: Array<{ visibility: string }>;
+  created: Array<{ visibility: string; id?: string; stem?: string; config?: Record<string, unknown> }>;
   failed: Array<{ row: number }>;
   code?: string;
   error?: string;
@@ -112,7 +113,8 @@ beforeAll(async () => {
   setAuditSinkForTests(null);
 
   const app = express();
-  app.use(express.json());
+  // 与生产一致：题库批量导入端点走 30MB 中等上传解析器，业务上限由站点设置决定。
+  app.use(express.json({ limit: '30mb' }));
   registerAssessmentRoutes({ app } as unknown as ServerContext);
   server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -245,6 +247,83 @@ describe('题库批量导入（Issue IL011H）', () => {
     });
     expect(committed.status).toBe(200);
     expect(committed.json.created[0].visibility).toBe('private');
+  });
+
+  it('IL01UJ：Markdown 外链与多图在题干/选项中原样保留', async () => {
+    const stem = '看 ![图一](https://example.com/a.png) 和 ![图二](https://example.com/b.png)';
+    const payload = csv([
+      HEADER,
+      ['single_choice', stem, '甲 ![选项图](https://example.com/c.png)|乙', '', 'A', '', '', '', '', ''],
+    ]);
+    const parsed = await call('POST', '/api/question-bank/batch/parse', TOKEN, { format: 'csv', payload });
+    expect(parsed.status).toBe(200);
+    const committed = await call('POST', '/api/question-bank/batch', TOKEN, {
+      items: parsed.json.rows,
+      skipInvalid: true,
+    });
+    expect(committed.status).toBe(200);
+    expect(committed.json.created[0].stem).toBe(stem);
+    expect(committed.json.created[0].config?.options).toMatchObject([expect.stringContaining('![选项图]'), '乙']);
+  });
+
+  it('IL01UJ：XLSX 嵌入图预览只给描述符，确认导入后成为私有资产并写入 Markdown', async () => {
+    // 1×1 PNG（首字节即 PNG magic bytes，供图片上传校验使用）
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('题目');
+    sheet.addRow(HEADER);
+    sheet.addRow(['single_choice', '带图题', '甲|乙', '', 'A', '', '', '', '', '']);
+    const imageId = workbook.addImage({ buffer: png, extension: 'png' });
+    // 表头在 sheet 第 1 行（anchor row 0）；数据在第 2 行（anchor row 1 = grid 数据下标 1）。
+    sheet.addImage(imageId, { tl: { col: 1, row: 1 }, ext: { width: 16, height: 16 } });
+    const buffer = await workbook.xlsx.writeBuffer();
+    const payload = Buffer.from(buffer as ArrayBuffer).toString('base64');
+
+    const parsed = await call('POST', '/api/question-bank/batch/parse', TOKEN, { format: 'xlsx', payload });
+    expect(parsed.status).toBe(200);
+    expect(parsed.json.imageDescriptors).toMatchObject([{ row: 2, col: 1 }]);
+    expect(
+      kernelContainer.db.prepare("SELECT id FROM file_assets WHERE original_name LIKE 'embedded-%'").all(),
+    ).toHaveLength(0);
+
+    const committed = await call('POST', '/api/question-bank/batch', TOKEN, {
+      items: parsed.json.rows,
+      skipInvalid: true,
+      format: 'xlsx',
+      payload,
+    });
+    expect(committed.status).toBe(200);
+    const created = committed.json.created[0];
+    expect(created.stem).toContain('/api/files/');
+    const asset = kernelContainer.db
+      .prepare(
+        "SELECT id, access_scope, author_id FROM file_assets WHERE original_name LIKE 'embedded-%' ORDER BY created_at DESC LIMIT 1",
+      )
+      .get() as { id: string; access_scope: string; author_id: string } | undefined;
+    expect(asset).toMatchObject({ access_scope: 'question', author_id: OWNER });
+    expect(created.stem).toContain(asset!.id);
+    const link = kernelContainer.db
+      .prepare('SELECT bank_item_id FROM question_asset_links WHERE asset_id = ?')
+      .get(asset!.id) as { bank_item_id: string } | undefined;
+    expect(link?.bank_item_id).toBe(created.id);
+  });
+
+  it('IL01UJ：导入文件上限从站点设置读取（可配，默认 10MB）', async () => {
+    const db = kernelContainer.db;
+    db.prepare(
+      "INSERT INTO site_settings (id, question_import_max_file_mb) VALUES ('global', 1) ON CONFLICT(id) DO UPDATE SET question_import_max_file_mb = 1",
+    ).run();
+    try {
+      const tooBig = `${GOOD_CSV}\n${'x'.repeat(1024 * 1024)}`;
+      const res = await call('POST', '/api/question-bank/batch/parse', TOKEN, { format: 'csv', payload: tooBig });
+      expect(res.status).toBe(400);
+      expect(res.json.code).toBe('BANK_IMPORT_TOO_LARGE');
+    } finally {
+      db.prepare('UPDATE site_settings SET question_import_max_file_mb = NULL WHERE id = ?').run('global');
+    }
   });
 
   it('未授权访问被拒绝', async () => {

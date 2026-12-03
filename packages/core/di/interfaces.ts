@@ -1770,9 +1770,11 @@ export const INetworkProxyServiceToken = new Token<INetworkProxyService>('@openl
 
 // -- File Storage Extension Registry (Kernel / Host & Trusted Inline Plugins) --
 
-export type FilePurpose = 'courseware' | 'avatar' | 'assignment' | 'lesson-asset' | 'theme' | 'attachment';
+export type FilePurpose =
+  'courseware' | 'avatar' | 'assignment' | 'lesson-asset' | 'theme' | 'attachment' | 'question-image';
 
-export type FileAccessScope = 'public' | 'authenticated' | 'assignment';
+/** question = 题库题目私有图片：题主/管理员可读，组卷后关联学生与批改教师可读。 */
+export type FileAccessScope = 'public' | 'authenticated' | 'assignment' | 'question';
 
 export interface FileAssetContext {
   purpose: FilePurpose | (string & {});

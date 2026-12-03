@@ -10,6 +10,7 @@
 import React from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import type { QuestionEditorProps } from './question-type-ui-registry';
+import { MarkdownField } from './MarkdownField.js';
 
 const INPUT_CLASS =
   'w-full px-2.5 py-1.5 border border-theme rounded-lg text-xs bg-surface text-main focus:outline-none focus:ring-1 focus:ring-indigo-500';
@@ -83,18 +84,21 @@ function OptionsEditor({
               {lang === 'zh' ? `选项 ${label(idx)}` : `Option ${label(idx)}`}
             </label>
             <span className="text-xs font-bold text-muted w-4 shrink-0">{label(idx)}</span>
-            <input
-              type="text"
-              value={opt}
-              disabled={disabled}
-              aria-label={lang === 'zh' ? `选项 ${label(idx)} 内容` : `Option ${label(idx)} text`}
-              onChange={(e) => {
-                const next = [...options];
-                next[idx] = e.target.value;
-                setOptions(next);
-              }}
-              className={INPUT_CLASS}
-            />
+            <div className="min-w-0 flex-1">
+              <MarkdownField
+                compact
+                label={lang === 'zh' ? `选项 ${label(idx)} 内容` : `Option ${label(idx)} text`}
+                value={opt}
+                disabled={disabled}
+                lang={lang}
+                rows={1}
+                onChange={(next) => {
+                  const values = [...options];
+                  values[idx] = next;
+                  setOptions(values);
+                }}
+              />
+            </div>
             <button
               type="button"
               disabled={disabled || options.length <= 2}

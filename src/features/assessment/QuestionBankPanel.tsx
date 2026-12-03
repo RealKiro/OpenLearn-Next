@@ -10,6 +10,8 @@ import { assessmentApi, ApiError, type BankItem } from './api';
 import { assessmentQuestionTypeUiRegistry, useAssessmentQuestionTypes } from './question-type-ui-registry';
 import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
 import { BankBatchImportPanel } from './BankBatchImportPanel';
+import { MarkdownField } from './MarkdownField.js';
+import { MarkdownText } from './MarkdownText.js';
 import { toBankItemSummary } from './extension-slot-props';
 import './register-builtin-question-uis';
 
@@ -106,18 +108,7 @@ export function QuestionBankPanel({ lang }: { lang: 'zh' | 'en' }) {
               ))}
             </select>
           </div>
-          <div>
-            <label htmlFor="bank-stem" className="block text-2xs font-semibold text-muted mb-1">
-              {zh ? '题干' : 'Stem'}
-            </label>
-            <textarea
-              id="bank-stem"
-              rows={2}
-              value={stem}
-              onChange={(e) => setStem(e.target.value)}
-              className={`${INPUT} field-sizing-auto`}
-            />
-          </div>
+          <MarkdownField label={zh ? '题干' : 'Stem'} value={stem} onChange={setStem} lang={lang} rows={2} />
           {Editor && (
             <Editor
               config={config}
@@ -239,7 +230,7 @@ export function QuestionBankPanel({ lang }: { lang: 'zh' | 'en' }) {
               >
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-main line-clamp-2">{item.stem}</p>
+                    <MarkdownText text={item.stem} className="text-xs font-semibold text-main line-clamp-2" />
                     <p className="text-2xs text-muted mt-0.5">
                       {assessmentQuestionTypeUiRegistry.get(item.type)?.label[zh ? 'zh' : 'en'] ?? item.type}
                     </p>

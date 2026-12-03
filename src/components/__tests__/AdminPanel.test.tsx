@@ -346,7 +346,7 @@ describe('AdminPanel (管理后台页面样式规范化与标签切换)', () => 
       if (url === '/api/site-settings') {
         return Promise.resolve({
           ok: true,
-          json: () => Promise.resolve({ apiBodyLimitMb: 6 }),
+          json: () => Promise.resolve({ apiBodyLimitMb: 6, questionImportMaxFileMb: 12 }),
         });
       }
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
@@ -360,12 +360,19 @@ describe('AdminPanel (管理后台页面样式规范化与标签切换)', () => 
     expect(input.min).toBe('1');
     expect(input.max).toBe('50');
 
+    const importInput = (await screen.findByLabelText(/题库导入文件上限/)) as HTMLInputElement;
+    expect(importInput.value).toBe('12');
+    expect(importInput.min).toBe('1');
+    expect(importInput.max).toBe('20');
+
     fireEvent.change(input, { target: { value: '8' } });
+    fireEvent.change(importInput, { target: { value: '15' } });
     fireEvent.click(screen.getByRole('button', { name: /保存站点信息/ }));
     await vi.waitFor(() => {
       expect(putCalls).toHaveLength(1);
     });
     expect(putCalls[0].body.apiBodyLimitMb).toBe(8);
+    expect(putCalls[0].body.questionImportMaxFileMb).toBe(15);
   });
 
   it('initialModule 深链直接定位到指定模块', () => {

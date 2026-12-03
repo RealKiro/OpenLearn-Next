@@ -51,6 +51,7 @@ import { getEncryptionKey } from '../../packages/core/di/api-key-crypto.js';
 import { getCurrentAcademicYear, normalizeAcademicYear, deriveAcademicYear } from '../utils/academic-year.js';
 import { randomId } from '../utils/id.js';
 import { assessmentGraderRegistry } from './assessment-grader-registry.js';
+import { cleanupQuestionAssets, linkQuestionAssetsFromText, storeQuestionImage } from './question-image-service.js';
 
 /* ────────────────────────────── 错误类型 ────────────────────────────── */
 
@@ -65,6 +66,21 @@ export class AssessmentError extends Error {
 
 const notFound = (what: string) => new AssessmentError(404, `${what} not found`);
 const badRequest = (msg: string) => new AssessmentError(400, msg);
+
+/** IL01UJ：题干 / 选项 / 解析里的私有图片引用都要建关联，否则学生端会被 files.ts 403。 */
+function linkQuestionImagesForItem(
+  item: { stem: string; config: Record<string, unknown> },
+  refs: { bankItemId?: string | null; assessmentId?: string | null },
+): void {
+  linkQuestionAssetsFromText(item.stem, refs);
+  const options = item.config?.options;
+  if (Array.isArray(options)) {
+    for (const option of options) linkQuestionAssetsFromText(String(option), refs);
+  }
+  if (typeof item.config?.explanation === 'string') {
+    linkQuestionAssetsFromText(item.config.explanation, refs);
+  }
+}
 const conflict = (msg: string) => new AssessmentError(409, msg);
 const forbidden = (msg: string) => new AssessmentError(403, msg);
 
@@ -549,6 +565,10 @@ export class AssessmentService {
       this.db.prepare('UPDATE assessments SET updated_at = ? WHERE id = ?').run(now, assessmentId);
     });
     tx();
+    // IL01UJ：组卷即快照，图片引用也随快照落到 assessment_id，学生才能读取私有图片。
+    for (const item of snapshots) {
+      linkQuestionImagesForItem(item, { assessmentId, bankItemId: item.bankItemId });
+    }
     return this.getAssessment(assessmentId, ownerId);
   }
 
@@ -1092,6 +1112,10 @@ export class AssessmentService {
         now,
         now,
       );
+    linkQuestionImagesForItem(
+      { stem: input.stem, config: (input.config ?? {}) as Record<string, unknown> },
+      { bankItemId: id },
+    );
     return this.getBankItem(id, input.ownerId);
   }
 
@@ -1122,9 +1146,17 @@ export class AssessmentService {
     if (typeof payload !== 'string' || !payload.trim()) {
       throw codedError(400, '导入内容为空', 'BANK_IMPORT_EMPTY');
     }
-    const grid = (await this.readBankGrid(payload, format)).filter((cells) =>
-      cells.some((cell) => String(cell ?? '').trim() !== ''),
-    );
+    const raw = await this.readBankGrid(payload, format);
+    const keptIndices: number[] = [];
+    const grid = raw.grid.filter((cells, index) => {
+      const keep = cells.some((cell) => String(cell ?? '').trim() !== '');
+      if (keep) keptIndices.push(index);
+      return keep;
+    });
+    // 空行被过滤后行号会重排，嵌入图的 dataIndex 必须跟着重映射。
+    const images = raw.images
+      .map((image) => ({ ...image, dataIndex: keptIndices.indexOf(image.dataIndex) }))
+      .filter((image) => image.dataIndex >= 0);
     if (grid.length === 0) throw codedError(400, '文件里没有可导入的题目', 'BANK_IMPORT_EMPTY');
 
     const header = grid[0].map(normalizeBankHeader);
@@ -1176,11 +1208,12 @@ export class AssessmentService {
       warnings: rows.some((row) => row.errors.some((error) => error.startsWith('未安装的题型')))
         ? ['包含未安装的插件题型时，请先在「插件中心」安装对应插件后再导入。']
         : [],
+      imageDescriptors: images.map((image) => ({ row: image.dataIndex + 1, col: image.col, name: image.name })),
     };
   }
 
-  private async readBankGrid(payload: string, format: 'csv' | 'xlsx'): Promise<string[][]> {
-    if (format === 'csv') return parseCsvRows(payload);
+  private async readBankGrid(payload: string, format: 'csv' | 'xlsx'): Promise<BankGridData> {
+    if (format === 'csv') return { grid: parseCsvRows(payload), images: [] };
     let bytes: Buffer;
     try {
       bytes = Buffer.from(payload, 'base64');
@@ -1203,7 +1236,29 @@ export class AssessmentService {
         }
         grid.push(cells);
       }
-      return grid;
+
+      // IL01UJ：exceljs 的锚点是 0-based（表头在第 0 行，第一条数据在第 1 行），
+      // 因此 dataIndex === tl.row 恰好对应 grid 中该数据行的下标。
+      const images: BankEmbeddedImage[] = [];
+      for (const placed of sheet.getImages()) {
+        const media = workbook.getImage(Number(placed.imageId)) as {
+          extension?: string;
+          filename?: string;
+          base64?: string;
+          buffer?: Buffer;
+        };
+        const buffer = media.buffer ? Buffer.from(media.buffer) : Buffer.from(String(media.base64 ?? ''), 'base64');
+        if (buffer.length === 0) continue;
+        const extension = media.extension ?? 'png';
+        images.push({
+          dataIndex: placed.range.tl.row,
+          col: placed.range.tl.col,
+          name: media.filename || `embedded-${placed.imageId}.${extension}`,
+          row: placed.range.tl.row + 1,
+          buffer,
+        });
+      }
+      return { grid, images };
     } catch (error) {
       if (error instanceof AssessmentError) throw error;
       throw codedError(400, 'XLSX 解析失败，请确认上传的是标准 .xlsx 文件', 'BANK_IMPORT_INVALID_FILE');
@@ -1214,10 +1269,17 @@ export class AssessmentService {
    * 批量写入题库。服务端对每一行**重新校验**（不信任前端预览），使用单个事务，
    * 避免「导入到一半失败」留下半批题目。
    */
-  importBankItems(
+  async importBankItems(
     ownerId: string,
-    input: { items: BankImportRow[]; visibility?: 'private' | 'school'; skipInvalid?: boolean },
-  ): BankImportResult {
+    input: {
+      items: BankImportRow[];
+      visibility?: 'private' | 'school';
+      skipInvalid?: boolean;
+      /** IL01UJ：确认导入时重发的原始文件，仅用于提取 XLSX 嵌入图片。 */
+      payload?: string;
+      format?: 'csv' | 'xlsx';
+    },
+  ): Promise<BankImportResult> {
     const items = Array.isArray(input.items) ? input.items : [];
     if (items.length === 0) throw codedError(400, '没有要导入的题目', 'BANK_IMPORT_EMPTY');
     if (items.length > BANK_IMPORT_MAX_ROWS) {
@@ -1258,6 +1320,46 @@ export class AssessmentService {
       );
     }
 
+    // IL01UJ：parse 阶段不写库也不上传；commit 阶段重新解析原始文件，
+    // 仅为通过校验的行上传嵌入图片并追加 Markdown 引用。
+    let images: BankEmbeddedImage[] = [];
+    let optionsCol = -1;
+    if (input.format === 'xlsx' && typeof input.payload === 'string' && input.payload.trim()) {
+      const raw = await this.readBankGrid(input.payload, 'xlsx');
+      images = raw.images;
+      optionsCol = (raw.grid[0] ?? []).map(normalizeBankHeader).indexOf('options');
+    }
+
+    const uploadedAssetIds: string[] = [];
+    const prepared: Array<{ item: BankImportRow; config: Record<string, unknown>; stem: string }> = [];
+    for (const item of accepted) {
+      const config: Record<string, unknown> = { ...item.config };
+      let stem = item.stem;
+      const rowImages = images.filter((image) => image.dataIndex === item.row - 1);
+      if (rowImages.length > 0) {
+        const options = Array.isArray(config.options) ? config.options.map((option) => String(option)) : null;
+        for (const image of rowImages.slice(0, 20)) {
+          let stored;
+          try {
+            stored = await storeQuestionImage({ buffer: image.buffer, originalName: image.name, ownerId });
+          } catch {
+            // 单张图非法不影响整题；预览阶段没有图片内容可校验，这里跳过该图。
+            continue;
+          }
+          uploadedAssetIds.push(stored.assetId);
+          const alt = image.name.replace(/[\[\]\r\n]/g, '_');
+          const markdown = `![${alt}](${stored.fileUrl})`;
+          if (image.col === optionsCol && options && options.length > 0) {
+            options[0] = `${options[0]}\n\n${markdown}`;
+          } else {
+            stem = `${stem}\n\n${markdown}`.trim();
+          }
+        }
+        if (options) config.options = options;
+      }
+      prepared.push({ item, config, stem });
+    }
+
     const now = this.now();
     const insert = this.db.prepare(
       `INSERT INTO question_bank_items
@@ -1265,25 +1367,35 @@ export class AssessmentService {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const ids: string[] = [];
-    this.db.transaction(() => {
-      for (const item of accepted) {
-        const id = randomId();
-        insert.run(
-          id,
-          ownerId,
-          item.type,
-          item.stem,
-          JSON.stringify(item.config ?? {}),
-          item.answerKey === undefined || item.answerKey === null ? null : JSON.stringify(item.answerKey),
-          JSON.stringify(Array.isArray(item.tags) ? item.tags : []),
-          typeof item.difficulty === 'number' && Number.isFinite(item.difficulty) ? item.difficulty : null,
-          item.visibility === 'school' ? 'school' : 'private',
-          now,
-          now,
-        );
-        ids.push(id);
-      }
-    })();
+    try {
+      this.db.transaction(() => {
+        for (const { item, config, stem } of prepared) {
+          const id = randomId();
+          insert.run(
+            id,
+            ownerId,
+            item.type,
+            stem,
+            JSON.stringify(config),
+            item.answerKey === undefined || item.answerKey === null ? null : JSON.stringify(item.answerKey),
+            JSON.stringify(Array.isArray(item.tags) ? item.tags : []),
+            typeof item.difficulty === 'number' && Number.isFinite(item.difficulty) ? item.difficulty : null,
+            item.visibility === 'school' ? 'school' : 'private',
+            now,
+            now,
+          );
+          ids.push(id);
+        }
+      })();
+    } catch (error) {
+      cleanupQuestionAssets(uploadedAssetIds);
+      throw error;
+    }
+
+    // 图片引用在 id 生成后才建关联，供 files.ts 判定题主/学生可读。
+    for (let index = 0; index < ids.length; index += 1) {
+      linkQuestionImagesForItem(prepared[index], { bankItemId: ids[index] });
+    }
 
     return {
       total: items.length,
@@ -2973,7 +3085,28 @@ const BANK_TEMPLATE_NOTES = [
   '七、config 与 answerKey 列填写 JSON 对象时优先于友好列，例如 {"options":["A","B"]}、{"index":1}。',
   '八、explanation（解析）写入题目的 config.explanation；tags 用 | 或逗号分隔；difficulty 填数字；visibility 填 private（仅自己，默认）或 school（同校教师可见）。',
   '九、题库不存储题目满分，组卷时按默认 1 分；一次最多导入 500 行。',
+  '十（IL01UJ）、题干与选项支持 Markdown（如 **加粗**、![图示](https://example.com/a.png)）；可在同一单元格写多张图片，选项之间仍用 | 分隔。',
+  '十一、XLSX 中嵌入的图片会在确认导入时按锚点行归属到该题（落在题干列追加到题干，落在选项列追加到第一个选项），并存为仅题主可见的私有图片；预览只显示图片数量。',
+  '十二、题库导入文件上限由管理员在「站点信息设置 → 题库导入文件上限」配置，默认 10MB、范围 1–20MB。',
 ];
+
+/** XLSX 嵌入图描述符（预览用，不含图片二进制）。row 与表格行号一致（表头为第 1 行）。 */
+export interface BankImportImageDescriptor {
+  row: number;
+  col: number;
+  name: string;
+}
+
+/** readBankGrid 的内部结果：单元格文本 + 按数据行索引（0-based）归集的嵌入图。 */
+interface BankEmbeddedImage extends BankImportImageDescriptor {
+  dataIndex: number;
+  buffer: Buffer;
+}
+
+interface BankGridData {
+  grid: string[][];
+  images: BankEmbeddedImage[];
+}
 
 export interface BankImportRow {
   /** 文件中的行号（表头为第 1 行，第一条数据为第 2 行）。 */
@@ -2998,6 +3131,8 @@ export interface BankImportPreview {
   errorCount: number;
   missingTypes: string[];
   warnings: string[];
+  /** XLSX 嵌入图片（预览只给数量与位置，图片本身在确认导入时才上传）。 */
+  imageDescriptors: BankImportImageDescriptor[];
 }
 
 export interface BankImportResult {

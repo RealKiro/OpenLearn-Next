@@ -181,6 +181,13 @@ export interface BankImportRow {
   warnings: string[];
 }
 
+/** XLSX 嵌入图描述符（预览不含图片本体）。 */
+export interface BankImportImageDescriptor {
+  row: number;
+  col: number;
+  name: string;
+}
+
 export interface BankImportPreview {
   rows: BankImportRow[];
   total: number;
@@ -188,6 +195,7 @@ export interface BankImportPreview {
   errorCount: number;
   missingTypes: string[];
   warnings: string[];
+  imageDescriptors: BankImportImageDescriptor[];
 }
 
 export interface BankImportResult {
@@ -414,7 +422,14 @@ export const assessmentApi = {
       method: 'POST',
       body: JSON.stringify({ format, payload }),
     }),
-  createBankItemsBatch: (input: { items: BankImportRow[]; visibility?: 'private' | 'school'; skipInvalid?: boolean }) =>
+  createBankItemsBatch: (input: {
+    items: BankImportRow[];
+    visibility?: 'private' | 'school';
+    skipInvalid?: boolean;
+    /** IL01UJ：确认导入时回传原文件，供服务端提取 XLSX 嵌入图。 */
+    payload?: string;
+    format?: 'csv' | 'xlsx';
+  }) =>
     request<BankImportResult>('/api/question-bank/batch', {
       method: 'POST',
       body: JSON.stringify(input),

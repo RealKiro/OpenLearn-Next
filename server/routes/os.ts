@@ -192,13 +192,18 @@ export function registerOsRoutes(ctx: ServerContext, runService?: ActivityRunSer
         return res.status(400).json({ error: 'File content does not match the declared image type' });
       }
       const session = (req as Request & { session?: { userId?: string } }).session;
+      // IL01UJ：题目图片按题主私有；其余用途（学案封面等）保持原 authenticated 行为。
+      const forQuestion = req.body?.accessScope === 'question';
+      if (forQuestion && !session?.userId) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
       const stored = await getFileStorageService().store({
         buffer: fileBuffer,
         originalName: String(filename),
         mime: imageMime[ext],
         context: {
-          purpose: 'lesson-cover',
-          accessScope: 'authenticated',
+          purpose: forQuestion ? 'question-image' : 'lesson-cover',
+          accessScope: forQuestion ? 'question' : 'authenticated',
           authorId: session?.userId ?? null,
         },
       });

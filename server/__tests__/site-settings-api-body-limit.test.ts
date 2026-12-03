@@ -159,4 +159,41 @@ describe('site settings: apiBodyLimitMb (#413)', () => {
     expect(rejected.status).toBe(413);
     expect(((await rejected.json()) as { code?: string }).code).toBe('PAYLOAD_TOO_LARGE');
   });
+
+  it('IL01UJ：题库导入上限可读写，非法值被拒，省略字段保留原值', async () => {
+    const db = kernelContainer.db;
+    const reset = () =>
+      db.prepare('UPDATE site_settings SET question_import_max_file_mb = NULL WHERE id = ?').run('global');
+    reset();
+    try {
+      const getNull = await fetch(`${baseUrl}/api/site-settings`);
+      expect(((await getNull.json()) as { questionImportMaxFileMb: number | null }).questionImportMaxFileMb).toBeNull();
+
+      for (const bad of [0, 21, 2.5, 'abc']) {
+        const res = await fetch(`${baseUrl}/api/site-settings`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', ...cookie },
+          body: JSON.stringify({ questionImportMaxFileMb: bad }),
+        });
+        expect(res.status, `questionImportMaxFileMb=${String(bad)} 应被拒绝`).toBe(400);
+      }
+
+      const put = await fetch(`${baseUrl}/api/site-settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...cookie },
+        body: JSON.stringify({ questionImportMaxFileMb: 12 }),
+      });
+      expect(put.status).toBe(200);
+      expect(((await put.json()) as { questionImportMaxFileMb: number }).questionImportMaxFileMb).toBe(12);
+
+      const omit = await fetch(`${baseUrl}/api/site-settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...cookie },
+        body: JSON.stringify({ siteName: 'OpenLearn Next' }),
+      });
+      expect(((await omit.json()) as { questionImportMaxFileMb: number }).questionImportMaxFileMb).toBe(12);
+    } finally {
+      reset();
+    }
+  });
 });

@@ -296,6 +296,8 @@ describe('Security Hardening Suite (P0 Vulnerabilities)', () => {
         const opts = buildHostHelmetOptions({}, isProd);
         const csp = opts.contentSecurityPolicy as { directives: Record<string, unknown> };
         expect(csp.directives.scriptSrcAttr).toEqual(["'none'"]);
+        // IL01UJ：题目 Markdown 外链图片需放开 http/https；其余来源维持不变。
+        expect(csp.directives.imgSrc).toEqual(["'self'", 'data:', 'blob:', 'http:', 'https:']);
       }
     });
 

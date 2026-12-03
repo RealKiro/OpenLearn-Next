@@ -28,6 +28,7 @@ import {
   type StudentAttemptPayload,
   type StudentResultPayload,
 } from '../api';
+import { MarkdownText } from '../MarkdownText.js';
 import { assessmentQuestionTypeUiRegistry, useAssessmentQuestionTypes } from '../question-type-ui-registry';
 import '../register-builtin-question-uis';
 import { FallbackAnswer } from './answer-uis';
@@ -730,7 +731,7 @@ export function AssessmentRunner({
               >
                 <div className="flex items-start gap-2">
                   <span className="text-2xs font-bold text-muted mt-0.5">#{index + 1}</span>
-                  <p className="text-sm font-semibold text-main whitespace-pre-wrap break-words flex-1">{item.stem}</p>
+                  <MarkdownText text={item.stem} className="text-sm font-semibold text-main break-words flex-1" />
                   <span className="text-2xs text-muted shrink-0">{item.maxScore} 分</span>
                 </div>
                 <Answer
@@ -845,7 +846,7 @@ export function ResultView({
               >
                 <div className="flex items-start gap-2">
                   <span className="text-2xs font-bold text-muted mt-0.5">#{index + 1}</span>
-                  <p className="text-sm font-semibold text-main whitespace-pre-wrap break-words flex-1">{item.stem}</p>
+                  <MarkdownText text={item.stem} className="text-sm font-semibold text-main break-words flex-1" />
                   {result.showAnalysis &&
                     (item.needsManualReview ? (
                       <span className="text-2xs text-amber-700 dark:text-amber-300 shrink-0">

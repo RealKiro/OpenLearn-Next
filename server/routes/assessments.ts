@@ -24,8 +24,9 @@ import {
 } from '../services/class-access.js';
 import { recordSecurityAudit } from '../../packages/core/observability/audit-log.js';
 import { sendSafeError } from '../utils/error-handler.js';
-import { AssessmentService, assessmentService, BANK_IMPORT_MAX_FILE_BYTES } from '../services/assessment-service.js';
+import { AssessmentService, assessmentService } from '../services/assessment-service.js';
 import { assessmentGraderRegistry } from '../services/assessment-grader-registry.js';
+import { resolveQuestionImportMaxFileBytes } from '../middleware/body-limits.js';
 
 function teacherActor(req: any): string {
   return actorUserId((req as any).session) || 'unknown-actor';
@@ -216,11 +217,12 @@ export function registerAssessmentRoutes(ctx: ServerContext, service: Assessment
         return res.status(400).json({ error: 'payload is required' });
       }
       const bytes = format === 'xlsx' ? Buffer.from(payload, 'base64').length : Buffer.byteLength(payload, 'utf8');
-      if (bytes > BANK_IMPORT_MAX_FILE_BYTES) {
+      const maxBytes = resolveQuestionImportMaxFileBytes(kernelContainer.db);
+      if (bytes > maxBytes) {
         return res.status(400).json({
           success: false,
           code: 'BANK_IMPORT_TOO_LARGE',
-          error: `文件不能超过 ${BANK_IMPORT_MAX_FILE_BYTES / (1024 * 1024)}MB`,
+          error: `文件不能超过 ${maxBytes / (1024 * 1024)}MB（可在站点设置中调整）`,
         });
       }
       res.json(await service.parseBankImport(payload, format, teacherActor(req)));
@@ -229,13 +231,28 @@ export function registerAssessmentRoutes(ctx: ServerContext, service: Assessment
     }
   });
 
-  app.post('/api/question-bank/batch', requireAuth('teacher', 'administrator'), (req, res) => {
+  app.post('/api/question-bank/batch', requireAuth('teacher', 'administrator'), async (req, res) => {
     try {
       const body = req.body ?? {};
-      const result = service.importBankItems(teacherActor(req), {
+      const format = String(body.format ?? 'csv').toLowerCase();
+      const payload = typeof body.payload === 'string' ? body.payload : '';
+      if (payload) {
+        const bytes = format === 'xlsx' ? Buffer.from(payload, 'base64').length : Buffer.byteLength(payload, 'utf8');
+        const maxBytes = resolveQuestionImportMaxFileBytes(kernelContainer.db);
+        if (bytes > maxBytes) {
+          return res.status(400).json({
+            success: false,
+            code: 'BANK_IMPORT_TOO_LARGE',
+            error: `文件不能超过 ${maxBytes / (1024 * 1024)}MB（可在站点设置中调整）`,
+          });
+        }
+      }
+      const result = await service.importBankItems(teacherActor(req), {
         items: Array.isArray(body.items) ? body.items : [],
         visibility: body.visibility === 'school' ? 'school' : 'private',
         skipInvalid: body.skipInvalid === true,
+        payload: payload || undefined,
+        format: format === 'xlsx' ? 'xlsx' : 'csv',
       });
       res.json(result);
     } catch (e: unknown) {

@@ -12,6 +12,7 @@ import React, { useRef, useState } from 'react';
 import { Download, FileUp, Loader2 } from 'lucide-react';
 import { assessmentApi, ApiError, type BankImportPreview, type BankImportRow } from './api';
 import { readBankImportFile } from './bankImportFile';
+import { MarkdownText } from './MarkdownText.js';
 
 const INPUT =
   'w-full px-2.5 py-1.5 border border-theme rounded-lg text-xs bg-surface text-main focus:outline-none focus:ring-1 focus:ring-indigo-500';
@@ -100,7 +101,13 @@ export function BankBatchImportPanel({ lang, refresh }: Props) {
     setError(null);
     setResult(null);
     try {
-      const response = await assessmentApi.createBankItemsBatch({ items: rows, visibility, skipInvalid });
+      const response = await assessmentApi.createBankItemsBatch({
+        items: rows,
+        visibility,
+        skipInvalid,
+        payload: payload ?? undefined,
+        format,
+      });
       setResult(
         zh
           ? `成功导入 ${response.created.length} 道题${response.skipped > 0 ? `，跳过 ${response.skipped} 道` : ''}。`
@@ -200,8 +207,8 @@ export function BankBatchImportPanel({ lang, refresh }: Props) {
               />
               <p id="bank-import-file-help" className="text-2xs text-muted mt-1">
                 {zh
-                  ? '支持 .csv / .xlsx；表头为第一行，题型与答案的填写方式见模板「填写说明」。'
-                  : 'Supports .csv / .xlsx. First row is the header; see the template notes for type and answer formats.'}
+                  ? '支持 .csv / .xlsx；表头为第一行。题干与选项支持 Markdown 图片（![说明](链接)）和多张配图；XLSX 嵌入图片会在确认导入时转成私有图片。'
+                  : 'Supports .csv / .xlsx. First row is the header. Stems and options support Markdown images (![alt](url)) and multiple images; XLSX embedded images become private images on import.'}
                 {fileName ? ` ${zh ? '已选择：' : 'Selected: '}${fileName}` : ''}
               </p>
             </div>
@@ -269,6 +276,13 @@ export function BankBatchImportPanel({ lang, refresh }: Props) {
                   ? `共 ${preview.total} 行：${preview.validCount} 行有效，${preview.errorCount} 行有误。`
                   : `${preview.total} rows: ${preview.validCount} valid, ${preview.errorCount} with errors.`}
               </p>
+              {(preview.imageDescriptors ?? []).length > 0 && (
+                <p className="text-2xs text-amber-600">
+                  {zh
+                    ? `检测到 ${(preview.imageDescriptors ?? []).length} 张嵌入图片；预览不显示图片，确认导入后才上传并写入题目。`
+                    : `${(preview.imageDescriptors ?? []).length} embedded image(s) detected; previews don't show them. They are uploaded on confirm.`}
+                </p>
+              )}
               {preview.missingTypes.length > 0 && (
                 <p role="alert" className="text-xs text-rose-600">
                   {zh ? '缺少题型插件：' : 'Missing question type plugins: '}
@@ -303,6 +317,9 @@ export function BankBatchImportPanel({ lang, refresh }: Props) {
                         {zh ? '题干' : 'Stem'}
                       </th>
                       <th scope="col" className="px-2 py-1 text-start">
+                        {zh ? '嵌入图片' : 'Embedded'}
+                      </th>
+                      <th scope="col" className="px-2 py-1 text-start">
                         {zh ? '校验结果' : 'Validation'}
                       </th>
                     </tr>
@@ -317,7 +334,10 @@ export function BankBatchImportPanel({ lang, refresh }: Props) {
                           {row.type}
                         </td>
                         <td data-label={zh ? '题干' : 'Stem'} className="px-2 py-1 break-words">
-                          {row.stem}
+                          <MarkdownText text={row.stem} />
+                        </td>
+                        <td data-label={zh ? '嵌入图片' : 'Embedded'} className="px-2 py-1">
+                          {(preview.imageDescriptors ?? []).filter((image) => image.row === row.row).length || '—'}
                         </td>
                         <td
                           data-label={zh ? '校验结果' : 'Validation'}

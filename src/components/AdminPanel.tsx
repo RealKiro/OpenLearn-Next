@@ -73,6 +73,8 @@ export interface SiteInfo {
   uploadMaxFileMb?: number | null;
   /** 普通 API 请求体上限（MB）；null/undefined = 未配置，服务端取默认 2 */
   apiBodyLimitMb?: number | null;
+  /** 题库批量导入文件上限（MB）；null/undefined = 未配置，服务端取默认 10 */
+  questionImportMaxFileMb?: number | null;
   currentAcademicYear?: string | null;
   academicStartMonth?: number;
   logoutClearSiteData?: boolean;
@@ -125,6 +127,9 @@ export function AdminPanel({
   const [siteLogoInput, setSiteLogoInput] = useState(siteInfo?.logoUrl || '');
   const [uploadMaxFileMb, setUploadMaxFileMb] = useState<number>(siteInfo?.uploadMaxFileMb ?? 10);
   const [apiBodyLimitMb, setApiBodyLimitMb] = useState<number>(siteInfo?.apiBodyLimitMb ?? 2);
+  const [questionImportMaxFileMb, setQuestionImportMaxFileMb] = useState<number>(
+    siteInfo?.questionImportMaxFileMb ?? 10,
+  );
   const [currentAcademicYear, setCurrentAcademicYear] = useState<string>(siteInfo?.currentAcademicYear ?? '');
   const [academicStartMonth, setAcademicStartMonth] = useState<number>(9);
   const [logoutClearSiteData, setLogoutClearSiteData] = useState<boolean>(Boolean(siteInfo?.logoutClearSiteData));
@@ -308,6 +313,9 @@ export function AdminPanel({
         if (typeof data.apiBodyLimitMb === 'number' && data.apiBodyLimitMb > 0) {
           setApiBodyLimitMb(data.apiBodyLimitMb);
         }
+        if (typeof data.questionImportMaxFileMb === 'number' && data.questionImportMaxFileMb > 0) {
+          setQuestionImportMaxFileMb(data.questionImportMaxFileMb);
+        }
         if (typeof data.currentAcademicYear === 'string' && data.currentAcademicYear) {
           setCurrentAcademicYear(data.currentAcademicYear);
         }
@@ -352,6 +360,7 @@ export function AdminPanel({
           logoUrl: logoToSave,
           uploadMaxFileMb: Math.round(Number(uploadMaxFileMb)),
           apiBodyLimitMb: Math.round(Number(apiBodyLimitMb)),
+          questionImportMaxFileMb: Math.round(Number(questionImportMaxFileMb)),
           currentAcademicYear: currentAcademicYear.trim() || undefined,
           academicStartMonth: Math.round(Number(academicStartMonth)),
           logoutClearSiteData,
@@ -1612,6 +1621,32 @@ export function AdminPanel({
                         {lang === 'zh'
                           ? '普通 API（JSON / 表单提交）请求体上限，范围 1–50 MB，默认 2 MB，保存后立即生效；课件上传等专用端点不受此限制。请求过大被拒时（413），可在此调高。'
                           : 'Body size cap for regular API requests (JSON / form), 1–50 MB, default 2 MB. Takes effect immediately after saving; dedicated upload endpoints are not affected. Raise it if large requests are rejected with 413.'}
+                      </p>
+                    </div>
+
+                    <div className="space-y-1 pt-2">
+                      <label
+                        htmlFor="site_question_import_max_file_mb"
+                        className="block text-xs font-bold text-gray-500 uppercase tracking-wider"
+                      >
+                        {lang === 'zh' ? '题库导入文件上限 (MB)' : 'Question Import Size Limit (MB)'}
+                      </label>
+                      <input
+                        id="site_question_import_max_file_mb"
+                        name="questionImportMaxFileMb"
+                        type="number"
+                        min={1}
+                        max={20}
+                        inputMode="numeric"
+                        aria-describedby="site_question_import_max_file_mb_hint"
+                        value={questionImportMaxFileMb}
+                        onChange={(e) => setQuestionImportMaxFileMb(Number(e.target.value))}
+                        className="w-40 text-sm bg-gray-50 hover:bg-gray-100/50 focus:bg-white border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all font-semibold"
+                      />
+                      <p id="site_question_import_max_file_mb_hint" className="text-xs text-gray-400 mt-1">
+                        {lang === 'zh'
+                          ? '题库 CSV / XLSX 批量导入的单文件体积上限，范围 1–20 MB，默认 10 MB。含嵌入图片的题目建议调高；保存后立即生效。'
+                          : 'File size cap for question-bank CSV / XLSX imports, 1–20 MB, default 10 MB. Raise it for sheets with embedded images; takes effect immediately.'}
                       </p>
                     </div>
 

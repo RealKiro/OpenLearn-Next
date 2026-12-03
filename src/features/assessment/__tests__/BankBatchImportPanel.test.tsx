@@ -9,6 +9,7 @@ const PREVIEW = {
   errorCount: 1,
   missingTypes: [],
   warnings: [],
+  imageDescriptors: [{ row: 2, col: 1, name: 'diagram.png' }],
   rows: [
     {
       row: 2,
@@ -101,6 +102,7 @@ describe('题库批量导入面板（Issue IL011H）', () => {
     await waitFor(() => expect(screen.getByText(/共 3 行：2 行有效，1 行有误/)).toBeTruthy());
     expect(screen.getByText('缺少题干')).toBeTruthy();
     expect(screen.getByRole('region', { name: '导入预览（逐行校验结果）' })).toBeTruthy();
+    expect(screen.getByText(/检测到 1 张嵌入图片/)).toBeTruthy();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/batch/parse'))).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: /确认导入/ }));
@@ -112,6 +114,9 @@ describe('题库批量导入面板（Issue IL011H）', () => {
     );
     const body = JSON.parse(String((commitCall?.[1] as RequestInit)?.body));
     expect(body.skipInvalid).toBe(true);
+    // IL01UJ：确认导入时回传原文件，服务端才能提取嵌入图片
+    expect(body.format).toBe('csv');
+    expect(body.payload).toBe('type,stem\nsingle_choice,题干');
     // 错误行（第 4 行）没有被提交
     expect(body.items.map((row: { row: number }) => row.row)).toEqual([2, 3]);
   });

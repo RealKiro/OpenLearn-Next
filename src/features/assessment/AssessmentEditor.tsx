@@ -29,6 +29,8 @@ import {
   type AssessmentItemView,
   type BankItem,
 } from './api';
+import { MarkdownField } from './MarkdownField.js';
+import { MarkdownText } from './MarkdownText.js';
 import { assessmentQuestionTypeUiRegistry, useAssessmentQuestionTypes } from './question-type-ui-registry';
 import './register-builtin-question-uis';
 import { GradingPanel } from './GradingPanel';
@@ -528,21 +530,16 @@ export function AssessmentEditor({
                         </>
                       )}
                     </div>
-                    <div>
-                      <label htmlFor={`item-stem-${item.id}`} className="block text-2xs font-semibold text-muted mb-1">
-                        {zh ? '题干' : 'Stem'}
-                      </label>
-                      <textarea
-                        id={`item-stem-${item.id}`}
-                        rows={2}
-                        value={item.stem}
-                        disabled={!isDraft}
-                        onChange={(e) =>
-                          setItems((prev) => prev.map((it, i) => (i === index ? { ...it, stem: e.target.value } : it)))
-                        }
-                        className={`${INPUT} field-sizing-auto`}
-                      />
-                    </div>
+                    <MarkdownField
+                      label={zh ? '题干' : 'Stem'}
+                      value={item.stem}
+                      disabled={!isDraft}
+                      onChange={(next) =>
+                        setItems((prev) => prev.map((it, i) => (i === index ? { ...it, stem: next } : it)))
+                      }
+                      lang={lang}
+                      rows={2}
+                    />
                     {Editor ? (
                       <Editor
                         config={item.config}
@@ -958,7 +955,7 @@ function BankPickerDialog({
                 onClick={() => onPick(item)}
                 className="w-full text-left border border-theme rounded-xl px-3 py-2 hover:border-indigo-300 hover:bg-surface-secondary cursor-pointer"
               >
-                <p className="text-xs font-semibold text-main line-clamp-2">{item.stem}</p>
+                <MarkdownText text={item.stem} className="text-xs font-semibold text-main line-clamp-2" />
                 <p className="text-2xs text-muted mt-0.5">{item.type}</p>
               </button>
             ))

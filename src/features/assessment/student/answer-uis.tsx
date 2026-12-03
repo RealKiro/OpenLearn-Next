@@ -14,6 +14,7 @@
  */
 import React from 'react';
 import type { QuestionAnswerProps } from '../question-type-ui-registry';
+import { MarkdownText } from '../MarkdownText.js';
 
 const INPUT_CLASS =
   'w-full px-3 py-2 border border-theme rounded-xl text-sm bg-surface text-main focus:outline-none focus:ring-2 focus:ring-indigo-500';
@@ -76,7 +77,7 @@ const OptionList: React.FC<QuestionAnswerProps & { multiple: boolean; name: stri
             />
             <span className="text-sm leading-snug">
               <span className="font-bold text-muted mr-1.5">{optionLabel(idx)}.</span>
-              {opt}
+              <MarkdownText text={opt} />
             </span>
           </label>
         );
@@ -127,7 +128,7 @@ export const TrueFalseAnswer: React.FC<QuestionAnswerProps> = ({ config, value, 
             onChange={() => !readOnly && onChange(opt.v)}
             className="accent-indigo-600"
           />
-          {opt.label}
+          <MarkdownText text={opt.label} />
         </label>
       ))}
     </fieldset>

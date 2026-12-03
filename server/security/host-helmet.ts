@@ -46,7 +46,9 @@ export function buildHostHelmetOptions(
         scriptSrcAttr: ["'none'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
         styleSrcAttr: ["'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:', 'blob:'],
+        // IL01UJ：题目支持 Markdown 外链图片（维护者确认允许 http/https 任意主机）。
+        // 注意：浏览器直连外链会泄漏访问者 IP / Referer，存在追踪像素风险。
+        imgSrc: ["'self'", 'data:', 'blob:', 'http:', 'https:'],
         fontSrc: ["'self'", 'data:'],
         connectSrc: ["'self'", 'ws:', 'wss:'],
         frameSrc: ["'self'", 'blob:', 'data:', ...frameAllowedOrigins, ...ltiAllowedOrigins],

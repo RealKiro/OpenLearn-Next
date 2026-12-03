@@ -28,7 +28,12 @@ import { pluginApiGatewayMiddleware } from './plugin-api-gateway.js';
 import { clearPersonaProviderReferences } from '../ai-persona-registry.js';
 import { isSafeExternalUrl, fetchWithSafeRedirects } from '../utils/url-safety.js';
 import { isPublicStudentLookupEnabled, isTeacherRegistrationEnabled } from '../utils/site-settings.js';
-import { MAX_API_BODY_LIMIT_MB, MIN_API_BODY_LIMIT_MB } from '../middleware/body-limits.js';
+import {
+  MAX_API_BODY_LIMIT_MB,
+  MAX_QUESTION_IMPORT_MAX_FILE_MB,
+  MIN_API_BODY_LIMIT_MB,
+  MIN_QUESTION_IMPORT_MAX_FILE_MB,
+} from '../middleware/body-limits.js';
 import {
   AIFetchTimeoutError,
   AiProviderBlockedError,
@@ -2331,7 +2336,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
     try {
       const row = kernelContainer.db
         .prepare(
-          'SELECT site_name, slogan, logo_url, upload_max_file_mb, api_body_limit_mb, current_academic_year, academic_start_month, logout_clear_site_data, allow_public_student_lookup, allow_teacher_registration, default_theme_id FROM site_settings WHERE id = ?',
+          'SELECT site_name, slogan, logo_url, upload_max_file_mb, api_body_limit_mb, question_import_max_file_mb, current_academic_year, academic_start_month, logout_clear_site_data, allow_public_student_lookup, allow_teacher_registration, default_theme_id FROM site_settings WHERE id = ?',
         )
         .get('global') as any;
       const academicStartMonth = row?.academic_start_month ?? 9;
@@ -2350,6 +2355,8 @@ export function registerPluginsRoutes(ctx: ServerContext) {
         uploadMaxFileMb: row?.upload_max_file_mb ?? null,
         // null = 管理员未配置，服务端用默认 2MB
         apiBodyLimitMb: row?.api_body_limit_mb ?? null,
+        // null = 管理员未配置，题库导入用默认 10MB
+        questionImportMaxFileMb: row?.question_import_max_file_mb ?? null,
         currentAcademicYear,
         academicStartMonth,
         logoutClearSiteData: Boolean(row?.logout_clear_site_data),
@@ -2370,6 +2377,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
         logoUrl,
         uploadMaxFileMb,
         apiBodyLimitMb,
+        questionImportMaxFileMb,
         currentAcademicYear,
         academicStartMonth,
         logoutClearSiteData,
@@ -2398,6 +2406,22 @@ export function registerPluginsRoutes(ctx: ServerContext) {
           });
         }
         normalizedApiBodyLimitMb = candidate;
+      }
+
+      // 题库批量导入文件上限（整数 1–20，默认 10）。undefined = 不修改。
+      let normalizedQuestionImportMaxFileMb: number | undefined = undefined;
+      if (questionImportMaxFileMb !== undefined && questionImportMaxFileMb !== null) {
+        const candidate = Number(questionImportMaxFileMb);
+        if (
+          !Number.isInteger(candidate) ||
+          candidate < MIN_QUESTION_IMPORT_MAX_FILE_MB ||
+          candidate > MAX_QUESTION_IMPORT_MAX_FILE_MB
+        ) {
+          return res.status(400).json({
+            error: `题库导入上限必须是 ${MIN_QUESTION_IMPORT_MAX_FILE_MB}–${MAX_QUESTION_IMPORT_MAX_FILE_MB} 之间的整数（MB）`,
+          });
+        }
+        normalizedQuestionImportMaxFileMb = candidate;
       }
 
       let normalizedLogoutClearSiteData: number | null = null;
@@ -2458,10 +2482,11 @@ export function registerPluginsRoutes(ctx: ServerContext) {
 
       kernelContainer.db
         .prepare(
-          `INSERT INTO site_settings (id, site_name, slogan, logo_url, upload_max_file_mb, api_body_limit_mb, current_academic_year, academic_start_month, logout_clear_site_data, allow_public_student_lookup, allow_teacher_registration, default_theme_id) VALUES ('global', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO site_settings (id, site_name, slogan, logo_url, upload_max_file_mb, api_body_limit_mb, question_import_max_file_mb, current_academic_year, academic_start_month, logout_clear_site_data, allow_public_student_lookup, allow_teacher_registration, default_theme_id) VALUES ('global', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET site_name = excluded.site_name, slogan = excluded.slogan, logo_url = excluded.logo_url,
              upload_max_file_mb = COALESCE(excluded.upload_max_file_mb, site_settings.upload_max_file_mb),
              api_body_limit_mb = COALESCE(excluded.api_body_limit_mb, site_settings.api_body_limit_mb),
+             question_import_max_file_mb = COALESCE(excluded.question_import_max_file_mb, site_settings.question_import_max_file_mb),
              current_academic_year = COALESCE(excluded.current_academic_year, site_settings.current_academic_year),
              academic_start_month = COALESCE(excluded.academic_start_month, site_settings.academic_start_month),
              logout_clear_site_data = COALESCE(?, site_settings.logout_clear_site_data, 0),
@@ -2475,6 +2500,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
           logoUrl || null,
           maxFileMb ?? null,
           normalizedApiBodyLimitMb ?? null,
+          normalizedQuestionImportMaxFileMb ?? null,
           normalizedAcademicYear ?? null,
           normalizedStartMonth ?? null,
           normalizedLogoutClearSiteData ?? 0,
@@ -2488,7 +2514,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
         );
       const row = kernelContainer.db
         .prepare(
-          'SELECT upload_max_file_mb, api_body_limit_mb, current_academic_year, academic_start_month, logout_clear_site_data, allow_public_student_lookup, default_theme_id FROM site_settings WHERE id = ?',
+          'SELECT upload_max_file_mb, api_body_limit_mb, question_import_max_file_mb, current_academic_year, academic_start_month, logout_clear_site_data, allow_public_student_lookup, default_theme_id FROM site_settings WHERE id = ?',
         )
         .get('global') as any;
       const resolvedLogoutClear = Boolean(row?.logout_clear_site_data);
@@ -2508,6 +2534,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
         },
         uploadMaxFileMb: row?.upload_max_file_mb ?? null,
         apiBodyLimitMb: row?.api_body_limit_mb ?? null,
+        questionImportMaxFileMb: row?.question_import_max_file_mb ?? null,
         currentAcademicYear: row?.current_academic_year ?? null,
         academicStartMonth: row?.academic_start_month ?? 9,
         logoutClearSiteData: resolvedLogoutClear,

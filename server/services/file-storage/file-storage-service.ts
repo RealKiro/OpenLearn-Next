@@ -43,7 +43,7 @@ export class FileStorageConfigError extends Error {
 }
 
 const VALID_SCHEMES = new Set<FileLayoutScheme>(['flat', 'by-date', 'by-course', 'by-author', 'custom']);
-const VALID_SCOPES = new Set<FileAccessScope>(['public', 'authenticated', 'assignment']);
+const VALID_SCOPES = new Set<FileAccessScope>(['public', 'authenticated', 'assignment', 'question']);
 
 /** Row shape of `file_assets` joined to `file_blobs` (optional window `rn` from reorg). */
 interface FileAssetJoinRow {
@@ -294,7 +294,9 @@ export class FileStorageService {
           ? 'public'
           : input.context.purpose === 'assignment'
             ? 'assignment'
-            : 'authenticated';
+            : input.context.purpose === 'question-image'
+              ? 'question'
+              : 'authenticated';
 
     let deduplicated = false;
     let blobId = '';

@@ -22,6 +22,11 @@ import {
   MIN_API_BODY_LIMIT_MB,
   MEDIUM_UPLOAD_ENDPOINTS,
   LARGE_UPLOAD_ENDPOINTS,
+  DEFAULT_QUESTION_IMPORT_MAX_FILE_MB,
+  MIN_QUESTION_IMPORT_MAX_FILE_MB,
+  MAX_QUESTION_IMPORT_MAX_FILE_MB,
+  normalizeQuestionImportMaxFileMb,
+  resolveQuestionImportMaxFileBytes,
 } from '../middleware/body-limits.js';
 import { sendSafeError } from '../utils/error-handler.js';
 import {
@@ -254,6 +259,29 @@ describe('全局请求体上限可配置（管理后台 → 站点信息设置�
 
       db.prepare('UPDATE site_settings SET api_body_limit_mb = NULL WHERE id = ?').run('global');
       expect(resolveApiBodyLimitMb(db)).toBe(DEFAULT_API_BODY_LIMIT_MB);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('题库导入上限：默认 10MB（1–20），NULL/非法值回落，commit 端点也走 30MB 解析器', () => {
+    expect(DEFAULT_QUESTION_IMPORT_MAX_FILE_MB).toBe(10);
+    expect(MIN_QUESTION_IMPORT_MAX_FILE_MB).toBe(1);
+    expect(MAX_QUESTION_IMPORT_MAX_FILE_MB).toBe(20);
+    expect(normalizeQuestionImportMaxFileMb(null)).toBe(10);
+    expect(normalizeQuestionImportMaxFileMb('abc')).toBe(10);
+    expect(normalizeQuestionImportMaxFileMb(0)).toBe(10);
+    expect(normalizeQuestionImportMaxFileMb(21)).toBe(10);
+    expect(normalizeQuestionImportMaxFileMb(8)).toBe(8);
+    expect(MEDIUM_UPLOAD_ENDPOINTS).toContain('/api/question-bank/batch');
+    expect(MEDIUM_UPLOAD_ENDPOINTS).toContain('/api/question-bank/batch/parse');
+
+    const db = new Database(':memory:');
+    try {
+      db.exec('CREATE TABLE site_settings (id TEXT PRIMARY KEY, question_import_max_file_mb INTEGER)');
+      expect(resolveQuestionImportMaxFileBytes(db)).toBe(10 * 1024 * 1024);
+      db.prepare('INSERT INTO site_settings (id, question_import_max_file_mb) VALUES (?, ?)').run('global', 3);
+      expect(resolveQuestionImportMaxFileBytes(db)).toBe(3 * 1024 * 1024);
     } finally {
       db.close();
     }

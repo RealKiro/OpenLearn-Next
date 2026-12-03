@@ -87,6 +87,46 @@ function authorizeAssignmentAsset(
   return asset.authorId === session.userId;
 }
 
+/**
+ * 题库私有图片（Issue IL01UJ）：图片本体按题主存 file_assets(access_scope='question')，
+ * 谁能读由「题主 / 管理员 / school 题目教师 / 被布置试卷的学生」四类关系决定。
+ */
+function authorizeQuestionAsset(
+  asset: FileAssetWithBlob,
+  session: NonNullable<ReturnType<typeof getValidSession>>,
+): boolean {
+  if (session.role === 'administrator') return true;
+  if (session.userId && asset.authorId === session.userId) return true;
+
+  const db = kernelContainer.db;
+  const links = db
+    .prepare('SELECT bank_item_id, assessment_id FROM question_asset_links WHERE asset_id = ?')
+    .all(asset.id) as Array<{ bank_item_id: string | null; assessment_id: string | null }>;
+
+  for (const link of links) {
+    if (link.bank_item_id) {
+      const item = db
+        .prepare('SELECT owner_id, visibility FROM question_bank_items WHERE id = ?')
+        .get(link.bank_item_id) as { owner_id: string; visibility: string | null } | undefined;
+      if (item?.owner_id === session.userId) return true;
+      // 与 getBankItem 的共享口径一致：school 题目同实例教师可读。
+      if (item?.visibility === 'school' && session.role === 'teacher') return true;
+    }
+    if (link.assessment_id) {
+      const assessment = db.prepare('SELECT owner_id FROM assessments WHERE id = ?').get(link.assessment_id) as
+        { owner_id: string } | undefined;
+      if (assessment?.owner_id === session.userId) return true;
+      const assignments = db
+        .prepare('SELECT class_id FROM assessment_assignments WHERE assessment_id = ?')
+        .all(link.assessment_id) as Array<{ class_id: string }>;
+      for (const assignment of assignments) {
+        if (authorizeClass(db, session, assignment.class_id, 'member').ok) return true;
+      }
+    }
+  }
+  return false;
+}
+
 export async function serveFileAsset(req: Request, res: Response, asset: FileAssetWithBlob): Promise<void> {
   if (asset.accessScope !== 'public') {
     const token = getCookieToken(req);
@@ -96,6 +136,10 @@ export async function serveFileAsset(req: Request, res: Response, asset: FileAss
       return;
     }
     if (asset.accessScope === 'assignment' && !authorizeAssignmentAsset(asset, session)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    if (asset.accessScope === 'question' && !authorizeQuestionAsset(asset, session)) {
       res.status(403).json({ error: 'Forbidden' });
       return;
     }
