@@ -113,11 +113,31 @@ Surface 的稳定身份。容器删除后只做软删，attempt 仍可追溯。
 - `INDEX(surface_id, is_preview)`
 - `INDEX(courseware_attempt_id)`（部分索引，仅非空；统一成绩视图按 attemptId 对账）
 
+### `learning_surface_events`（迁移 `088`）
+
+逐事件流水的 append-only 表，一个 attempt 拥有自己的事件序列：
+
+| 列             | 类型          | 说明                                     |
+| -------------- | ------------- | ---------------------------------------- |
+| `id`           | TEXT PK       | 事件 id                                  |
+| `attempt_id`   | TEXT NOT NULL | 关联 `learning_surface_attempts.id`      |
+| `seq`          | INTEGER       | 服务端分配，同一 attempt 内从 1 单调递增 |
+| `event_type`   | TEXT          | `progress` / `submit` / 旧链事件名       |
+| `payload_json` | TEXT NULL     | 单条 ≤ 64KB，与 `state_json` 同一上限    |
+| `created_at`   | INTEGER       | 时间戳                                   |
+
+- `UNIQUE(attempt_id, seq)`
+- `INDEX(attempt_id, created_at)`
+- 不设外键（与 072 的表保持一致）；删除 attempt 时由调用方清理事件。
+- 旧 `submission_raw` 不回填：读取侧先查事件；成绩样本为空或没有更新于旧链时回退旧表。
+
 **成绩单一真源**：课件作答一旦提交并写入 `courseware_attempt_id`，`learning_surface_attempts`
 的 `score` / `auto_score` / `completion` 就是权威值——统一成绩视图、`/progress` 快照与
 `promote` / `auto-record` 成绩册写入都优先读它；旧 `courseware_attempt` /
-`submission_result` 仅作兼容镜像与无关联数据的回退。逐事件流水目前仍由旧
-`submission_raw` 承载，Surface 侧只存状态快照（`state_json`）。
+`submission_result` 仅作兼容镜像与无关联数据的回退。逐事件流水由
+`learning_surface_events`（迁移 088）承载：Surface 路由写 `progress` / `submit`，
+旧链 `/log` 在 attempt 已关联时镜像写入；成绩归集优先读它，事件样本为空或
+没有更新于旧链时回退 `submission_raw`，教师复盘则在无事件时回退。
 
 作业域全量迁移后，文件、版本、互评等明细表统一以 `attempt_id` 关联；量规仍属于活动/作业定义，不进入 attempt。
 
@@ -273,7 +293,9 @@ host → iframe: { channel: 'ol-plugin-view', type: 'state.patch', payload }
 | POST   | `/api/learning-surface-attempts`                   | 创建/续用 attempt，body 含 `surfaceId` / `assignmentId` |
 | GET    | `/api/learning-surface-attempts/mine?lessonId=`    | 当前学生的 attempts（也支持 `assignmentId`）            |
 | PATCH  | `/api/learning-surface-attempts/:id`               | 更新进度 / `state_json` / 教师评分                      |
-| POST   | `/api/learning-surface-attempts/:id/submit`        | 提交，写 `auto_score`                                   |
+| POST   | `/api/learning-surface-attempts/:id/submit`        | 提交，写 `auto_score` 与 `submit` 事件                  |
+| GET    | `/api/learning-surface-attempts/:id/events`        | 逐事件流水（`afterSeq` / `limit` 分页）                 |
+| POST   | `/api/learning-surface-attempts/:id/events`        | 追加事件（仅学生本人，提交后 409）                      |
 | POST   | `/api/learning-surface-attempts/:id/attempts`      | 新建一次尝试（达到上限时拒绝）                          |
 | GET    | `/api/lessons/:lessonId/learning-surface-attempts` | 教师查看全班                                            |
 

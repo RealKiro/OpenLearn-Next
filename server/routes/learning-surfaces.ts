@@ -39,8 +39,11 @@ import {
   studentActorId,
 } from '../services/class-access.js';
 import {
+  appendLearningSurfaceEvent,
   createNextAttempt,
   createOrResumeAttempt,
+  hasLearningSurfaceEvent,
+  listLearningSurfaceEvents,
   getLearningSurface,
   getLearningSurfaceAttempt,
   gradeAttempt,
@@ -344,6 +347,21 @@ export function registerLearningSurfaceRoutes(ctx: ServerContext): void {
 
       const result = updateAttemptProgress(db, access.attempt, patch);
       if (!result.ok) return res.status(result.status).json({ success: false, error: result.error });
+
+      // 逐事件流水：只记进度摘要，不复制 state 快照（快照已在 attempt 行上）。
+      const eventPayload: Record<string, unknown> = {};
+      if (patch.completion !== undefined) eventPayload.completion = result.attempt.completion;
+      if (patch.autoScore !== undefined) eventPayload.score = result.attempt.auto_score;
+      if (patch.maxScore !== undefined) eventPayload.maxScore = result.attempt.max_score;
+      if (Object.keys(eventPayload).length > 0) {
+        const appended = appendLearningSurfaceEvent(db, result.attempt.id, {
+          eventType: 'progress',
+          payload: eventPayload,
+        });
+        // 事件写入失败不回滚进度快照：快照仍是最小可用真相。
+        if (!appended.ok) console.warn('[learning-surface] progress event rejected:', appended.error);
+      }
+
       res.json(result.attempt);
     } catch (err: unknown) {
       sendSafeError(res, err);
@@ -359,16 +377,92 @@ export function registerLearningSurfaceRoutes(ctx: ServerContext): void {
         if (!access) return;
         const body = (req.body || {}) as Record<string, unknown>;
 
+        const wasInProgress = access.attempt.status === 'in_progress';
+        const coursewareAttemptId =
+          typeof body.coursewareAttemptId === 'string' && body.coursewareAttemptId ? body.coursewareAttemptId : null;
         const result = submitAttempt(db, access.attempt, {
           autoScore: body.autoScore == null ? null : Number(body.autoScore),
           maxScore: body.maxScore == null ? null : Number(body.maxScore),
           completion: body.completion == null ? null : Number(body.completion),
-          coursewareAttemptId:
-            typeof body.coursewareAttemptId === 'string' && body.coursewareAttemptId ? body.coursewareAttemptId : null,
+          coursewareAttemptId,
           payload: 'payload' in body ? body.payload : undefined,
         });
         if (!result.ok) return res.status(result.status).json({ success: false, error: result.error });
+
+        // 幂等提交（重复 / 并发请求）不再追加第二条 submit 事件。
+        if (wasInProgress && !hasLearningSurfaceEvent(db, result.attempt.id, 'submit')) {
+          const eventPayload: Record<string, unknown> = {
+            score: result.attempt.auto_score,
+            maxScore: result.attempt.max_score,
+            completion: result.attempt.completion,
+            ...(coursewareAttemptId ? { coursewareAttemptId } : {}),
+            ...('payload' in body ? { payload: body.payload } : {}),
+          };
+          let appended = appendLearningSurfaceEvent(db, result.attempt.id, {
+            eventType: 'submit',
+            payload: eventPayload,
+          });
+          // 提交负载已接近 64KB 上限时，事件包装可能溢出；退化为不含正文的事件，保证流水不断。
+          if (!appended.ok && 'payload' in eventPayload) {
+            delete eventPayload.payload;
+            eventPayload.payloadOmitted = true;
+            appended = appendLearningSurfaceEvent(db, result.attempt.id, {
+              eventType: 'submit',
+              payload: eventPayload,
+            });
+          }
+          if (!appended.ok) console.warn('[learning-surface] submit event rejected:', appended.error);
+        }
+
         res.json(result.attempt);
+      } catch (err: unknown) {
+        sendSafeError(res, err);
+      }
+    },
+  );
+
+  // ── 逐事件流水（append-only）────────────────────────────────────────────
+  app.get(
+    '/api/learning-surface-attempts/:id/events',
+    requireScopedAuth('authenticated'),
+    (req: Request, res: Response) => {
+      try {
+        const access = loadAttemptWithAccess(req, res, db);
+        if (!access) return;
+
+        const afterSeq = Number.parseInt(String(req.query.afterSeq ?? '0'), 10) || 0;
+        const limit = Number.parseInt(String(req.query.limit ?? '200'), 10) || 200;
+        const events = listLearningSurfaceEvents(db, access.attempt.id, { afterSeq, limit });
+        res.json({ success: true, data: events, total: events.length, afterSeq, limit });
+      } catch (err: unknown) {
+        sendSafeError(res, err);
+      }
+    },
+  );
+
+  app.post(
+    '/api/learning-surface-attempts/:id/events',
+    requireScopedAuth('authenticated'),
+    (req: Request, res: Response) => {
+      try {
+        const access = loadAttemptWithAccess(req, res, db);
+        if (!access) return;
+
+        // 事件代表学生本人的作答过程：教师 / 管理员不得代写。
+        if (access.staff) {
+          return res.status(403).json({ success: false, error: 'Staff cannot append student events' });
+        }
+        if (access.attempt.status !== 'in_progress') {
+          return res.status(409).json({ success: false, error: 'Attempt is already submitted' });
+        }
+
+        const body = (req.body || {}) as Record<string, unknown>;
+        const result = appendLearningSurfaceEvent(db, access.attempt.id, {
+          eventType: typeof body.eventType === 'string' ? body.eventType : '',
+          payload: 'payload' in body ? body.payload : undefined,
+        });
+        if (!result.ok) return res.status(result.status).json({ success: false, error: result.error });
+        res.status(201).json(result.event);
       } catch (err: unknown) {
         sendSafeError(res, err);
       }

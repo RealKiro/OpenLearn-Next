@@ -103,9 +103,9 @@ Content-Type: application/json
 
 ### 副作用
 
-1. 写入 `submission_raw` 表（新行，`id` 前缀 `raw_`）
+1. 写入 `submission_raw` 表（新行，`id` 前缀 `raw_`）；若该 attempt 已关联 Surface（`learning_surface_attempts.courseware_attempt_id`），同一事件同时镜像到 `learning_surface_events`
 2. `extractScoreCommentCompletion(payload)` 提取 `score` / `comment` / `completion`
-3. **原生成绩归集**：调 `aggregateAttemptScore(db, attemptId)`（`packages/plugins/courseware-score.ts`）按该课件的成绩策略从 `submission_raw` 样本历史算出官方分；策略由 `resolveScoreConfig` 决定，取值为 `LATEST`（默认）/ `MAX` / `AVERAGE` / `FIRST`（见 `normalizeScorePolicy` 与 `aggregateScores`）。无显式配置时保留最后一次分数的历史行为
+3. **原生成绩归集**：调 `aggregateAttemptScore(db, attemptId)`（`packages/plugins/courseware-score.ts`）按该课件的成绩策略算官方分；样本优先取自 `learning_surface_events`，事件中取不到分数时回退 `submission_raw`；策略由 `resolveScoreConfig` 决定，取值为 `LATEST`（默认）/ `MAX` / `AVERAGE` / `FIRST`（见 `normalizeScorePolicy` 与 `aggregateScores`）。无显式配置时保留最后一次分数的历史行为
 4. 若聚合分 / comment / completion 任一存在，UPSERT `submission_result`（`id` 前缀 `res_`）；`completion` 先经 `normalizeCompletionRatio` 收敛为 0~1，`extra_json` 合并本次 `payload`、`protocol`（`official-lms` / `scorm-12` / `scorm-2004` / `xapi` / `h5p` / `watch` / `hook` 等）并附 `score_aggregation` 快照（`describeAggregation` 的输出：policy / sample_count / samples / raw_aggregate / normalized / weight_percentage / configured / aggregated_at）
 5. **本路径不会把 attempt 标为已完成**：监视器 / 钩子 / 过程日志只产生样本，终态必须由 `LMS.submit` 或 SCORM 终态触发
 6. `publishAttemptUpdated(attemptId, 'log')` → 内核事件 `courseware.attempt_updated` → socket `courseware-attempt-updated`
@@ -395,7 +395,7 @@ LIMIT ? OFFSET ?;   -- pageSize='all' 时 LIMIT 传 -1
 
 ### 用途
 
-教师复盘：拉取 attempt 的全部原始 LMS Bridge 事件流（`submission_raw` 表）。`requireAuth()` + 与 `/progress` 相同的所属权校验（非教师/管理员只能读自己的）。
+教师复盘：拉取 attempt 的全部原始 LMS Bridge 事件流。优先读 `learning_surface_events`（Surface 已关联时），无事件时回退 `submission_raw`；两者保持同一行形状（`attempt_id` 仍是课件 attempt id）。`requireAuth()` + 与 `/progress` 相同的所属权校验（非教师/管理员只能读自己的）。
 
 > 该端点此前**没有鉴权**且 `actorId` 硬编码为 `'teacher-demo'`（其种子能力恰好含 `lesson:read`，满足命令要求），任何人凭 attemptId 即可越权读取作答明细。现已收紧。
 

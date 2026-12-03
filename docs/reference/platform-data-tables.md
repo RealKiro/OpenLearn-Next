@@ -232,6 +232,12 @@
 `max_score` / `completion` / `state_json` / `is_preview` / `submitted_at` / `graded_at`。教师预览
 写入 `is_preview=1`，不计入学生统计。
 
+### `learning_surface_events`（迁移 `088`）
+
+Surface attempt 的逐事件流水（append-only）。关键列：`attempt_id` / `seq` / `event_type` /
+`payload_json` / `created_at`；`UNIQUE(attempt_id, seq)`，`seq` 由服务端分配，单条载荷 ≤ 64KB。
+成绩归集与教师复盘优先读该表，无事件时回退 `submission_raw`（旧数据不回填）。
+
 ### `activity_runs`（迁移 `070`）
 
 provider 活动的运行态。`id` / `activity_id` / `provider_id` / `lesson_id` / `class_id` /
@@ -587,7 +593,7 @@ MFE 远端登记。MFE 执行边界已移除，表保留作历史数据兼容。
 
 <!-- AUTO-GENERATED:table-inventory BEGIN -->
 
-共 **114** 张表（迁移 87 个，金样生成于 2026-12-02T09:58:35.802Z）。列清单为列名（类型与约束见迁移 SQL）：
+共 **115** 张表（迁移 88 个，金样生成于 2026-12-02T22:53:42.300Z）。列清单为列名（类型与约束见迁移 SQL）：
 
 - `_academic_year_backfill`: backfilled_at, id
 - `_class_passcode_encryption`: id, note
@@ -648,6 +654,7 @@ MFE 远端登记。MFE 执行边界已移除，表保留作历史数据兼容。
 - `file_blobs`: backend_id, created_at, id, ref_count, sha256, size_bytes, storage_key
 - `icebreaker_checkins`: checkin_date, class_id, created_at, id, lesson_id, mood, scope_key, student_id, updated_at
 - `learning_surface_attempts`: attempt_no, auto_score, completion, courseware_attempt_id, created_at, graded_at, graded_by, id, is_preview, lesson_id, max_score, renderer_id, score, state_json, status, student_id, submitted_at, surface_id, updated_at
+- `learning_surface_events`: attempt_id, created_at, event_type, id, payload_json, seq
 - `learning_surfaces`: content_ref_json, created_at, deleted_at, id, kind, lesson_id, owner_id, updated_at
 - `lesson_activities`: config_json, created_at, descriptor_version, due_at, group_mode, id, lesson_id, order_index, peer_review, provider_id, release_at, required, rubric_json, submission_type, surface_id, title, type, updated_at, visible
 - `lesson_activity_blocks`: block_type, content_json, created_at, id, lesson_id, order_index, surface_id, updated_at

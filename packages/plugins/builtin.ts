@@ -24,6 +24,7 @@ import {
   aggregateAttemptScore,
   describeAggregation,
   listScoreConfigs,
+  readAttemptRawEvents,
   resolveScoreConfig,
   saveScoreConfig,
   type ScoreAggregation,
@@ -2253,10 +2254,8 @@ export const BuiltinPlugin = {
       async execute(command) {
         const payload = command.payload as any;
         const { attemptId } = payload;
-        const rows = db
-          .prepare('SELECT * FROM submission_raw WHERE attempt_id = ? ORDER BY created_at ASC')
-          .all(attemptId);
-        return rows;
+        // Surface 事件优先、submission_raw 回退；行形状保持旧契约。
+        return readAttemptRawEvents(db, attemptId);
       },
     });
 

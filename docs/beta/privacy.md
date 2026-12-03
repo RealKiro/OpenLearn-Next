@@ -17,6 +17,7 @@
 | 班级临时口令（AES-256-GCM 密文，前缀 `olenc1:`）                 | 表 `classes.class_passcode`                             | 教师或管理员。教师读取口令的接口解密后显示原文。登录先解密，再做常量时间比较。启动时把仍是明文的旧行加密 |
 | 作业正文与学生提交（含 `content`）、分数、反馈                   | 表 `assignments`、`assignment_submissions`              | 教师布置，学生提交，教师批改                                                                             |
 | 课时进度、完成标记                                               | 表 `student_lesson_progress`                            | 服务端事件，也可由学生本人调用进度接口写入                                                               |
+| 课件作答过程事件                                                 | 表 `learning_surface_events`                            | 学生作答时宿主写入；旧链 `/log` 在已关联 Surface attempt 时镜像                                          |
 | 出勤                                                             | 表 `attendance`                                         | 课堂点名相关流程                                                                                         |
 | 考试成绩、学期报告                                               | 表 `exam_scores`、`student_semester_reports`            | 教师或管理员                                                                                             |
 | 课堂点名记录                                                     | 表 `student_rollcalls`                                  | 教师                                                                                                     |
@@ -128,6 +129,7 @@
 这次删除仍**未**清掉的系统级内容包括：
 
 - `courseware_attempt`（课件答题过程快照，后续规划独立清理策略）
+- `learning_surface_attempts` / `learning_surface_events`（Surface 作答快照与逐事件流水，与 `courseware_attempt` 一并规划清理策略）
 - 课堂同伴互评相关表（迁移 `migrations/009_classroom_peer_review.sql` 中的 `classroom_peer_reviews` 等）
 - `plugin_assignment_files` 以及磁盘上的课件、上传文件
 - `agent_conversations`、`events`（受数据保留策略 90 天清理覆盖）、访问日志、已有备份

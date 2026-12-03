@@ -168,4 +168,37 @@ describe('CoursewareService 领域服务单元测试 (E3 深化)', () => {
       expect(row.content).toBe(sampleCode);
     });
   });
+
+  describe('4. 逐事件流水镜像（迁移 088）', () => {
+    it('已关联 Surface attempt 的旧链 log 同步写入 learning_surface_events', async () => {
+      const db = kernelContainer.db;
+      const surfaceAttemptId = 'sa-cw-mirror-01';
+      const now = Date.now();
+      db.prepare('DELETE FROM learning_surface_events WHERE attempt_id = ?').run(surfaceAttemptId);
+      db.prepare('DELETE FROM learning_surface_attempts WHERE id = ?').run(surfaceAttemptId);
+      db.prepare(
+        `INSERT INTO learning_surface_attempts
+           (id, lesson_id, surface_id, student_id, attempt_no, renderer_id, status,
+            courseware_attempt_id, is_preview, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 1, 'html_courseware', 'in_progress', ?, 0, ?, ?)`,
+      ).run(surfaceAttemptId, 'les-cw-mirror', 'surf-cw-mirror', stuAlice, aliceAttemptId, now, now);
+
+      await service.logAttemptEvent(
+        aliceAttemptId,
+        { role: 'student', userId: stuAlice, studentId: stuAlice, username: 'cw_alice' },
+        'LMS.log',
+        { score: 42, completion: 0.5, message: 'checkpoint' },
+      );
+
+      const rows = db
+        .prepare('SELECT event_type, payload_json FROM learning_surface_events WHERE attempt_id = ? ORDER BY seq ASC')
+        .all(surfaceAttemptId) as Array<{ event_type: string; payload_json: string }>;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].event_type).toBe('LMS.log');
+      expect(JSON.parse(rows[0].payload_json)).toMatchObject({ score: 42, message: 'checkpoint' });
+
+      db.prepare('DELETE FROM learning_surface_events WHERE attempt_id = ?').run(surfaceAttemptId);
+      db.prepare('DELETE FROM learning_surface_attempts WHERE id = ?').run(surfaceAttemptId);
+    });
+  });
 });

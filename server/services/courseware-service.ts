@@ -32,6 +32,7 @@ import {
   type AutoRecordReport,
 } from '../utils/auto-record-score.js';
 import { isAdministrator, isTeacher, teacherCanSeeStudent, type AccessSession } from './class-access.js';
+import { appendCoursewareLinkedEvent } from './learning-surface-service.js';
 import { beginCoursewareRequest, completeCoursewareRequest, hashCoursewareRequest } from './courseware-idempotency.js';
 
 /** 预期内的自动录入跳过：每次提交都打一行会淹没真正需要排查的异常 */
@@ -281,6 +282,10 @@ export class CoursewareService {
         'INSERT INTO submission_raw (id, attempt_id, event_type, payload_json, created_at) VALUES (?, ?, ?, ?, ?)',
       )
       .run(rawId, attemptId, eventType, JSON.stringify(payload), Date.now());
+
+    // 双写过渡：已关联 Surface attempt 的作答，把逐事件流水同步到新表。
+    // 必须在成绩归集之前写入，本次归集才能读到这条样本。
+    appendCoursewareLinkedEvent(this.db, attemptId, eventType, payload);
 
     const extracted = extractScoreCommentCompletion(payload);
     const comment = extracted.comment;

@@ -72,10 +72,14 @@ export interface ResolvedScoreConfig {
   source: 'courseware' | 'global' | 'builtin';
 }
 
+/** 成绩样本的实际来源：Surface 事件优先，旧 submission_raw 回退。 */
+export type ScoreSampleSource = 'surface_events' | 'submission_raw' | 'none';
+
 export interface ScoreAggregation {
   policy: ScorePolicy;
   config: CoursewareScoreConfig;
   hasExplicitConfig: boolean;
+  dataSource: ScoreSampleSource;
   samples: number[];
   sampleDetails: ScoreSample[];
   /** 策略聚合后的原始分（未归一化） */
@@ -630,26 +634,32 @@ export function resolveCoursewareIdFromAttempt(db: SqliteLike, attemptId: string
   }
 }
 
-/** 收集某个 attempt 到目前为止的所有分数样本（按写入顺序） */
-export function collectScoreSamples(db: SqliteLike, attemptId: string, fields?: unknown): ScoreSample[] {
-  if (!attemptId) return [];
-  let rows: any[];
+/** 找出与 courseware_attempt 关联的 Surface attempt（老库 / 测试桩缺表时返回 null）。 */
+export function findLinkedSurfaceAttempt(db: SqliteLike, coursewareAttemptId: string): string | null {
   try {
-    rows =
-      (db
-        .prepare(
-          'SELECT event_type, payload_json, created_at FROM submission_raw WHERE attempt_id = ? ORDER BY created_at ASC',
-        )
-        .all(attemptId) as any[]) || [];
-  } catch (e) {
-    return [];
+    const row = db
+      .prepare(
+        `SELECT id FROM learning_surface_attempts
+          WHERE courseware_attempt_id = ? AND is_preview = 0
+          ORDER BY created_at DESC
+          LIMIT 1`,
+      )
+      .get(coursewareAttemptId) as { id?: string } | undefined;
+    return row?.id ?? null;
+  } catch {
+    return null;
   }
+}
+
+type RawEventRow = Record<string, unknown>;
+
+function samplesFromRows(rows: RawEventRow[], fields?: unknown): ScoreSample[] {
   const samples: ScoreSample[] = [];
   for (const row of rows) {
-    let payload: any;
+    let payload: unknown;
     try {
-      payload = JSON.parse(row?.payload_json ?? 'null');
-    } catch (e) {
+      payload = JSON.parse(typeof row.payload_json === 'string' ? row.payload_json : 'null');
+    } catch {
       payload = null;
     }
     if (payload === null || payload === undefined) continue;
@@ -662,6 +672,100 @@ export function collectScoreSamples(db: SqliteLike, attemptId: string, fields?: 
     });
   }
   return samples;
+}
+
+export interface ScoreSampleCollection {
+  samples: ScoreSample[];
+  source: ScoreSampleSource;
+}
+
+/**
+ * 收集分数样本并标注来源。
+ *
+ * 先在 Surface 事件里取分；只有事件取到分、且最后一条样本严格晚于旧链时才采用，
+ * 否则回退 submission_raw。两条规则分别兜住两类真实数据：
+ *   1. 进程事件只有 completion、没有 score —— 不回退会丢成绩；
+ *   2. 事件停在早期 progress，而旧链随后有更晚的 submit —— 按时间取更新的来源。
+ */
+export function collectScoreSamplesWithSource(
+  db: SqliteLike,
+  attemptId: string,
+  fields?: unknown,
+): ScoreSampleCollection {
+  if (!attemptId) return { samples: [], source: 'none' };
+
+  let surfaceSamples: ScoreSample[] | null = null;
+  const surfaceAttemptId = findLinkedSurfaceAttempt(db, attemptId);
+  if (surfaceAttemptId) {
+    try {
+      const rows =
+        (db
+          .prepare(
+            'SELECT event_type, payload_json, created_at FROM learning_surface_events WHERE attempt_id = ? ORDER BY seq ASC',
+          )
+          .all(surfaceAttemptId) as RawEventRow[]) || [];
+      surfaceSamples = samplesFromRows(rows, fields);
+    } catch {
+      // 新表不存在（未跑 088）时按旧链处理
+      surfaceSamples = null;
+    }
+  }
+
+  let rawSamples: ScoreSample[] = [];
+  try {
+    const rows =
+      (db
+        .prepare(
+          'SELECT event_type, payload_json, created_at FROM submission_raw WHERE attempt_id = ? ORDER BY created_at ASC',
+        )
+        .all(attemptId) as RawEventRow[]) || [];
+    rawSamples = samplesFromRows(rows, fields);
+  } catch {
+    rawSamples = [];
+  }
+
+  const surfaceLast =
+    surfaceSamples && surfaceSamples.length ? surfaceSamples[surfaceSamples.length - 1].at : -Infinity;
+  const rawLast = rawSamples.length ? rawSamples[rawSamples.length - 1].at : -Infinity;
+  if (surfaceSamples && surfaceSamples.length > 0 && surfaceLast > rawLast) {
+    return { samples: surfaceSamples, source: 'surface_events' };
+  }
+  if (rawSamples.length > 0) return { samples: rawSamples, source: 'submission_raw' };
+  return { samples: [], source: 'none' };
+}
+
+/** 收集某个 attempt 到目前为止的所有分数样本（按写入顺序） */
+export function collectScoreSamples(db: SqliteLike, attemptId: string, fields?: unknown): ScoreSample[] {
+  return collectScoreSamplesWithSource(db, attemptId, fields).samples;
+}
+
+/**
+ * 读取 attempt 的逐事件流水（教师复盘 / AI 诊断）。
+ *
+ * 有 Surface 事件时返回新表内容，并保持旧接口的行形状（attempt_id 仍是
+ * courseware attempt id），消费方无需区分来源；没有事件时回退 submission_raw。
+ */
+export function readAttemptRawEvents(db: SqliteLike, attemptId: string): RawEventRow[] {
+  const surfaceAttemptId = findLinkedSurfaceAttempt(db, attemptId);
+  if (surfaceAttemptId) {
+    try {
+      const rows =
+        (db
+          .prepare(
+            'SELECT id, seq, event_type, payload_json, created_at FROM learning_surface_events WHERE attempt_id = ? ORDER BY seq ASC',
+          )
+          .all(surfaceAttemptId) as RawEventRow[]) || [];
+      if (rows.length > 0) return rows.map((row) => ({ ...row, attempt_id: attemptId }));
+    } catch {
+      // 新表不存在 → 回退
+    }
+  }
+  try {
+    return (db.prepare('SELECT * FROM submission_raw WHERE attempt_id = ? ORDER BY created_at ASC').all(attemptId) ||
+      []) as RawEventRow[];
+  } catch {
+    return [];
+  }
 }
 
 export interface AggregateOptions {
@@ -712,7 +816,8 @@ export function aggregateAttemptScore(
     weight_percentage: weight !== null ? clamp(weight, 0, 1000) : resolved.config.weight_percentage,
   };
 
-  const sampleDetails = collectScoreSamples(db, attemptId, scoreFields);
+  const collection = collectScoreSamplesWithSource(db, attemptId, scoreFields);
+  const sampleDetails = collection.samples;
   const samples = sampleDetails.map((s) => s.value);
   const rawAggregate = aggregateScores(samples, policy);
 
@@ -731,6 +836,7 @@ export function aggregateAttemptScore(
     policy,
     config,
     hasExplicitConfig,
+    dataSource: collection.source,
     samples,
     sampleDetails,
     rawAggregate,
@@ -744,6 +850,7 @@ export function aggregateAttemptScore(
 export function describeAggregation(aggregation: ScoreAggregation): Record<string, unknown> {
   return {
     policy: aggregation.policy,
+    data_source: aggregation.dataSource,
     sample_count: aggregation.samples.length,
     samples: aggregation.samples.slice(-50),
     raw_aggregate: aggregation.rawAggregate,

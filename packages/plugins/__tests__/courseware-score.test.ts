@@ -9,6 +9,7 @@ import {
   collectScoreSamples,
   describeAggregation,
   extractScoreFromFields,
+  readAttemptRawEvents,
   getNested,
   isKnownScorePolicy,
   listScoreConfigs,
@@ -58,6 +59,21 @@ describe('courseware-score helpers', () => {
         completion REAL,
         extra_json TEXT
       );
+      CREATE TABLE learning_surface_attempts (
+        id TEXT PRIMARY KEY,
+        courseware_attempt_id TEXT,
+        is_preview INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER
+      );
+      CREATE TABLE learning_surface_events (
+        id TEXT PRIMARY KEY,
+        attempt_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        payload_json TEXT,
+        created_at INTEGER NOT NULL,
+        UNIQUE(attempt_id, seq)
+      );
     `);
     applyMigration(db);
   });
@@ -76,6 +92,24 @@ describe('courseware-score helpers', () => {
     db.prepare(
       'INSERT INTO submission_raw (id, attempt_id, event_type, payload_json, created_at) VALUES (?, ?, ?, ?, ?)',
     ).run(`raw_${createdAt}_${Math.random()}`, attemptId, eventType, JSON.stringify(payload), createdAt);
+  }
+
+  function linkSurfaceAttempt(coursewareAttemptId: string, surfaceAttemptId: string) {
+    db.prepare(
+      'INSERT INTO learning_surface_attempts (id, courseware_attempt_id, is_preview, created_at) VALUES (?, ?, 0, ?)',
+    ).run(surfaceAttemptId, coursewareAttemptId, Date.now());
+  }
+
+  function seedSurfaceEvent(
+    surfaceAttemptId: string,
+    seq: number,
+    payload: any,
+    createdAt: number,
+    eventType = 'progress',
+  ) {
+    db.prepare(
+      'INSERT INTO learning_surface_events (id, attempt_id, seq, event_type, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(`evt_${surfaceAttemptId}_${seq}`, surfaceAttemptId, seq, eventType, JSON.stringify(payload), createdAt);
   }
 
   describe('纯函数', () => {
@@ -264,6 +298,82 @@ describe('courseware-score helpers', () => {
       expect(collectScoreSamples(db as any, 'att-5', 'custom.myScore').map((s) => s.value)).toEqual([12]);
       // 未指定字段时使用通用键名
       expect(collectScoreSamples(db as any, 'att-5').map((s) => s.value)).toEqual([99]);
+    });
+
+    it('Surface 事件优先于 submission_raw，并在摘要里标注来源', () => {
+      seedAttempt('att-7', 'cw-7');
+      saveScoreConfig(db, { coursewareId: 'cw-7', scorePolicy: 'MAX' });
+      linkSurfaceAttempt('att-7', 'sa-7');
+      seedSample('att-7', { score: 10 }, 1000);
+      seedSurfaceEvent('sa-7', 1, { score: 90 }, 2000);
+
+      const agg = aggregateAttemptScore(db, 'att-7');
+      expect(agg.dataSource).toBe('surface_events');
+      expect(agg.samples).toEqual([90]);
+      expect(agg.finalScore).toBe(90);
+      expect(describeAggregation(agg).data_source).toBe('surface_events');
+    });
+
+    it('Surface 事件只有 completion 时回退 submission_raw，避免丢分', () => {
+      seedAttempt('att-8', 'cw-8');
+      linkSurfaceAttempt('att-8', 'sa-8');
+      seedSample('att-8', { score: 70 }, 1000);
+      seedSurfaceEvent('sa-8', 1, { completion: 0.4 }, 2000);
+
+      const agg = aggregateAttemptScore(db, 'att-8');
+      expect(agg.dataSource).toBe('submission_raw');
+      expect(agg.finalScore).toBe(70);
+    });
+
+    it('事件样本早于旧链提交时，按时间取更新的旧链来源', () => {
+      seedAttempt('att-10', 'cw-10');
+      saveScoreConfig(db, { coursewareId: 'cw-10', scorePolicy: 'LATEST' });
+      linkSurfaceAttempt('att-10', 'sa-10');
+      seedSurfaceEvent('sa-10', 1, { score: 50 }, 1000);
+      seedSample('att-10', { score: 90 }, 2000, 'submit_lms');
+
+      const agg = aggregateAttemptScore(db, 'att-10');
+      expect(agg.dataSource).toBe('submission_raw');
+      expect(agg.finalScore).toBe(90);
+    });
+
+    it('readAttemptRawEvents 优先返回 Surface 事件，行形状保持 attempt_id 为课件 attempt', () => {
+      seedAttempt('att-9', 'cw-9');
+      linkSurfaceAttempt('att-9', 'sa-9');
+      seedSample('att-9', { score: 10 }, 1000, 'submit_lms');
+      seedSurfaceEvent('sa-9', 1, { score: 20 }, 2000, 'progress');
+      seedSurfaceEvent('sa-9', 2, { score: 30 }, 3000, 'submit');
+
+      const rows = readAttemptRawEvents(db, 'att-9');
+      expect(rows.map((row) => row.event_type)).toEqual(['progress', 'submit']);
+      expect(rows.every((row) => row.attempt_id === 'att-9')).toBe(true);
+      expect(rows.map((row) => row.seq)).toEqual([1, 2]);
+    });
+
+    it.each([
+      ['LATEST', 70],
+      ['MAX', 80],
+      ['AVERAGE', 70],
+      ['FIRST', 60],
+    ] as const)('四种策略在 Surface 事件与旧链上结果一致（%s）', (policy, expected) => {
+      const key = policy.toLowerCase();
+      seedAttempt(`att-${key}-e`, `cw-${key}-e`);
+      linkSurfaceAttempt(`att-${key}-e`, `sa-${key}-e`);
+      saveScoreConfig(db, { coursewareId: `cw-${key}-e`, scorePolicy: policy });
+      [60, 80, 70].forEach((value, index) =>
+        seedSurfaceEvent(`sa-${key}-e`, index + 1, { score: value }, 1000 * (index + 1)),
+      );
+      const fromEvents = aggregateAttemptScore(db, `att-${key}-e`);
+
+      seedAttempt(`att-${key}-r`, `cw-${key}-r`);
+      saveScoreConfig(db, { coursewareId: `cw-${key}-r`, scorePolicy: policy });
+      [60, 80, 70].forEach((value, index) => seedSample(`att-${key}-r`, { score: value }, 1000 * (index + 1)));
+      const fromRaw = aggregateAttemptScore(db, `att-${key}-r`);
+
+      expect(fromEvents.dataSource).toBe('surface_events');
+      expect(fromRaw.dataSource).toBe('submission_raw');
+      expect(fromEvents.finalScore).toBe(expected);
+      expect(fromRaw.finalScore).toBe(expected);
     });
 
     it('describeAggregation 输出可序列化摘要', () => {

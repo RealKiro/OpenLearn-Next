@@ -91,6 +91,16 @@ export interface LearningSurfaceAttemptView extends LearningSurfaceAttemptRow {
   surface_deleted_at: number | null;
 }
 
+/** 逐事件流水行（append-only）。seq 在同一 attempt 内单调递增。 */
+export interface LearningSurfaceEventRow {
+  id: string;
+  attempt_id: string;
+  seq: number;
+  event_type: string;
+  payload_json: string | null;
+  created_at: number;
+}
+
 export interface RendererDescriptor {
   id: string;
   label: string;
@@ -112,6 +122,12 @@ export const MAX_STATE_BYTES = 64 * 1024;
 
 /** presentation 内联 Markdown 上限（纯文本，不含脚本）。 */
 export const MAX_MARKDOWN_BYTES = 64 * 1024;
+
+/** 单条事件载荷上限：与 state_json 一致。 */
+export const MAX_EVENT_BYTES = 64 * 1024;
+
+/** 事件类型白名单字符：只允许协议名，避免任意字符串污染索引。 */
+const EVENT_TYPE_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 const BUILTIN_RENDERERS: readonly RendererDescriptor[] = [
   {
@@ -644,6 +660,123 @@ function serializeBounded(value: unknown): Validation<string> {
   }
   if (json.length > MAX_STATE_BYTES) return { ok: false, error: 'state is too large' };
   return { ok: true, value: json };
+}
+
+function serializeEventPayload(value: unknown): Validation<string | null> {
+  if (value === undefined) return { ok: true, value: null };
+  let json: string;
+  try {
+    json = JSON.stringify(value);
+  } catch {
+    return { ok: false, error: 'event payload is not JSON serializable' };
+  }
+  if (json === undefined) return { ok: true, value: null };
+  if (json.length > MAX_EVENT_BYTES) return { ok: false, error: 'event payload is too large' };
+  return { ok: true, value: json };
+}
+
+export type AppendEventResult =
+  { ok: true; event: LearningSurfaceEventRow } | { ok: false; status: 400; error: string };
+
+/**
+ * 追加一条 Surface 事件。
+ *
+ * seq 在单条 INSERT ... SELECT 中取 MAX+1 —— better-sqlite3 是同步单写者，
+ * 该语句在 SQLite 内原子执行，不需要额外事务。
+ */
+export function appendLearningSurfaceEvent(
+  db: Database.Database,
+  attemptId: string,
+  input: { eventType: string; payload?: unknown },
+  now = Date.now(),
+): AppendEventResult {
+  const eventType = typeof input.eventType === 'string' ? input.eventType.trim() : '';
+  if (!EVENT_TYPE_PATTERN.test(eventType)) {
+    return { ok: false, status: 400, error: 'eventType must match [A-Za-z0-9_.:-]{1,64}' };
+  }
+  const serialized = serializeEventPayload(input.payload);
+  if (!serialized.ok) return { ok: false, status: 400, error: serialized.error };
+
+  const id = randomId('evt_');
+  db.prepare(
+    `INSERT INTO learning_surface_events (id, attempt_id, seq, event_type, payload_json, created_at)
+     VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM learning_surface_events WHERE attempt_id = ?), ?, ?, ?)`,
+  ).run(id, attemptId, attemptId, eventType, serialized.value, now);
+
+  const event = db.prepare('SELECT * FROM learning_surface_events WHERE id = ?').get(id) as LearningSurfaceEventRow;
+  return { ok: true, event };
+}
+
+/** 按 seq 升序读取事件；afterSeq 用于断点续读（沙箱插件轮询）。 */
+export function listLearningSurfaceEvents(
+  db: Database.Database,
+  attemptId: string,
+  options: { afterSeq?: number; limit?: number } = {},
+): LearningSurfaceEventRow[] {
+  const afterSeq = Number.isFinite(options.afterSeq) ? Math.max(0, Math.floor(Number(options.afterSeq))) : 0;
+  const limit = Number.isFinite(options.limit) ? Math.min(500, Math.max(1, Math.floor(Number(options.limit)))) : 200;
+  return db
+    .prepare(
+      `SELECT * FROM learning_surface_events
+        WHERE attempt_id = ? AND seq > ?
+        ORDER BY seq ASC
+        LIMIT ?`,
+    )
+    .all(attemptId, afterSeq, limit) as LearningSurfaceEventRow[];
+}
+
+/** 该 attempt 是否已有某类事件（提交幂等去重用）。 */
+export function hasLearningSurfaceEvent(db: Database.Database, attemptId: string, eventType: string): boolean {
+  try {
+    return Boolean(
+      db
+        .prepare('SELECT 1 FROM learning_surface_events WHERE attempt_id = ? AND event_type = ? LIMIT 1')
+        .get(attemptId, eventType),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** 找出与 LMS Bridge courseware_attempt 关联的 Surface attempt（学生口径，不含预览）。 */
+export function findLinkedSurfaceAttemptId(db: Database.Database, coursewareAttemptId: string): string | null {
+  try {
+    const row = db
+      .prepare(
+        `SELECT id FROM learning_surface_attempts
+          WHERE courseware_attempt_id = ? AND is_preview = 0
+          ORDER BY created_at DESC
+          LIMIT 1`,
+      )
+      .get(coursewareAttemptId) as { id?: string } | undefined;
+    return row?.id ?? null;
+  } catch {
+    // 老库 / 测试桩未跑 085：按未关联处理。
+    return null;
+  }
+}
+
+/**
+ * 把旧链（LMS Bridge）的一条事件镜像到已关联的 Surface attempt。
+ *
+ * 只用于 `/log` 这类逐事件遥测；submit / progress 由 Surface 路由统一写入，
+ * 避免同一次提交在两条链上各写一条。任何失败都不应影响旧链落库。
+ */
+export function appendCoursewareLinkedEvent(
+  db: Database.Database,
+  coursewareAttemptId: string,
+  eventType: string,
+  payload: unknown,
+  now = Date.now(),
+): boolean {
+  const surfaceAttemptId = findLinkedSurfaceAttemptId(db, coursewareAttemptId);
+  if (!surfaceAttemptId) return false;
+  try {
+    return appendLearningSurfaceEvent(db, surfaceAttemptId, { eventType, payload }, now).ok;
+  } catch (err) {
+    console.warn('[learning-surface] failed to mirror courseware event:', err);
+    return false;
+  }
 }
 
 export type AttemptMutationResult =
