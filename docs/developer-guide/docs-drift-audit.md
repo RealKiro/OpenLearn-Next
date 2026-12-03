@@ -95,6 +95,10 @@ bash scripts/build-docs.sh
 
 **这是最强约束**——只要文档没跟上，PR 合并按钮变灰。
 
+> `audit-tools/run.sh` 末行的槽位契约检查（`scripts/generate-slot-contracts.mjs --check`）依赖
+> devDependencies 里的 `prettier` / `typescript`。在没装依赖的环境（例如 Gitee Go 的 python 容器）
+> 里它会打 `::warning::` 跳过，改由该流水线的 `build@nodejs` 步骤装依赖后执行同一检查。
+
 改了文档的**块结构**（指令块、围栏、内链、代码块语言标注）时，本地必跑：
 
 ```bash

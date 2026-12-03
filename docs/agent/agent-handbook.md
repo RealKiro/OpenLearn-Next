@@ -26,7 +26,7 @@
 >
 > **只在 Gitee 提 Issue 与 PR**：命令行用 `gitee issue create` / `gitee pr create` / `gitee pr merge`，不再用 `gh`。
 > **`main` 对齐**：两条 GitHub Actions 只快进 `main`（见 [`../ops/gitee-github-main-sync.md`](../ops/gitee-github-main-sync.md)）。不要启用 Gitee 的「镜像推送」，它会覆盖分支、标签和提交。
-> ⚠️ Gitee 侧合并不触发 GitHub Actions；Gitee Go 流水线（`.workflow/`）只覆盖文档一致性检查（`scripts/check-docs-toctree.py` + `audit-tools/run.sh` + Node 步骤的 `scripts/check-doc-version.mjs`），**本地全套质量门禁仍是完整构建/类型/测试的唯一防线**。
+> ⚠️ Gitee 侧合并不触发 GitHub Actions；Gitee Go 流水线（`.workflow/`）只覆盖文档一致性检查（`scripts/check-docs-toctree.py` + `audit-tools/run.sh` + Node 步骤的 `scripts/check-doc-version.mjs` 与 `scripts/generate-slot-contracts.mjs --check`），**本地全套质量门禁仍是完整构建/类型/测试的唯一防线**。
 
 > **枚举表是机器生成的，不要凭记忆或凭训练语料写。**
 > 7 张权威事实表在 `contracts/`，由 `python3 audit-tools/agent_facts.py` 从源码抽取，

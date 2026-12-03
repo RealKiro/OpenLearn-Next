@@ -2,6 +2,9 @@
 #
 # 覆盖直推 main 的提交：PR 流水线只盯 PR，历史上 !46 的 docs-only 直推
 # 未经任何检查落进主干，本流水线保证主干上的同类提交也立刻可见。
+#
+# 槽位契约检查（Issue IKZWW7 · P0-3）依赖 prettier / typescript，必须在 node
+# 步骤先装依赖；python 容器里 `audit-tools/run.sh` 的同名检查会显式跳过并告警。
 version: '1.0'
 name: main-docs-gate
 displayName: main门禁-文档一致性
@@ -27,7 +30,10 @@ stages:
           - bash audit-tools/run.sh
       - step: build@nodejs
         name: doc_version
-        displayName: 文档版本标记一致性
+        displayName: 文档版本与槽位契约一致性
         nodeVersion: 24.22.1
         commands:
           - node scripts/check-doc-version.mjs
+          - corepack enable && corepack prepare pnpm@10.33.4 --activate
+          - pnpm install --frozen-lockfile --ignore-scripts
+          - node scripts/generate-slot-contracts.mjs --check

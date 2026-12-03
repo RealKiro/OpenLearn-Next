@@ -213,6 +213,15 @@ if [ "${TOTAL_DRIFT}" -gt 0 ]; then
 fi
 
 # 槽位 props 契约生成物（Issue IKZWW7 · P0-3）：types.ts 改了但没重新生成会在这里失败。
-node scripts/generate-slot-contracts.mjs --check
+#
+# 该检查依赖 devDependencies 里的 prettier / typescript。Gitee Go 的 build@python
+# 容器没有 node_modules，硬跑会以 `ERR_MODULE_NOT_FOUND: Cannot find package 'prettier'`
+# 假红（自 !104 起 PR 门禁一直红在这里，与文档漂移无关）。依赖缺失时显式跳过并告警，
+# 由 `.workflow/*Pipeline.yml` 的 build@nodejs 步骤（装依赖后）执行同一检查。
+if node -e "require.resolve('prettier'); require.resolve('typescript')" >/dev/null 2>&1; then
+  node scripts/generate-slot-contracts.mjs --check
+else
+  echo "::warning::未找到 prettier / typescript，槽位契约检查已跳过（由流水线 build@nodejs 步骤执行）"
+fi
 
 echo "✅ No architecture drift detected."

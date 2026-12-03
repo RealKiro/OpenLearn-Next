@@ -78,7 +78,7 @@ bash scripts/build-docs.sh && bash audit-tools/run.sh && python3 scripts/check-d
 1. **权限边界**：`force` 是管理员能力。把它放进流水线意味着仓库里存一个管理员 token（Secret），**任何能改工作流文件的人**都能通过 PR 拿到「批准并合并任意 PR」的能力。审查闸的意义正是拦住这种自转闭环。
 2. **触发时机不对**：Gitee Go 的触发器是 PR 事件与 `main` 直推，它无法在「别人的 PR 合并前那一刻」按需置位；要覆盖就得对每个 PR 常驻一条流水线，成本高于收益。
 3. **可审计性**：人工置位会在 PR 上留下批准记录与评论（谁批的、依据哪次门禁跑）。自动置位把这些证据合并成一条「机器人通过」，出问题时无法回溯。
-4. **本仓 CI 覆盖面本就有限**：Gitee Go 只跑文档一致性（`scripts/check-docs-toctree.py` + `audit-tools/run.sh` + `scripts/check-doc-version.mjs`），完整构建与测试在本地与 Read the Docs 上。让一个覆盖面这么窄的流水线去置位合并闸，等于给「没验过的内容」发通行证。
+4. **本仓 CI 覆盖面本就有限**：Gitee Go 只跑文档一致性（`scripts/check-docs-toctree.py` + `audit-tools/run.sh` + Node 步骤的 `scripts/check-doc-version.mjs` 与 `scripts/generate-slot-contracts.mjs --check`），完整构建与测试在本地与 Read the Docs 上。让一个覆盖面这么窄的流水线去置位合并闸，等于给「没验过的内容」发通行证。
 
 若将来要自动化，前置条件是：① 单独的机器人账号 + 最小权限 token（只用 `pull_requests` 写）；② 流水线必须跑完与本地同口径的门禁（含 `pnpm test`）；③ 置位日志与 PR 评论双写留痕；④ 仍保留人类对 `main` 的最终合并动作。
 
