@@ -56,7 +56,12 @@ describe('AiSubmitInjectorPlugin', () => {
         name TEXT,
         type TEXT,
         entry TEXT,
-        created_at INTEGER
+        created_at INTEGER,
+        original_name TEXT NOT NULL DEFAULT '',
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        mime TEXT NOT NULL DEFAULT '',
+        uploader_id TEXT NOT NULL DEFAULT '',
+        uploader_name TEXT NOT NULL DEFAULT ''
       );
     `);
 

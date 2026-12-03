@@ -12,8 +12,8 @@ function response(route: Route = { ok: true, body: [] }) {
 }
 
 const BASE_ROWS = [
-  { id: 'cw_1', uuid: 'u1', name: '分数演示', type: 'html', entry: 'index.html' },
-  { id: 'cw_2', uuid: 'u2', name: '几何实验室', type: 'folder', entry: 'main.html' },
+  { id: 'cw_1', uuid: 'u1', name: '分数演示', type: 'html', entry: 'index.html', size_bytes: 1536 },
+  { id: 'cw_2', uuid: 'u2', name: '几何实验室', type: 'folder', entry: 'main.html', size_bytes: 2 * 1024 * 1024 },
 ];
 
 describe('CoursewarePicker', () => {
@@ -49,6 +49,13 @@ describe('CoursewarePicker', () => {
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'u2' } });
 
     expect(onChange).toHaveBeenCalledWith('u2', expect.objectContaining({ name: '几何实验室' }));
+  });
+
+  it('选项里带上课件大小（迁移 089 的元数据）', async () => {
+    render(<CoursewarePicker value="" onChange={vi.fn()} />);
+
+    expect(await screen.findByRole('option', { name: /分数演示（HTML · 1\.5 KB）/ })).toBeTruthy();
+    expect(screen.getByRole('option', { name: /几何实验室（ZIP 包 · 2 MB）/ })).toBeTruthy();
   });
 
   it('按关键字搜索课件', async () => {

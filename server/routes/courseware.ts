@@ -1,4 +1,5 @@
 import { kernelContainer } from '../../packages/core/kernel/index.js';
+import { insertCoursewareRow } from '../../packages/core/db/courseware-meta.js';
 import { getCookieToken, getValidSession, getActorId, requireAuth } from '../middleware/auth.js';
 import { requireScopedAuth } from '../middleware/data-scope.js';
 import type { ServerContext } from '../context.js';
@@ -549,9 +550,16 @@ export function registerCoursewareRoutes(ctx: ServerContext) {
 
       const existingCw = kernelContainer.db.prepare('SELECT id FROM courseware WHERE id = ?').get(node.id);
       if (!existingCw) {
-        kernelContainer.db
-          .prepare('INSERT INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-          .run(node.id, node.id, node.name, 'html', node.name, Date.now());
+        insertCoursewareRow(kernelContainer.db, {
+          id: node.id,
+          uuid: node.id,
+          name: node.name,
+          type: 'html',
+          entry: node.name,
+          createdAt: Date.now(),
+          originalName: node.name,
+          sizeBytes: Buffer.byteLength(node.content || '', 'utf8'),
+        });
       }
 
       res.setHeader('Content-Type', 'text/html; charset=utf-8');

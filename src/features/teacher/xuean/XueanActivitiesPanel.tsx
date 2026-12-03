@@ -5,7 +5,7 @@
  * - 上移 / 下移 重排（pointer 拖拽是后续增强，先提供可访问的键盘按钮）
  * - 状态标签（required / visible / peer_review）
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   bindAssessmentActivity,
   createLessonActivity,
@@ -17,7 +17,8 @@ import {
 } from '../../../services/lessonActivitiesService.js';
 import { assessmentApi, type AssessmentSummary } from '../../assessment/api';
 import { useOptionalAppData } from '../../../context/AppDataContext.js';
-import { CoursewarePicker } from './CoursewarePicker';
+import { CoursewarePicker, type CoursewareRow } from './CoursewarePicker';
+import { SelectedCoursewareCard } from './SelectedCoursewareCard';
 import { ActivityConfigEditor } from './ActivityConfigEditor';
 import { parseActivityConfig, readFormConfig, readSurveyConfig } from '../../xuean/activity-config';
 import { ExtensionPointRenderer } from '../../../plugin-host/extension-point-renderer';
@@ -62,6 +63,72 @@ type ActivityTypeOption = { value: string; label: string };
 /** 插件活动类型的命名空间约定：`<pluginId>:<suffix>`。 */
 function isPluginActivityType(type: string): boolean {
   return type.includes(':');
+}
+
+/**
+ * 编辑弹窗的区块语义色（IL00IP）。
+ * 只用「左侧 4px 色条 + 低透明度底色」，不做整块彩底：text-main / text-muted 是按中性底
+ * 校准的，暗色主题下彩色实底会掉对比度。
+ */
+const FORM_SECTION_TONES = {
+  neutral: { box: 'border-theme border-l-theme', legend: 'text-muted' },
+  sky: { box: 'border-sky-500/25 bg-sky-500/5 border-l-sky-500', legend: 'text-sky-700' },
+  violet: { box: 'border-primary-theme/25 bg-primary-theme/5 border-l-primary-theme', legend: 'text-primary-theme' },
+  emerald: { box: 'border-emerald-500/25 bg-emerald-500/5 border-l-emerald-500', legend: 'text-emerald-700' },
+  amber: { box: 'border-amber-500/25 bg-amber-500/5 border-l-amber-500', legend: 'text-amber-700' },
+  primary: {
+    box: 'border-primary-theme/35 bg-primary-theme/10 border-l-primary-theme',
+    legend: 'text-primary-theme',
+  },
+} as const;
+
+type FormSectionTone = keyof typeof FORM_SECTION_TONES;
+
+/** 表单分区块：fieldset/legend 承担语义分组，颜色只是视觉锚点。 */
+function FormSection({
+  tone,
+  title,
+  hint,
+  children,
+}: {
+  tone: FormSectionTone;
+  title: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  const palette = FORM_SECTION_TONES[tone];
+  return (
+    <fieldset className={`space-y-2 rounded-xl border border-l-4 p-3 ${palette.box}`}>
+      <legend className={`px-1 text-[11px] font-bold tracking-wide ${palette.legend}`}>{title}</legend>
+      {hint ? <p className="text-[10px] text-muted">{hint}</p> : null}
+      {children}
+    </fieldset>
+  );
+}
+
+function describeSourceKind(kind: string): string {
+  if (kind === 'courseware') return '互动课件';
+  if (kind === 'resource') return '资源库';
+  if (kind === 'inline') return '内联 Markdown';
+  return kind;
+}
+
+function choiceCardClass(active: boolean): string {
+  return (
+    'rounded-lg border p-2 text-left transition ' +
+    (active
+      ? 'border-primary-theme bg-primary-theme/10 ring-1 ring-primary-theme/40'
+      : 'border-theme hover:bg-surface-secondary')
+  );
+}
+
+function segmentClass(active: boolean): string {
+  return (
+    'rounded-lg border px-3 py-1.5 text-[11px] transition ' +
+    (active
+      ? 'border-primary-theme bg-primary-theme/10 font-semibold text-primary-theme'
+      : 'border-theme text-muted hover:bg-surface-secondary hover:text-main')
+  );
 }
 
 /** 给插件的活动摘要：刻意不含 config_json / rubric_json。 */
@@ -483,6 +550,7 @@ function ActivityEditor({
   const [surfaceSourceId, setSurfaceSourceId] = useState('');
   const [surfaceMarkdown, setSurfaceMarkdown] = useState('');
   const [coursewarePickerOpen, setCoursewarePickerOpen] = useState(false);
+  const [selectedCourseware, setSelectedCourseware] = useState<CoursewareRow | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -630,239 +698,288 @@ function ActivityEditor({
           </button>
         </div>
 
-        {/* 基本信息并排，避免表单竖向过长 */}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-2">
-            <label className="block text-xs font-semibold text-muted">活动类型</label>
-            <select
-              value={form.type}
-              onChange={(e) => setForm({ ...form, type: e.target.value })}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
-            >
-              {types.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
+        {/* 区块 1：基本信息。分组用 fieldset/legend 表达语义，颜色只做视觉锚点。 */}
+        <FormSection tone="neutral" title="基本信息" hint="先确定活动类型与标题，下方区块会随类型变化。">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-muted">活动类型</label>
+              <select
+                value={form.type}
+                onChange={(e) => setForm({ ...form, type: e.target.value })}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
+              >
+                {types.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-muted">标题</label>
+              <input
+                type="text"
+                value={form.title}
+                onChange={(e) => setForm({ ...form, title: e.target.value })}
+                placeholder="例如：阅读第 3 章"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
+                autoFocus
+              />
+            </div>
           </div>
-          <div className="space-y-2">
-            <label className="block text-xs font-semibold text-muted">标题</label>
-            <input
-              type="text"
-              value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
-              placeholder="例如：阅读第 3 章"
-              className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
-              autoFocus
-            />
-          </div>
-        </div>
+        </FormSection>
 
-        {/* 插件活动：编辑能力由插件提供；未加载时仍可保存通用字段。 */}
-        {isPluginActivityType(form.type) ? (
-          <div className="space-y-2 rounded-lg border border-theme p-3">
-            <p className="text-xs font-bold text-main">插件活动配置</p>
-            <p className="text-[10px] text-muted">该活动类型由第三方插件提供。</p>
-            <ExtensionPointRenderer
-              slot="xuean.activity.editor"
-              slotProps={{ activityType: form.type, activity: existing ?? null, lessonId, onSaved }}
-              fallback={<p className="text-[11px] text-amber-600">插件未加载，暂时只能编辑下方的通用字段。</p>}
-            />
-          </div>
-        ) : null}
-
-        {form.type === 'quiz' ? (
-          <div className="space-y-2 rounded-lg border border-theme p-3">
-            <p className="text-xs font-bold text-main">引用试卷</p>
-            <p className="text-[10px] text-muted">保存时复用已有的试卷布置，没有则自动发布到所选班级。</p>
-            <label className="block text-xs font-semibold text-muted">试卷</label>
-            <select
-              value={assessmentId}
-              onChange={(e) => setAssessmentId(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
-            >
-              <option value="">请选择试卷</option>
-              {assessments.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.title} · {item.status} · {item.itemCount} 题
-                </option>
-              ))}
-            </select>
-            <label className="block text-xs font-semibold text-muted">班级</label>
-            <select
-              value={classId}
-              onChange={(e) => setClassId(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
-            >
-              <option value="">请选择班级</option>
-              {linkedClasses.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-            {assessments.length === 0 && (
-              <p className="text-[10px] text-amber-600">还没有可用试卷，请先在测评中心创建。</p>
-            )}
-          </div>
-        ) : null}
-
-        {!isPluginActivityType(form.type) &&
-        form.type !== 'quiz' &&
+        {/* 区块 2：内容配置（与活动类型绑定）。无关类型整块不占位。 */}
+        {isPluginActivityType(form.type) ||
+        form.type === 'quiz' ||
         ['reading', 'submission', 'survey', 'form', 'discussion'].includes(form.type) ? (
-          <ActivityConfigEditor type={form.type} value={configDraft} onChange={setConfigDraft} />
+          <FormSection
+            tone="sky"
+            title="内容配置"
+            hint="这部分由活动类型决定：插件活动由插件接管，测验引用试卷，其余填写练习要求等。"
+          >
+            {/* 插件活动：编辑能力由插件提供；未加载时仍可保存通用字段。 */}
+            {isPluginActivityType(form.type) ? (
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-main">插件活动配置</p>
+                <p className="text-[10px] text-muted">该活动类型由第三方插件提供。</p>
+                <ExtensionPointRenderer
+                  slot="xuean.activity.editor"
+                  slotProps={{ activityType: form.type, activity: existing ?? null, lessonId, onSaved }}
+                  fallback={<p className="text-[11px] text-amber-600">插件未加载，暂时只能编辑下方的通用字段。</p>}
+                />
+              </div>
+            ) : null}
+
+            {form.type === 'quiz' ? (
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-main">引用试卷</p>
+                <p className="text-[10px] text-muted">保存时复用已有的试卷布置，没有则自动发布到所选班级。</p>
+                <label className="block text-xs font-semibold text-muted">试卷</label>
+                <select
+                  value={assessmentId}
+                  onChange={(e) => setAssessmentId(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
+                >
+                  <option value="">请选择试卷</option>
+                  {assessments.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.title} · {item.status} · {item.itemCount} 题
+                    </option>
+                  ))}
+                </select>
+                <label className="block text-xs font-semibold text-muted">班级</label>
+                <select
+                  value={classId}
+                  onChange={(e) => setClassId(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
+                >
+                  <option value="">请选择班级</option>
+                  {linkedClasses.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+                {assessments.length === 0 && (
+                  <p className="text-[10px] text-amber-600">还没有可用试卷，请先在测评中心创建。</p>
+                )}
+              </div>
+            ) : null}
+
+            {!isPluginActivityType(form.type) &&
+            form.type !== 'quiz' &&
+            ['reading', 'submission', 'survey', 'form', 'discussion'].includes(form.type) ? (
+              <ActivityConfigEditor type={form.type} value={configDraft} onChange={setConfigDraft} />
+            ) : null}
+          </FormSection>
         ) : null}
 
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className="space-y-2">
-            <label className="block text-xs font-semibold text-muted">提交物类型（可选）</label>
-            <input
-              type="text"
-              value={form.submissionType}
-              onChange={(e) => setForm({ ...form, submissionType: e.target.value })}
-              placeholder="file / text / link 等"
-              className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
-            />
+        {/* 区块 3：提交与时间 */}
+        <FormSection tone="violet" title="提交与时间" hint="留空即「立即对学生可见」与「无截止时间」。">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-muted">提交物类型（可选）</label>
+              <input
+                type="text"
+                value={form.submissionType}
+                onChange={(e) => setForm({ ...form, submissionType: e.target.value })}
+                placeholder="file / text / link 等"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block text-xs font-semibold text-muted">发布时间（可选）</label>
+              <input
+                type="datetime-local"
+                value={form.releaseAt}
+                onChange={(e) => setForm({ ...form, releaseAt: e.target.value })}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
+              />
+              <p className="text-[10px] text-muted">留空 = 立即对学生可见</p>
+            </div>
+            <div className="space-y-1">
+              <label className="block text-xs font-semibold text-muted">截止时间（可选）</label>
+              <input
+                type="datetime-local"
+                value={form.dueAt}
+                onChange={(e) => setForm({ ...form, dueAt: e.target.value })}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
+              />
+              <p className="text-[10px] text-muted">留空 = 无截止</p>
+            </div>
           </div>
-          <div className="space-y-1">
-            <label className="block text-xs font-semibold text-muted">发布时间（可选）</label>
-            <input
-              type="datetime-local"
-              value={form.releaseAt}
-              onChange={(e) => setForm({ ...form, releaseAt: e.target.value })}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
-            />
-            <p className="text-[10px] text-muted">留空 = 立即对学生可见</p>
-          </div>
-          <div className="space-y-1">
-            <label className="block text-xs font-semibold text-muted">截止时间（可选）</label>
-            <input
-              type="datetime-local"
-              value={form.dueAt}
-              onChange={(e) => setForm({ ...form, dueAt: e.target.value })}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
-            />
-            <p className="text-[10px] text-muted">留空 = 无截止</p>
-          </div>
-        </div>
+        </FormSection>
 
-        <div className="flex flex-wrap gap-4">
-          <label className="flex items-center gap-2 text-sm cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.required}
-              onChange={(e) => setForm({ ...form, required: e.target.checked })}
-            />
-            必做
-          </label>
-          <label className="flex items-center gap-2 text-sm cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.visible}
-              onChange={(e) => setForm({ ...form, visible: e.target.checked })}
-            />
-            对学生可见
-          </label>
-          <label className="flex items-center gap-2 text-sm cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.peerReview}
-              onChange={(e) => setForm({ ...form, peerReview: e.target.checked })}
-            />
-            互评（P1 激活）
-          </label>
-        </div>
-
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-1">
-            <label className="block text-xs font-semibold text-muted">评价量规（可选，JSON）</label>
-            <textarea
-              value={form.rubricJson}
-              onChange={(e) => setForm({ ...form, rubricJson: e.target.value })}
-              rows={4}
-              placeholder='例如：[{"criterion":"内容完整","weight":0.5,"maxScore":10},{"criterion":"表达清晰","weight":0.5,"maxScore":10}]'
-              className="w-full px-3 py-2 text-xs rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40 font-mono"
-            />
-            <p className="text-[10px] text-muted">批阅时参考此量规打分。留空则使用自由分。</p>
+        {/* 区块 4：标记 */}
+        <FormSection tone="emerald" title="标记" hint="决定学生端是否必须完成、是否可见，以及是否开放互评。">
+          <div className="flex flex-wrap gap-4">
+            <label className="flex items-center gap-2 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.required}
+                onChange={(e) => setForm({ ...form, required: e.target.checked })}
+              />
+              必做
+            </label>
+            <label className="flex items-center gap-2 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.visible}
+                onChange={(e) => setForm({ ...form, visible: e.target.checked })}
+              />
+              对学生可见
+            </label>
+            <label className="flex items-center gap-2 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.peerReview}
+                onChange={(e) => setForm({ ...form, peerReview: e.target.checked })}
+              />
+              互评（P1 激活）
+            </label>
           </div>
+        </FormSection>
 
-          <div className="space-y-2 rounded-lg border border-theme p-3">
-            <p className="text-xs font-bold text-main">互动组件内容（可选）</p>
-            <p className="text-[10px] text-muted">绑定后学生端由统一宿主渲染；留空表示不绑定。</p>
-            <select
-              value={surfaceRendererId}
-              onChange={(e) => setSurfaceRendererId(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
+        {/* 区块 5：评分 */}
+        <FormSection tone="amber" title="评分" hint="批阅时参考此量规打分。留空则使用自由分。">
+          <label className="block text-xs font-semibold text-muted">评价量规（可选，JSON）</label>
+          <textarea
+            value={form.rubricJson}
+            onChange={(e) => setForm({ ...form, rubricJson: e.target.value })}
+            rows={4}
+            placeholder='例如：[{"criterion":"内容完整","weight":0.5,"maxScore":10},{"criterion":"表达清晰","weight":0.5,"maxScore":10}]'
+            className="w-full px-3 py-2 text-xs rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40 font-mono"
+          />
+        </FormSection>
+
+        {/* 区块 6：互动组件。两步式：先选渲染器，再选内容来源并绑定具体内容。 */}
+        <FormSection
+          tone="primary"
+          title="互动组件内容（可选）"
+          hint="绑定后学生端由统一宿主渲染；选「不绑定」则只保留上方内容。"
+        >
+          <div role="radiogroup" aria-label="互动组件渲染方式" className="grid gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!surfaceRendererId}
+              onClick={() => setSurfaceRendererId('')}
+              className={choiceCardClass(!surfaceRendererId)}
             >
-              <option value="">不绑定</option>
-              {renderers.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-            {surfaceRendererId ? (
-              <div className="space-y-2">
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    value={surfaceSourceKind}
-                    onChange={(e) => setSurfaceSourceKind(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
-                  >
-                    {(renderers.find((item) => item.id === surfaceRendererId)?.sourceKinds ?? ['courseware']).map(
-                      (kind) => (
-                        <option key={kind} value={kind}>
-                          {kind === 'courseware' ? '互动课件' : kind === 'resource' ? '资源库' : '内联 Markdown'}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                  {surfaceSourceKind === 'inline' ? (
-                    <div className="flex items-center text-[10px] text-muted">在下方填写 Markdown</div>
-                  ) : surfaceSourceKind === 'courseware' ? (
+              <span className="block text-xs font-semibold">不绑定</span>
+              <span className="mt-0.5 block text-[10px] text-muted">学生端不渲染互动组件</span>
+            </button>
+            {renderers.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="radio"
+                aria-checked={surfaceRendererId === item.id}
+                onClick={() => setSurfaceRendererId(item.id)}
+                className={choiceCardClass(surfaceRendererId === item.id)}
+              >
+                <span className="block text-xs font-semibold">{item.label}</span>
+                <span className="mt-0.5 block text-[10px] text-muted">
+                  {item.sourceKinds.map(describeSourceKind).join(' / ')}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          {surfaceRendererId ? (
+            <div className="space-y-2">
+              <p className="text-[11px] font-semibold text-muted">内容来源</p>
+              <div role="radiogroup" aria-label="互动组件内容来源" className="flex flex-wrap gap-2">
+                {(renderers.find((item) => item.id === surfaceRendererId)?.sourceKinds ?? ['courseware']).map(
+                  (kind) => (
                     <button
+                      key={kind}
                       type="button"
-                      onClick={() => {
-                        // 展开课件选择器（与首页块共用同一组件）
-                        setCoursewarePickerOpen((v) => !v);
-                      }}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main text-left hover:bg-surface-secondary"
+                      role="radio"
+                      aria-checked={surfaceSourceKind === kind}
+                      onClick={() => setSurfaceSourceKind(kind)}
+                      className={segmentClass(surfaceSourceKind === kind)}
                     >
-                      {surfaceSourceId ? '已选择课件，点击更换' : '选择互动课件'}
+                      {describeSourceKind(kind)}
                     </button>
-                  ) : (
-                    <input
-                      type="text"
-                      value={surfaceSourceId}
-                      onChange={(e) => setSurfaceSourceId(e.target.value)}
-                      placeholder="资源 ID"
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main font-mono focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
-                    />
-                  )}
-                </div>
-                {surfaceSourceKind === 'courseware' && coursewarePickerOpen ? (
+                  ),
+                )}
+              </div>
+
+              {surfaceSourceKind === 'inline' ? (
+                <textarea
+                  value={surfaceMarkdown}
+                  onChange={(e) => setSurfaceMarkdown(e.target.value)}
+                  rows={4}
+                  placeholder={'# 第一页\n---\n## 第二页'}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-theme bg-surface text-main font-mono focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
+                />
+              ) : surfaceSourceKind === 'courseware' ? (
+                coursewarePickerOpen ? (
                   <CoursewarePicker
                     value={surfaceSourceId}
-                    onChange={(uuid) => {
+                    onChange={(uuid, row) => {
                       setSurfaceSourceId(uuid);
+                      setSelectedCourseware(row ?? null);
                       setCoursewarePickerOpen(false);
                     }}
                   />
-                ) : null}
-                {surfaceSourceKind === 'inline' ? (
-                  <textarea
-                    value={surfaceMarkdown}
-                    onChange={(e) => setSurfaceMarkdown(e.target.value)}
-                    rows={4}
-                    placeholder={'# 第一页\n---\n## 第二页'}
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-theme bg-surface text-main font-mono focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
+                ) : surfaceSourceId ? (
+                  <SelectedCoursewareCard
+                    uuid={surfaceSourceId}
+                    row={selectedCourseware}
+                    onChange={() => setCoursewarePickerOpen(true)}
+                    onClear={() => {
+                      setSurfaceSourceId('');
+                      setSelectedCourseware(null);
+                      setCoursewarePickerOpen(false);
+                    }}
                   />
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setCoursewarePickerOpen(true)}
+                    className="w-full rounded-lg border border-theme bg-surface px-3 py-2 text-left text-sm text-main hover:bg-surface-secondary"
+                  >
+                    选择互动课件
+                  </button>
+                )
+              ) : (
+                <div className="space-y-1">
+                  <input
+                    type="text"
+                    value={surfaceSourceId}
+                    onChange={(e) => setSurfaceSourceId(e.target.value)}
+                    placeholder="资源 ID"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-theme bg-surface text-main font-mono focus:outline-none focus:ring-2 focus:ring-primary-theme/40"
+                  />
+                  <p className="text-[10px] text-muted">资源 ID 可在「系统资源库」列表里复制。</p>
+                </div>
+              )}
+            </div>
+          ) : null}
+        </FormSection>
 
         {error && <p className="text-xs text-rose-600">{error}</p>}
 

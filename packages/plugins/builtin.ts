@@ -34,6 +34,8 @@ import { removeTempZip, writeBufferToTempZip } from '../core/esm-loader/install-
 import { recordSecurityAudit } from '../core/observability/audit-log.js';
 // Issue #227：口令摘要统一走 bcrypt（与种子账号 / 名册入口同源）。
 import { hashPassword } from '../core/db/index.js';
+// IL00IP：课件元数据统一写入口（原始文件名 / 大小 / 上传者快照）。
+import { actorUserId, insertCoursewareRow, resolveUploaderName } from '../core/db/courseware-meta.js';
 
 /** 平台原生课件运行时脚本注册表的引用（供 deactivate 声明式回收） */
 let nativeRuntimeScriptRegistry: any = null;
@@ -1530,6 +1532,10 @@ export const BuiltinPlugin = {
         const payload = command.payload as any;
         const { name, filename, base64Data } = payload;
 
+        // IL00IP：上传者快照在这里算一次，四个分支（HTML / ZIP / 两个 AI 派生版本）共用。
+        const uploaderId = actorUserId(command.actorId);
+        const uploaderName = resolveUploaderName(db, uploaderId);
+
         const ext = path.extname(filename).toLowerCase();
         if (ext !== '.html' && ext !== '.htm' && ext !== '.zip') {
           throw new Error('Only .html, .htm and .zip files are supported for courseware');
@@ -1566,14 +1572,18 @@ export const BuiltinPlugin = {
           writeProtocolSidecar(storageDir, protocol);
 
           const coursewareId = 'cw_' + crypto.randomBytes(8).toString('hex');
-          db.prepare('INSERT INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
-            coursewareId,
+          insertCoursewareRow(db, {
+            id: coursewareId,
             uuid,
             name,
-            'html',
-            entryName,
-            Date.now(),
-          );
+            type: 'html',
+            entry: entryName,
+            createdAt: Date.now(),
+            originalName: filename,
+            sizeBytes: fileBuffer.length,
+            uploaderId,
+            uploaderName,
+          });
 
           // 同步登记到系统资源库（原生表，随平台持久化，不受插件卸载影响）
           try {
@@ -1614,9 +1624,18 @@ export const BuiltinPlugin = {
                 }
                 writeProtocolSidecar(newStorageDir, protocol);
 
-                db.prepare(
-                  'INSERT INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-                ).run(newCwId, newUuid, `[自动提交版] ${name}`, 'html', entryName, Date.now() + 10);
+                insertCoursewareRow(db, {
+                  id: newCwId,
+                  uuid: newUuid,
+                  name: `[自动提交版] ${name}`,
+                  type: 'html',
+                  entry: entryName,
+                  createdAt: Date.now() + 10,
+                  originalName: filename,
+                  sizeBytes: Buffer.byteLength(modified, 'utf8'),
+                  uploaderId,
+                  uploaderName,
+                });
 
                 await eventBus.publish({
                   id: uuidv7(),
@@ -1721,9 +1740,19 @@ export const BuiltinPlugin = {
 
           if (entry) {
             const coursewareId = 'cw_' + crypto.randomBytes(8).toString('hex');
-            db.prepare(
-              'INSERT INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-            ).run(coursewareId, uuid, name, 'folder', entry, Date.now());
+            insertCoursewareRow(db, {
+              id: coursewareId,
+              uuid,
+              name,
+              type: 'folder',
+              entry,
+              createdAt: Date.now(),
+              originalName: filename,
+              // 解包后写入磁盘的字节总和即预检阶段累加的 uncompressedSize。
+              sizeBytes: totalUncompressedBytes,
+              uploaderId,
+              uploaderName,
+            });
 
             // 同步登记到系统资源库（folder 型：文件数组 JSON，二进制走 base64）
             try {
@@ -1771,9 +1800,18 @@ export const BuiltinPlugin = {
                     fs.writeFileSync(path.join(newStorageDir, entry), modified);
                     writeProtocolSidecar(newStorageDir, protocol);
 
-                    db.prepare(
-                      'INSERT INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-                    ).run(newCwId, newUuid, `[自动提交版] ${name}`, 'folder', entry, Date.now() + 10);
+                    insertCoursewareRow(db, {
+                      id: newCwId,
+                      uuid: newUuid,
+                      name: `[自动提交版] ${name}`,
+                      type: 'folder',
+                      entry,
+                      createdAt: Date.now() + 10,
+                      originalName: filename,
+                      sizeBytes: totalUncompressedBytes,
+                      uploaderId,
+                      uploaderName,
+                    });
 
                     await eventBus.publish({
                       id: uuidv7(),
@@ -2276,7 +2314,9 @@ export const BuiltinPlugin = {
       async execute() {
         const rows = db
           .prepare(
-            'SELECT id, uuid, name, type, entry, created_at, auto_submit_policy, network_policy FROM courseware ORDER BY created_at DESC LIMIT 500',
+            `SELECT id, uuid, name, type, entry, created_at, auto_submit_policy, network_policy,
+                    original_name, size_bytes, mime, uploader_id, uploader_name
+             FROM courseware ORDER BY created_at DESC LIMIT 500`,
           )
           .all() as any[];
         const dataDir = resolveDataDir();

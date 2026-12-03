@@ -9,6 +9,8 @@ import path from 'path';
 import fs from 'fs';
 import type Database from 'better-sqlite3';
 import { kernelContainer } from '../../packages/core/kernel/index.js';
+// IL00IP：课件元数据统一写入口。
+import { insertCoursewareRow, measureCoursewareDirBytes } from '../../packages/core/db/courseware-meta.js';
 import { randomId } from '../utils/id.js';
 import { isPathInsideRoot } from '../utils/path-guard.js';
 import { getStorageDir } from '../utils/paths.js';
@@ -99,9 +101,16 @@ export class ResourceService {
       // 1. Dynamic registration into courseware
       const existingCw = this.db.prepare('SELECT id FROM courseware WHERE id = ?').get(resource.id);
       if (!existingCw) {
-        this.db
-          .prepare('INSERT INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-          .run(resource.id, resource.id, resource.name, 'html', entryName, resource.created_at || Date.now());
+        insertCoursewareRow(this.db, {
+          id: resource.id,
+          uuid: resource.id,
+          name: resource.name,
+          type: 'html',
+          entry: entryName,
+          createdAt: resource.created_at || Date.now(),
+          originalName: resource.name,
+          sizeBytes: Buffer.byteLength(resource.content || '', 'utf8'),
+        });
       }
 
       // 2. 确保 storage/courseware 物理目录就绪，同时写入命名文件与 index.html 双重兜底
@@ -142,13 +151,6 @@ export class ResourceService {
 
       const entryPath = indexFile ? indexFile.path : 'index.html';
 
-      const existingCw = this.db.prepare('SELECT id FROM courseware WHERE id = ?').get(resource.id);
-      if (!existingCw) {
-        this.db
-          .prepare('INSERT INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-          .run(resource.id, resource.id, resource.name, 'folder', entryPath, resource.created_at || Date.now());
-      }
-
       try {
         if (!fs.existsSync(storageDir)) {
           fs.mkdirSync(storageDir, { recursive: true });
@@ -173,6 +175,21 @@ export class ResourceService {
         }
       } catch (storageErr: any) {
         console.warn('[ResourceService] Failed to unpack folder to storage cache:', storageErr?.message);
+      }
+
+      // 注册放在解包之后：size_bytes 直接量落盘结果，不为 base64 与二进制的换算再写一套推断。
+      const existingCw = this.db.prepare('SELECT id FROM courseware WHERE id = ?').get(resource.id);
+      if (!existingCw) {
+        insertCoursewareRow(this.db, {
+          id: resource.id,
+          uuid: resource.id,
+          name: resource.name,
+          type: 'folder',
+          entry: entryPath,
+          createdAt: resource.created_at || Date.now(),
+          originalName: resource.name,
+          sizeBytes: measureCoursewareDirBytes(storageDir),
+        });
       }
 
       return entryPath;

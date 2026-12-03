@@ -5,6 +5,7 @@
  * - 对外只暴露课件 UUID，调用方自行决定存到 content_json / Surface source
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { formatBytes } from '../../../utils/formatBytes';
 
 export type CoursewareRow = {
   id: string;
@@ -13,6 +14,13 @@ export type CoursewareRow = {
   type: string;
   entry: string | null;
   created_at?: number;
+  /** 以下为迁移 089 起可用的元数据；存量课件可能为空 */
+  original_name?: string;
+  size_bytes?: number;
+  mime?: string;
+  uploader_id?: string;
+  uploader_name?: string;
+  protocol?: string;
 };
 
 interface Props {
@@ -37,7 +45,8 @@ type UploadResult = {
   error?: string;
 };
 
-function normalizeList(body: unknown): CoursewareRow[] {
+/** 兼容裸数组 / `{data}` / `{data:{rows}}` / `{rows}` 四种历史响应形状。 */
+export function normalizeCoursewareList(body: unknown): CoursewareRow[] {
   if (Array.isArray(body)) return body as CoursewareRow[];
   if (body && typeof body === 'object') {
     const record = body as Record<string, unknown>;
@@ -69,7 +78,7 @@ export function CoursewarePicker({ value, onChange, placeholder = '请选择互�
     try {
       const res = await fetch('/api/courseware');
       const body = res.ok ? await res.json() : null;
-      setRows(normalizeList(body));
+      setRows(normalizeCoursewareList(body));
       if (!res.ok) setError('课件列表加载失败');
     } catch {
       setError('课件列表加载失败');
@@ -207,7 +216,8 @@ export function CoursewarePicker({ value, onChange, placeholder = '请选择互�
         <option value="">{placeholder}</option>
         {filtered.map((row) => (
           <option key={row.uuid} value={row.uuid}>
-            {row.name}（{row.type === 'folder' ? 'ZIP 包' : 'HTML'}）
+            {row.name}（{row.type === 'folder' ? 'ZIP 包' : 'HTML'}
+            {row.size_bytes ? ` · ${formatBytes(row.size_bytes)}` : ''}）
           </option>
         ))}
       </select>

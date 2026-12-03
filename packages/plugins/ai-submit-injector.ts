@@ -6,6 +6,8 @@ import { IDatabaseToken } from '@openlearn/plugin-sdk';
 import type { PluginContext } from '@openlearn/plugin-sdk';
 import { decryptApiKey, looksLikeCiphertext } from '../core/di/api-key-crypto.js';
 import { resolveDataDir } from '../core/db/backup-paths.js';
+// IL00IP：课件元数据统一写入口。
+import { insertCoursewareRow } from '../core/db/courseware-meta.js';
 import { fetchAiProviderResponse } from '../core/ai/utils/fetch-with-retry.js';
 import { buildOpenAIChatUrl, validateAiProviderUrl } from '../core/ai/utils/redirect-guard.js';
 
@@ -168,9 +170,24 @@ ${htmlContent}
             fs.mkdirSync(path.dirname(destFile), { recursive: true });
             fs.writeFileSync(destFile, modified);
 
-            db.prepare(
-              'INSERT INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-            ).run(newCwId, newUuid, `[自动提交版] ${payload.name}`, 'html', payload.entry, Date.now() + 10);
+            // 派生版本继承源课件的元数据（原始文件名 / 上传者），大小按改写后的内容重算。
+            const sourceRow = db
+              .prepare('SELECT original_name, uploader_id, uploader_name FROM courseware WHERE uuid = ?')
+              .get(String(payload.uuid)) as
+              { original_name?: string | null; uploader_id?: string | null; uploader_name?: string | null } | undefined;
+
+            insertCoursewareRow(db, {
+              id: newCwId,
+              uuid: newUuid,
+              name: `[自动提交版] ${payload.name}`,
+              type: 'html',
+              entry: payload.entry,
+              createdAt: Date.now() + 10,
+              originalName: sourceRow?.original_name || payload.name,
+              sizeBytes: Buffer.byteLength(modified, 'utf8'),
+              uploaderId: sourceRow?.uploader_id || '',
+              uploaderName: sourceRow?.uploader_name || '',
+            });
 
             await eventBus.publish({
               id: uuidv7(),
