@@ -156,7 +156,6 @@ All AI coding agents (including Antigravity, CodeBuddy, Cursor, Claude Code, Cop
   - 关联 Issue 关键词：在正文中通过 `Closes: https://gitee.com/aymwoo/openlearn-next/issues/<issue-id>` 绑定问题跟踪。**Gitee 用完整 URL 关闭 Issue，不识别 GitHub 的 `Fixes #123` 简写**（实测写完整 URL 后合并即自动关闭对应 Issue）；
   - 阐述改动要点：简要罗列变更内容（What）与设计取舍（Why）；
   - 完整的测试计划（Test Plan）：列出执行并通过的单元测试、集成测试或端到端验证；
-  - **UI 变更强制附图**：凡修改前端、界面或交互，PR 描述中必须包含实拍截图（Screenshot）或操作录屏证据。
 
 ### 3. 本地全套质量门禁 (Pre-PR Quality Gates)
 
