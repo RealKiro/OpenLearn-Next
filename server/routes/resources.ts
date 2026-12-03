@@ -6,26 +6,59 @@ import { injectLmsSdk, setCoursewareDocumentCsp } from './shared.js';
 import { sendSafeError } from '../utils/error-handler.js';
 import { resourceService } from '../services/resource-service.js';
 import { kernelContainer } from '../../packages/core/kernel/index.js';
-import { verifyCoursewareTokenClaims } from '../utils/courseware-access.js';
+import { verifyCoursewareTokenClaims, type CoursewareTokenClaims } from '../utils/courseware-access.js';
 import { resolveCoursewarePolicy } from '../services/courseware-policy.js';
+import { resolveLaunchIdentity } from '../utils/courseware-attempt.js';
+
+/** 资源读取请求上挂载的 token 声明（由 authorizeResourceRead 写入）。 */
+type ResourceRequest = Request & {
+  coursewareTokenAccess?: boolean;
+  coursewareTokenClaims?: CoursewareTokenClaims;
+};
 
 /**
  * 资源文件读取鉴权：正常页面请求仍走登录态；沙箱 iframe（credentialless、
- * 无 allow-same-origin）不携带 Cookie，允许两种受控放行：
+ * 无 allow-same-origin）不携带 Cookie，允许三种受控放行：
  * 1. 父页面铸造的短时 `?ct=` token（与 /runtime 同一套签发/验签）；
- * 2. 浏览器自动附加的 Sec-Fetch-Dest（img/script/style/iframe 等子资源请求）。
+ * 2. 浏览器自动附加的 Sec-Fetch-Dest（img/script/style/iframe 等子资源请求）；
+ * 3. Sec-Fetch-Site: same-origin（父页面同源上下文发起，与 /runtime/:uuid 同口径；
+ *    覆盖不发 Sec-Fetch-Dest 的旧浏览器 / 内嵌 webview）。
  * 普通 fetch/XHR（Dest 为空）与地址栏直连（Dest=document）仍要求登录态。
  */
 function authorizeResourceRead(req: Request, res: Response, next: NextFunction) {
   const token = typeof req.query.ct === 'string' ? req.query.ct : null;
-  if (token && verifyCoursewareTokenClaims(req.params.id, token)) {
-    (req as Request & { coursewareTokenAccess?: boolean }).coursewareTokenAccess = true;
+  const claims = token ? verifyCoursewareTokenClaims(req.params.id, token) : null;
+  if (claims) {
+    const marked = req as ResourceRequest;
+    marked.coursewareTokenAccess = true;
+    // 带上声明，供注入桥接 SDK 时还原真实学习者身份（否则恒为 guest）
+    marked.coursewareTokenClaims = claims;
     return next();
   }
   const dest = req.headers['sec-fetch-dest'];
-  const browserSubresource = typeof dest === 'string' && dest !== '' && dest !== 'document' && dest !== 'empty';
-  if (browserSubresource) return next();
+  const site = req.headers['sec-fetch-site'];
+  const browserInitiated =
+    site === 'same-origin' || (typeof dest === 'string' && dest !== '' && dest !== 'document' && dest !== 'empty');
+  if (browserInitiated) return next();
   return requireScopedAuth('authenticated')(req, res, next);
+}
+
+/**
+ * 由 token 声明还原注入桥接 SDK 所需的学习者身份。
+ *
+ * 背景：资源库课件（`/api/resources/:id`）此前只传 3 个参数调用 injectLmsSdk，
+ * 没有把 token 里的 attempt/user 带过去 → 课件里的 `window.__LMS_STUDENT__`
+ * 恒为 guest → 学生的作答与成绩落到 guest attempt 上。/runtime 路径早已按
+ * 4 参调用，这里补齐同一口径。
+ */
+function buildLaunchOptions(req: Request) {
+  const claims = (req as ResourceRequest).coursewareTokenClaims;
+  const launch = claims?.attemptId ? resolveLaunchIdentity(kernelContainer.db, claims) : null;
+  const token = typeof req.query.ct === 'string' ? req.query.ct : null;
+  return {
+    launch: launch || undefined,
+    launchToken: token || undefined,
+  };
 }
 
 export function registerResourcesRoutes(ctx: ServerContext) {
@@ -61,7 +94,12 @@ export function registerResourcesRoutes(ctx: ServerContext) {
         html = baseTag + html;
       }
 
-      html = injectLmsSdk(html, req, { id: resource.id, name: resource.name, uuid: resource.id });
+      html = injectLmsSdk(
+        html,
+        req,
+        { id: resource.id, name: resource.name, uuid: resource.id },
+        buildLaunchOptions(req),
+      );
       return res.send(html);
     } catch (e) {
       sendSafeError(res, e);
@@ -96,7 +134,12 @@ export function registerResourcesRoutes(ctx: ServerContext) {
             content = baseTag + content;
           }
         }
-        content = injectLmsSdk(content, req, { id: resource.id, name: resource.name, uuid: resource.id });
+        content = injectLmsSdk(
+          content,
+          req,
+          { id: resource.id, name: resource.name, uuid: resource.id },
+          buildLaunchOptions(req),
+        );
       }
       return res.send(content);
     } catch (e) {

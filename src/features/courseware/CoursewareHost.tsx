@@ -113,7 +113,11 @@ export function CoursewareHost({
 
   // SEC-AUTH: /runtime 课件 HTML 入口的短时访问 token（见 server/utils/courseware-access.ts）。
   // 正常浏览器靠 Sec-Fetch 元数据放行即可，这里铸造 token 作为旧浏览器/特殊 webview 的兜底。
-  const [runtimeToken, setRuntimeToken] = useState<string | null>(null);
+  // token 与其签发目标绑定：切换课件时旧 token 必须立即失效（否则新 id + 旧 token
+  // 验签必然失败，课件会渲染成 401 JSON 文档）。
+  const [accessGrant, setAccessGrant] = useState<{ target: string; token: string } | null>(null);
+  // token 铸造失败时的可见提示：否则 iframe 里只会剩下一坨 401 JSON，用户无从判断原因
+  const [tokenError, setTokenError] = useState<string | null>(null);
   // SEC-NET-02: 手写 HTML 课件经服务端落库（POST /api/courseware/inline）后改走
   // /runtime/inline-<hash>/ 加载 —— srcdoc 文档会继承父页面 CSP，全局 CSP 收紧后
   // 课件内联脚本会被拦；服务端直出的 /runtime 文档有自有宽松 CSP，不受影响。
@@ -183,7 +187,8 @@ export function CoursewareHost({
 
   useEffect(() => {
     if (!accessTarget) {
-      setRuntimeToken(null);
+      setAccessGrant(null);
+      setTokenError(null);
       return;
     }
     let cancelled = false;
@@ -193,10 +198,21 @@ export function CoursewareHost({
     fetch(`/api/courseware/${encodeURIComponent(accessTarget)}/access-token${suffix}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((j: { token?: unknown }) => {
-        if (!cancelled && typeof j?.token === 'string' && j.token) setRuntimeToken(j.token);
+        if (cancelled) return;
+        if (typeof j?.token === 'string' && j.token) {
+          setAccessGrant({ target: accessTarget, token: j.token });
+          setTokenError(null);
+        } else {
+          setAccessGrant(null);
+          setTokenError('服务未返回访问令牌');
+        }
       })
-      .catch(() => {
-        // 铸造失败不阻断渲染：现代浏览器仍可经 Sec-Fetch 元数据通过门控
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        // 铸造失败不阻断渲染：现代浏览器仍可经 Sec-Fetch 元数据通过门控；
+        // 但必须给出可见提示，否则用户只看到 iframe 里的 401 JSON。
+        setAccessGrant(null);
+        setTokenError(err instanceof Error ? err.message : '访问令牌铸造失败');
       });
     return () => {
       cancelled = true;
@@ -359,15 +375,19 @@ export function CoursewareHost({
       }).toString()}`
     : undefined;
 
+  // 资源库课件与 /runtime 课件共用同一套 token 兜底；id 一律转义，
+  // 避免资源 id 含特殊字符时拼出畸形 URL
+  const runtimeToken = accessGrant && accessGrant.target === accessTarget ? accessGrant.token : null;
+
   const src =
     pluginHostSrc ??
     (source.coursewareUuid
-      ? `/runtime/${source.coursewareUuid}/${runtimeToken ? `?ct=${encodeURIComponent(runtimeToken)}` : ''}`
+      ? `/runtime/${encodeURIComponent(source.coursewareUuid)}/${runtimeToken ? `?ct=${encodeURIComponent(runtimeToken)}` : ''}`
       : source.resourceId
-        ? `/api/resources/${source.resourceId}/${runtimeToken ? `?ct=${encodeURIComponent(runtimeToken)}` : ''}`
+        ? `/api/resources/${encodeURIComponent(source.resourceId)}/${runtimeToken ? `?ct=${encodeURIComponent(runtimeToken)}` : ''}`
         : (customSrc ??
           (inlineUuid
-            ? `/runtime/${inlineUuid}/${runtimeToken ? `?ct=${encodeURIComponent(runtimeToken)}` : ''}`
+            ? `/runtime/${encodeURIComponent(inlineUuid)}/${runtimeToken ? `?ct=${encodeURIComponent(runtimeToken)}` : ''}`
             : undefined)));
 
   useEffect(() => {
@@ -401,6 +421,23 @@ export function CoursewareHost({
           课件待加载
         </div>
       )}
+      {/*
+        访问令牌铸造失败提示：live region 容器必须常驻 DOM（页面加载时就在），
+        出错时再往里写文案，屏幕阅读器才能播报；此处用「常驻空容器 + 出错才显示样式」
+        兼顾可见性与播报。失败此前被静默吞掉，用户在 iframe 里只看到一坨 401 JSON。
+      */}
+      <p
+        role="status"
+        className={
+          tokenError
+            ? 'pointer-events-none absolute left-2 top-2 z-10 max-w-[85%] rounded-lg bg-amber-50/95 px-2 py-1 text-[11px] leading-snug text-amber-900 ring-1 ring-amber-200'
+            : 'sr-only'
+        }
+      >
+        {tokenError
+          ? `课件访问令牌获取失败（${tokenError}），课件可能无法加载；请刷新页面或检查该课件资源是否仍可访问。`
+          : ''}
+      </p>
       {overlay}
     </div>
   );
