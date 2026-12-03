@@ -1109,6 +1109,221 @@ export class AssessmentService {
     this.db.prepare('DELETE FROM question_bank_items WHERE id = ?').run(id);
   }
 
+  /* ───────────────────────── 题库批量导入（Issue IL011H） ───────────────────────── */
+
+  /**
+   * 解析上传文件并逐行校验；**不写库**，供前端预览。
+   *
+   * XLSX 只在服务端用 exceljs 解析（前端沙箱不带 xlsx 依赖）；CSV 复用试卷导入的
+   * RFC4180 状态机，题干里带逗号/换行都不会被撕开。逐行错误随行返回，教师可据此
+   * 选择「跳过错误行继续导入」。
+   */
+  async parseBankImport(payload: string, format: 'csv' | 'xlsx', ownerId: string): Promise<BankImportPreview> {
+    if (typeof payload !== 'string' || !payload.trim()) {
+      throw codedError(400, '导入内容为空', 'BANK_IMPORT_EMPTY');
+    }
+    const grid = (await this.readBankGrid(payload, format)).filter((cells) =>
+      cells.some((cell) => String(cell ?? '').trim() !== ''),
+    );
+    if (grid.length === 0) throw codedError(400, '文件里没有可导入的题目', 'BANK_IMPORT_EMPTY');
+
+    const header = grid[0].map(normalizeBankHeader);
+    const missing = BANK_REQUIRED_COLUMNS.filter((column) => !header.includes(column));
+    if (missing.length > 0) {
+      throw codedError(400, `文件缺少必需列：${missing.join(', ')}`, 'BANK_IMPORT_INVALID_HEADER');
+    }
+
+    // 与题库里已有的「同题型 + 同题干」比对：只告警不阻断，教师可能确实要重建相似题。
+    const existingKeys = new Set(
+      (
+        this.db.prepare('SELECT type, stem FROM question_bank_items WHERE owner_id = ?').all(ownerId) as Array<{
+          type: string;
+          stem: string;
+        }>
+      ).map((row) => `${row.type}\u0000${String(row.stem ?? '').trim()}`),
+    );
+    const seenInFile = new Map<string, number>();
+    const rows: BankImportRow[] = [];
+
+    for (let index = 1; index < grid.length; index += 1) {
+      const cells = grid[index];
+      const get = (name: string): string => {
+        const at = header.indexOf(name);
+        return at < 0 ? '' : String(cells[at] ?? '');
+      };
+      const row = bankRowFromCells(index + 1, get);
+      // 行号按 XLSX/记事本的行号算：表头第 1 行，第一条数据第 2 行。
+      const key = `${row.type}\u0000${row.stem.trim()}`;
+      const first = seenInFile.get(key);
+      if (first !== undefined) row.errors.push(`题干与第 ${first} 行重复`);
+      else seenInFile.set(key, index + 1);
+      if (existingKeys.has(key)) row.warnings.push('题库里已有同题型同题干的题目，请确认是否重复导入');
+
+      if (!this.registry.has(row.type)) row.errors.push(`未安装的题型：${row.type}`);
+      else {
+        const error = validateItemSnapshot(this.registry, { ...row, maxScore: 1 });
+        if (error) row.errors.push(error);
+      }
+      rows.push(row);
+    }
+
+    return {
+      rows,
+      total: rows.length,
+      validCount: rows.filter((row) => row.errors.length === 0).length,
+      errorCount: rows.filter((row) => row.errors.length > 0).length,
+      missingTypes: Array.from(new Set(rows.filter((row) => !this.registry.has(row.type)).map((row) => row.type))),
+      warnings: rows.some((row) => row.errors.some((error) => error.startsWith('未安装的题型')))
+        ? ['包含未安装的插件题型时，请先在「插件中心」安装对应插件后再导入。']
+        : [],
+    };
+  }
+
+  private async readBankGrid(payload: string, format: 'csv' | 'xlsx'): Promise<string[][]> {
+    if (format === 'csv') return parseCsvRows(payload);
+    let bytes: Buffer;
+    try {
+      bytes = Buffer.from(payload, 'base64');
+    } catch {
+      throw codedError(400, 'XLSX 内容不是合法 base64', 'BANK_IMPORT_INVALID_FILE');
+    }
+    if (bytes.length === 0) throw codedError(400, 'XLSX 内容为空', 'BANK_IMPORT_INVALID_FILE');
+    try {
+      const ExcelJS = (await import('exceljs')).default;
+      const workbook = new ExcelJS.Workbook();
+      const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      await workbook.xlsx.load(arrayBuffer);
+      const sheet = workbook.worksheets[0];
+      if (!sheet) throw codedError(400, 'XLSX 文件里没有工作表', 'BANK_IMPORT_INVALID_FILE');
+      const grid: string[][] = [];
+      for (let rowNumber = 1; rowNumber <= sheet.rowCount; rowNumber += 1) {
+        const cells: string[] = [];
+        for (let col = 1; col <= sheet.columnCount; col += 1) {
+          cells.push(xlsxCellText(sheet.getRow(rowNumber).getCell(col)));
+        }
+        grid.push(cells);
+      }
+      return grid;
+    } catch (error) {
+      if (error instanceof AssessmentError) throw error;
+      throw codedError(400, 'XLSX 解析失败，请确认上传的是标准 .xlsx 文件', 'BANK_IMPORT_INVALID_FILE');
+    }
+  }
+
+  /**
+   * 批量写入题库。服务端对每一行**重新校验**（不信任前端预览），使用单个事务，
+   * 避免「导入到一半失败」留下半批题目。
+   */
+  importBankItems(
+    ownerId: string,
+    input: { items: BankImportRow[]; visibility?: 'private' | 'school'; skipInvalid?: boolean },
+  ): BankImportResult {
+    const items = Array.isArray(input.items) ? input.items : [];
+    if (items.length === 0) throw codedError(400, '没有要导入的题目', 'BANK_IMPORT_EMPTY');
+    if (items.length > BANK_IMPORT_MAX_ROWS) {
+      throw codedError(400, `一次最多导入 ${BANK_IMPORT_MAX_ROWS} 道题`, 'BANK_IMPORT_TOO_MANY_ROWS');
+    }
+
+    const failed: Array<{ row: number; reason: string }> = [];
+    const accepted: BankImportRow[] = [];
+    for (const item of items) {
+      const row = Number(item?.row) || 0;
+      const type = typeof item?.type === 'string' ? item.type : '';
+      const stem = typeof item?.stem === 'string' ? item.stem : '';
+      const config = item?.config && typeof item.config === 'object' && !Array.isArray(item.config) ? item.config : {};
+      const answerKey = item?.answerKey ?? null;
+      const visibility = item?.visibilityFromFile
+        ? item.visibility === 'school'
+          ? 'school'
+          : 'private'
+        : input.visibility === 'school'
+          ? 'school'
+          : 'private';
+      const error = validateItemSnapshot(this.registry, { type, stem, config, answerKey, maxScore: 1 });
+      if (error) failed.push({ row, reason: error });
+      else accepted.push({ ...item, type, stem, config, answerKey, visibility, errors: [] });
+    }
+
+    if (failed.length > 0 && input.skipInvalid !== true) {
+      throw Object.assign(
+        codedError(
+          400,
+          `第 ${failed
+            .slice(0, 5)
+            .map((entry) => entry.row)
+            .join('、')} 行校验失败，未写入任何题目`,
+          'BANK_IMPORT_INVALID_ITEMS',
+        ),
+        { failed },
+      );
+    }
+
+    const now = this.now();
+    const insert = this.db.prepare(
+      `INSERT INTO question_bank_items
+         (id, owner_id, type, stem, config_json, answer_key_json, tags_json, difficulty, visibility, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const ids: string[] = [];
+    this.db.transaction(() => {
+      for (const item of accepted) {
+        const id = randomId();
+        insert.run(
+          id,
+          ownerId,
+          item.type,
+          item.stem,
+          JSON.stringify(item.config ?? {}),
+          item.answerKey === undefined || item.answerKey === null ? null : JSON.stringify(item.answerKey),
+          JSON.stringify(Array.isArray(item.tags) ? item.tags : []),
+          typeof item.difficulty === 'number' && Number.isFinite(item.difficulty) ? item.difficulty : null,
+          item.visibility === 'school' ? 'school' : 'private',
+          now,
+          now,
+        );
+        ids.push(id);
+      }
+    })();
+
+    return {
+      total: items.length,
+      created: ids.map((id) => this.getBankItem(id, ownerId)),
+      failed,
+      skipped: failed.length,
+    };
+  }
+
+  /** 标准模板：CSV 带 BOM 便于 Excel 正确识别中文；XLSX 附「填写说明」页。 */
+  async buildBankTemplate(
+    format: 'csv' | 'xlsx',
+  ): Promise<{ filename: string; contentType: string; body: string | Buffer }> {
+    const header = [...BANK_CSV_COLUMNS];
+    if (format === 'csv') {
+      return {
+        filename: 'question-bank-import-template.csv',
+        contentType: 'text/csv; charset=utf-8',
+        body: `\uFEFF${header.join(',')}\n`,
+      };
+    }
+    const ExcelJS = (await import('exceljs')).default;
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('题目');
+    sheet.addRow(header);
+    sheet.getRow(1).font = { bold: true };
+    sheet.columns.forEach((column) => {
+      column.width = 22;
+    });
+    const notes = workbook.addWorksheet('填写说明');
+    for (const line of BANK_TEMPLATE_NOTES) notes.addRow([line]);
+    notes.getColumn(1).width = 110;
+    const buffer = await workbook.xlsx.writeBuffer();
+    return {
+      filename: 'question-bank-import-template.xlsx',
+      contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      body: Buffer.from(buffer as ArrayBuffer),
+    };
+  }
+
   /* ───────────────────────── 学生端：列表 / 开始 / 保存 / 交卷 ───────────────────────── */
 
   /** 学生在「我的测评」里看到的布置列表（已按讨论结论排序）。 */
@@ -2712,6 +2927,273 @@ export function parseCsvRows(text: string): string[][] {
     rows.push(row);
   }
   return rows;
+}
+
+/* ────────────────────── 题库批量导入辅助（Issue IL011H）────────────────────── */
+
+/** 模板列序：友好列优先，`config` / `answerKey` 是给插件题型的 JSON 逃生舱。 */
+export const BANK_CSV_COLUMNS = [
+  'type',
+  'stem',
+  'options',
+  'config',
+  'answer',
+  'answerKey',
+  'explanation',
+  'tags',
+  'difficulty',
+  'visibility',
+] as const;
+const BANK_REQUIRED_COLUMNS = ['type', 'stem'] as const;
+export const BANK_IMPORT_MAX_ROWS = 500;
+export const BANK_IMPORT_MAX_FILE_BYTES = 5 * 1024 * 1024;
+
+/** 中文表头别名：教师手填的表格常见写法，统一映射到规范列名。 */
+const BANK_HEADER_ALIASES: Record<string, string> = {
+  题型: 'type',
+  题干: 'stem',
+  选项: 'options',
+  配置: 'config',
+  答案: 'answer',
+  标准答案: 'answerKey',
+  解析: 'explanation',
+  标签: 'tags',
+  难度: 'difficulty',
+  可见范围: 'visibility',
+};
+const BANK_COLUMN_BY_LOWER = new Map<string, string>(BANK_CSV_COLUMNS.map((column) => [column.toLowerCase(), column]));
+
+const BANK_TEMPLATE_NOTES = [
+  '一、必填列：type（题型）、stem（题干）。其余列按需填写，空单元格表示不设置。',
+  '二、type 取值与题库下拉一致：single_choice / multiple_choice / true_false / fill_blank / short_answer；插件题型填 <pluginId>:<name>，需先安装对应插件。',
+  '三、单选题：options 用 | 分隔选项，answer 填从 0 起的索引或 A-Z 字母（如 0 或 A）。',
+  '四、多选题：answer 用 | 分隔多个索引/字母（如 0|2）。判断题：answer 填 true/false（也接受 是/否、对/错）。',
+  '五、填空题：answer 用 | 分隔每个空的答案（如 光合作用|叶绿体），每个空位取第一个答案；多答案或数值空位请用 config / answerKey 的 JSON 列。',
+  '六、简答题不自动判分：answer 列会写入 config.referenceAnswer 供人工批改参考。',
+  '七、config 与 answerKey 列填写 JSON 对象时优先于友好列，例如 {"options":["A","B"]}、{"index":1}。',
+  '八、explanation（解析）写入题目的 config.explanation；tags 用 | 或逗号分隔；difficulty 填数字；visibility 填 private（仅自己，默认）或 school（同校教师可见）。',
+  '九、题库不存储题目满分，组卷时按默认 1 分；一次最多导入 500 行。',
+];
+
+export interface BankImportRow {
+  /** 文件中的行号（表头为第 1 行，第一条数据为第 2 行）。 */
+  row: number;
+  type: string;
+  stem: string;
+  config: Record<string, unknown>;
+  answerKey: unknown;
+  tags: string[];
+  difficulty: number | null;
+  visibility: 'private' | 'school';
+  /** 文件是否显式写了 visibility 列；没写时用 UI 的整批选择兜底。 */
+  visibilityFromFile: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface BankImportPreview {
+  rows: BankImportRow[];
+  total: number;
+  validCount: number;
+  errorCount: number;
+  missingTypes: string[];
+  warnings: string[];
+}
+
+export interface BankImportResult {
+  total: number;
+  created: BankItemView[];
+  failed: Array<{ row: number; reason: string }>;
+  skipped: number;
+}
+
+export type BankItemView = ReturnType<AssessmentService['getBankItem']>;
+
+/** ExcelJS 单元格 → 纯文本；富文本与对象值不能简单 String()，否则会变成 [object Object]。 */
+function xlsxCellText(cell: { value?: unknown; text?: string }): string {
+  const value = cell?.value;
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'object') {
+    if (typeof cell.text === 'string') return cell.text;
+    const structured = value as { richText?: Array<{ text?: string }>; text?: string };
+    if (Array.isArray(structured.richText)) {
+      return structured.richText.map((part) => String(part?.text ?? '')).join('');
+    }
+    if (structured.text !== undefined) return String(structured.text);
+    return JSON.stringify(value);
+  }
+  return String(value);
+}
+
+function normalizeBankHeader(raw: string): string {
+  const text = String(raw ?? '')
+    .replace(/^\uFEFF/, '')
+    .trim();
+  if (BANK_HEADER_ALIASES[text]) return BANK_HEADER_ALIASES[text];
+  const lower = text.toLowerCase();
+  return BANK_COLUMN_BY_LOWER.get(lower) ?? text;
+}
+
+function splitBankList(raw: string, allowComma = false): string[] {
+  return String(raw ?? '')
+    .split(allowComma ? /[|｜,，]/ : /[|｜]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function parseChoiceIndex(raw: string): number | null {
+  const text = String(raw ?? '').trim();
+  if (/^[A-Za-z]$/.test(text)) return text.toUpperCase().charCodeAt(0) - 65;
+  const value = Number(text);
+  return Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+function parseBooleanAnswer(raw: string): boolean | null {
+  const text = String(raw ?? '')
+    .trim()
+    .toLowerCase();
+  if (['true', 't', 'yes', '1', '是', '对', '正确'].includes(text)) return true;
+  if (['false', 'f', 'no', '0', '否', '错', '错误'].includes(text)) return false;
+  return null;
+}
+
+function looksLikeJsonCell(raw: string): boolean {
+  const text = String(raw ?? '').trim();
+  return text.startsWith('{') || text.startsWith('[');
+}
+
+function parseBankObjectCell(raw: string): { value?: Record<string, unknown>; error?: string } {
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { error: '必须是 JSON 对象' };
+    return { value: parsed as Record<string, unknown> };
+  } catch {
+    return { error: '不是合法 JSON' };
+  }
+}
+
+/** 友好答案列 → 各题型的 answerKey。插件题型必须走 JSON 列，避免误猜其结构。 */
+function buildFriendlyAnswerKey(
+  type: string,
+  config: Record<string, unknown>,
+  raw: string,
+): { answerKey?: unknown; config?: Record<string, unknown>; error?: string; warnings?: string[] } {
+  const parts = splitBankList(raw);
+  switch (type) {
+    case 'single_choice': {
+      const index = parseChoiceIndex(parts[0] ?? '');
+      if (index === null) return { error: '单选题答案必须是索引（从 0 起）或 A-Z 字母，如 0 或 A' };
+      return { answerKey: { index } };
+    }
+    case 'multiple_choice': {
+      if (parts.length === 0) return { error: '多选题答案不能为空' };
+      const indexes = parts.map(parseChoiceIndex);
+      if (indexes.some((index) => index === null)) {
+        return { error: '多选题答案必须是索引或 A-Z 字母，多个用 | 分隔，如 0|2' };
+      }
+      return { answerKey: { indexes } };
+    }
+    case 'true_false': {
+      const value = parseBooleanAnswer(parts[0] ?? '');
+      if (value === null) return { error: '判断题答案必须是 true/false（也接受 是/否、对/错）' };
+      return { answerKey: { value } };
+    }
+    case 'fill_blank': {
+      const answerKey = { blanks: parts.map((part) => [part]) };
+      const blanks = config.blanks;
+      if (!Array.isArray(blanks) || blanks.length === 0) {
+        return {
+          config: { ...config, blanks: parts.map((_, index) => ({ id: `b${index + 1}` })) },
+          answerKey,
+          warnings: ['填空题按每个 | 分隔段生成一个空位；多答案或数值空位请用 config / answerKey 的 JSON 列'],
+        };
+      }
+      return { answerKey };
+    }
+    case 'short_answer':
+      return {
+        answerKey: null,
+        config: { ...config, referenceAnswer: raw },
+        warnings: ['简答题不自动判分；「答案」列已写入 config.referenceAnswer 供人工批改参考'],
+      };
+    default:
+      return { error: `插件题型 ${type} 请用 config 与 answerKey 列直接填写 JSON` };
+  }
+}
+
+function bankRowFromCells(row: number, get: (name: string) => string): BankImportRow {
+  const type = get('type').trim();
+  const stem = get('stem').trim();
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  if (!type) errors.push('缺少题型');
+  if (!stem) errors.push('缺少题干');
+
+  let config: Record<string, unknown> = {};
+  const configText = get('config').trim();
+  if (configText) {
+    const parsed = parseBankObjectCell(configText);
+    if (parsed.error) errors.push(`配置列 ${parsed.error}`);
+    else config = parsed.value ?? {};
+  } else if (get('options').trim()) {
+    config = { options: splitBankList(get('options')) };
+  }
+
+  let answerKey: unknown = null;
+  const answerKeyText = get('answerKey').trim();
+  const answerText = get('answer').trim();
+  if (answerKeyText) {
+    if (!looksLikeJsonCell(answerKeyText)) errors.push('标准答案列必须是 JSON（如 {"index":0}）');
+    else {
+      try {
+        answerKey = JSON.parse(answerKeyText);
+      } catch {
+        errors.push('标准答案列不是合法 JSON');
+      }
+    }
+  } else if (answerText) {
+    const built = buildFriendlyAnswerKey(type, config, answerText);
+    if (built.error) errors.push(built.error);
+    else {
+      answerKey = built.answerKey ?? null;
+      if (built.config) config = built.config;
+      warnings.push(...(built.warnings ?? []));
+    }
+  }
+
+  const explanation = get('explanation').trim();
+  if (explanation && config.explanation === undefined) config = { ...config, explanation };
+
+  const difficultyText = get('difficulty').trim();
+  let difficulty: number | null = null;
+  if (difficultyText) {
+    const parsed = Number(difficultyText);
+    if (!Number.isFinite(parsed)) errors.push('难度必须是数字');
+    else difficulty = parsed;
+  }
+
+  const visibilityText = get('visibility').trim().toLowerCase();
+  const knownVisibility = ['', 'private', 'school', 'shared', '仅自己', '自己', '个人', '共享', '同校', '同校教师可见'];
+  if (!knownVisibility.includes(visibilityText)) {
+    errors.push('可见范围只能是 private（仅自己）或 school（同校教师可见）');
+  }
+  const visibility: 'private' | 'school' = ['school', 'shared', '共享', '同校', '同校教师可见'].includes(visibilityText)
+    ? 'school'
+    : 'private';
+
+  return {
+    row,
+    type,
+    stem,
+    config,
+    answerKey,
+    tags: splitBankList(get('tags'), true),
+    difficulty,
+    visibility,
+    visibilityFromFile: visibilityText !== '',
+    errors,
+    warnings,
+  };
 }
 
 /** 进程内单例（路由使用）。 */

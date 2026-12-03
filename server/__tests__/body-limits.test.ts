@@ -145,6 +145,7 @@ describe('请求体体积上限装配（Issue #246）', () => {
     expect(MEDIUM_UPLOAD_ENDPOINTS).toContain('/api/timetable/ocr');
     expect(MEDIUM_UPLOAD_ENDPOINTS).toContain('/api/site-settings');
     expect(MEDIUM_UPLOAD_ENDPOINTS).toContain('/api/agent/chat');
+    expect(MEDIUM_UPLOAD_ENDPOINTS).toContain('/api/question-bank/batch/parse');
     expect(LARGE_UPLOAD_ENDPOINTS).toContain('/api/resources');
   });
 

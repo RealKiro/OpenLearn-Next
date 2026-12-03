@@ -166,6 +166,37 @@ export interface BankItem {
   updatedAt: number;
 }
 
+/** 批量导入（Issue IL011H）：一行解析结果，行号与表格中的行号一致（表头为第 1 行）。 */
+export interface BankImportRow {
+  row: number;
+  type: string;
+  stem: string;
+  config: Record<string, unknown>;
+  answerKey: unknown;
+  tags: string[];
+  difficulty: number | null;
+  visibility: 'private' | 'school';
+  visibilityFromFile?: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface BankImportPreview {
+  rows: BankImportRow[];
+  total: number;
+  validCount: number;
+  errorCount: number;
+  missingTypes: string[];
+  warnings: string[];
+}
+
+export interface BankImportResult {
+  total: number;
+  created: BankItem[];
+  failed: Array<{ row: number; reason: string }>;
+  skipped: number;
+}
+
 /* ─────────────────── 学生端（Issue #122） ─────────────────── */
 
 export interface StudentAssignmentEntry {
@@ -265,10 +296,13 @@ export interface QuestionTypeSummary {
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** 服务端的逐行失败明细等结构化信息（批量导入用），普通错误时为空。 */
+  details?: Record<string, unknown>;
+  constructor(status: number, message: string, details?: Record<string, unknown>) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.details = details;
   }
 }
 
@@ -289,7 +323,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     payload = null;
   }
   if (!res.ok) {
-    throw new ApiError(res.status, payload?.error || `HTTP ${res.status}`);
+    throw new ApiError(res.status, payload?.error || `HTTP ${res.status}`, payload ?? undefined);
   }
   return payload as T;
 }
@@ -360,6 +394,31 @@ export const assessmentApi = {
     }),
   removeBankItem: (id: string) =>
     request<{ success: boolean }>(`/api/question-bank/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  /* 题库批量导入（Issue IL011H） */
+  downloadBankImportTemplate: async (format: 'csv' | 'xlsx') => {
+    const res = await fetch(`/api/question-bank/batch/template?format=${format}`, { credentials: 'same-origin' });
+    if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `question-bank-import-template.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  },
+  parseBankImport: (format: 'csv' | 'xlsx', payload: string) =>
+    request<BankImportPreview>('/api/question-bank/batch/parse', {
+      method: 'POST',
+      body: JSON.stringify({ format, payload }),
+    }),
+  createBankItemsBatch: (input: { items: BankImportRow[]; visibility?: 'private' | 'school'; skipInvalid?: boolean }) =>
+    request<BankImportResult>('/api/question-bank/batch', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
 
   /** 某份试卷的全部发布记录（关闭/批改/统计入口） */
   getAssignments: (assessmentId: string) =>

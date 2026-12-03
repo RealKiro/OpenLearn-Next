@@ -133,6 +133,9 @@ export const MEDIUM_UPLOAD_ENDPOINTS = [
   '/api/timetable/ocr',
   '/api/site-settings',
   '/api/agent/chat',
+  // 题库批量导入（Issue IL011H）：XLSX 以 base64 内联，需越过全局 2MB 解析器，
+  // 业务侧再按 BANK_IMPORT_MAX_FILE_BYTES（5MB）做真实上限校验。
+  '/api/question-bank/batch/parse',
 ];
 
 /** 中等体量上传端点的解析上限。 */

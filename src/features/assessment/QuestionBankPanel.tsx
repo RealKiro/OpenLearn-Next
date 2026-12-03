@@ -9,6 +9,7 @@ import { BookMarked, Loader2, Plus, Trash2 } from 'lucide-react';
 import { assessmentApi, ApiError, type BankItem } from './api';
 import { assessmentQuestionTypeUiRegistry, useAssessmentQuestionTypes } from './question-type-ui-registry';
 import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
+import { BankBatchImportPanel } from './BankBatchImportPanel';
 import { toBankItemSummary } from './extension-slot-props';
 import './register-builtin-question-uis';
 
@@ -164,6 +165,8 @@ export function QuestionBankPanel({ lang }: { lang: 'zh' | 'en' }) {
             />
           </div>
         </form>
+        {/* IL011H：内置批量导入（模板/上传/预览/确认），与上面的插件槽相互独立 */}
+        <BankBatchImportPanel lang={lang} refresh={load} />
       </section>
 
       <section aria-labelledby="bank-list-heading" className="max-w-3xl mx-auto">

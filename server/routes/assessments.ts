@@ -24,7 +24,7 @@ import {
 } from '../services/class-access.js';
 import { recordSecurityAudit } from '../../packages/core/observability/audit-log.js';
 import { sendSafeError } from '../utils/error-handler.js';
-import { AssessmentService, assessmentService } from '../services/assessment-service.js';
+import { AssessmentService, assessmentService, BANK_IMPORT_MAX_FILE_BYTES } from '../services/assessment-service.js';
 import { assessmentGraderRegistry } from '../services/assessment-grader-registry.js';
 
 function teacherActor(req: any): string {
@@ -182,6 +182,68 @@ export function registerAssessmentRoutes(ctx: ServerContext, service: Assessment
       });
       res.status(201).json(created);
     } catch (e: any) {
+      sendSafeError(res, e);
+    }
+  });
+
+  /* ───────────────────────── 教师：题库批量导入（Issue IL011H） ───────────────────────── */
+
+  /** 标准模板下载：CSV / XLSX。XLSX 另附「填写说明」工作表。 */
+  app.get('/api/question-bank/batch/template', requireAuth('teacher', 'administrator'), async (req, res) => {
+    try {
+      const format = String(req.query.format ?? 'csv').toLowerCase();
+      if (format !== 'csv' && format !== 'xlsx') {
+        return res.status(400).json({ error: 'format must be csv or xlsx' });
+      }
+      const template = await service.buildBankTemplate(format);
+      res.setHeader('Content-Type', template.contentType);
+      res.setHeader('Content-Disposition', buildAttachmentDisposition(template.filename));
+      res.send(template.body);
+    } catch (e: unknown) {
+      sendSafeError(res, e);
+    }
+  });
+
+  /** 上传解析 + 逐行校验（不写库），供前端预览并决定跳过哪些错误行。 */
+  app.post('/api/question-bank/batch/parse', requireAuth('teacher', 'administrator'), async (req, res) => {
+    try {
+      const format = String(req.body?.format ?? 'csv').toLowerCase();
+      if (format !== 'csv' && format !== 'xlsx') {
+        return res.status(400).json({ error: 'format must be csv or xlsx' });
+      }
+      const payload = req.body?.payload;
+      if (typeof payload !== 'string' || !payload.trim()) {
+        return res.status(400).json({ error: 'payload is required' });
+      }
+      const bytes = format === 'xlsx' ? Buffer.from(payload, 'base64').length : Buffer.byteLength(payload, 'utf8');
+      if (bytes > BANK_IMPORT_MAX_FILE_BYTES) {
+        return res.status(400).json({
+          success: false,
+          code: 'BANK_IMPORT_TOO_LARGE',
+          error: `文件不能超过 ${BANK_IMPORT_MAX_FILE_BYTES / (1024 * 1024)}MB`,
+        });
+      }
+      res.json(await service.parseBankImport(payload, format, teacherActor(req)));
+    } catch (e: unknown) {
+      sendSafeError(res, e);
+    }
+  });
+
+  app.post('/api/question-bank/batch', requireAuth('teacher', 'administrator'), (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const result = service.importBankItems(teacherActor(req), {
+        items: Array.isArray(body.items) ? body.items : [],
+        visibility: body.visibility === 'school' ? 'school' : 'private',
+        skipInvalid: body.skipInvalid === true,
+      });
+      res.json(result);
+    } catch (e: unknown) {
+      // 逐行失败明细要回到前端，sendSafeError 只透传 code/error，这里单独补 failed。
+      const err = e as { code?: string; failed?: unknown; message?: string };
+      if (err.code === 'BANK_IMPORT_INVALID_ITEMS' && Array.isArray(err.failed)) {
+        return res.status(400).json({ success: false, code: err.code, error: err.message, failed: err.failed });
+      }
       sendSafeError(res, e);
     }
   });
