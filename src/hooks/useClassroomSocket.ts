@@ -11,6 +11,8 @@ import { whiteboardEventSlot } from '../features/whiteboard/events';
 import { errorStore } from '../store/errorStore';
 import { EVALUATION_CONFIGS, type EvaluationRating } from '../features/whiteboard/services/fair-picker-engine';
 import type { Lesson, StudentType } from '../types/app';
+import type { StackDirection } from '../features/whiteboard/utils/auto-tiling';
+import type { TilingLayoutEntry } from '../features/whiteboard/core/tiling-protocol';
 
 export interface UseClassroomSocketOptions {
   session: any;
@@ -714,6 +716,44 @@ export function useClassroomSocket(options: UseClassroomSocketOptions) {
         fetchElements(targetLesson);
         setStudentViewStatus('lesson');
         setStudentLessonTab('whiteboard');
+      },
+    );
+
+    /**
+     * 教师端广播的白板**平铺状态**（Issue IL043R）。
+     *
+     * 只传状态不传几何：学生端收到后用**自己的画布尺寸**重算同一套平铺算法，
+     * 避免直接照搬教师的绝对像素而在不同尺寸的屏幕上错位。
+     *
+     * 与最大化广播一样在 App 层落库：白板组件在学生切到「互动课件 / 作业」标签页时
+     * 会卸载，状态留在 store 里，切回白板即可恢复教师的平铺视图。
+     */
+    socket.on(
+      'whiteboard-tiling-changed',
+      (data: {
+        lessonId?: string;
+        enabled?: boolean;
+        stackDirection?: StackDirection;
+        firstSplit?: 'vertical' | 'horizontal';
+        tileOrder?: string[];
+        layout?: TilingLayoutEntry[];
+      }) => {
+        if (activeRoleRef.current !== 'student') return;
+        const targetLesson = data?.lessonId;
+        if (!targetLesson) return;
+        // 只处理「正在看的」那节课：学生可能在自学另一节课时收到别的课节的广播
+        if (selectedLessonRef.current !== targetLesson) return;
+        whiteboardViewStore.getState().setRemoteTiling({
+          lessonId: targetLesson,
+          state: {
+            enabled: data.enabled === true,
+            stackDirection: data.stackDirection,
+            firstSplit:
+              data.firstSplit === 'vertical' || data.firstSplit === 'horizontal' ? data.firstSplit : undefined,
+            tileOrder: Array.isArray(data.tileOrder) ? data.tileOrder : undefined,
+            layout: Array.isArray(data.layout) ? data.layout : undefined,
+          },
+        });
       },
     );
 

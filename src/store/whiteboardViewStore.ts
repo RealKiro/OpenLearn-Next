@@ -1,5 +1,6 @@
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
+import type { TilingBroadcastState } from '../features/whiteboard/core/tiling-protocol';
 
 /**
  * 白板「远程视图」共享状态。
@@ -32,6 +33,18 @@ export interface WhiteboardViewState {
    */
   remoteFillElementId: string | null;
   setRemoteFillElementId: (elementId: string | null) => void;
+  /**
+   * 教师端当前的白板**平铺状态**（null 表示尚未收到过广播）。
+   *
+   * Issue IL043R：教师开启平铺后，平铺结果是以教师画布的绝对像素写进元素数据的，
+   * 学生端照搬像素在尺寸不同的屏幕上必然错位。这里只保存**状态**，
+   * 学生端拿到后用自己的画布尺寸重算同一套平铺算法。
+   *
+   * 连同 `lessonId` 一起保存：学生可能在多节课之间切换，
+   * 必须确认广播属于当前这节课，否则会把别的课节的平铺状态套到当前白板上。
+   */
+  remoteTiling: { lessonId: string; state: TilingBroadcastState } | null;
+  setRemoteTiling: (value: { lessonId: string; state: TilingBroadcastState } | null) => void;
 }
 
 export const whiteboardViewStore = createStore<WhiteboardViewState>((set) => ({
@@ -42,6 +55,8 @@ export const whiteboardViewStore = createStore<WhiteboardViewState>((set) => ({
   setRemoteBrowserFullscreenElementId: (remoteBrowserFullscreenElementId) => set({ remoteBrowserFullscreenElementId }),
   remoteFillElementId: null,
   setRemoteFillElementId: (remoteFillElementId) => set({ remoteFillElementId }),
+  remoteTiling: null,
+  setRemoteTiling: (remoteTiling) => set({ remoteTiling }),
 }));
 
 export const useWhiteboardViewStore = <T>(selector: (state: WhiteboardViewState) => T) =>

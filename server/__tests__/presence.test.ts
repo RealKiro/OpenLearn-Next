@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { getPresentStudentIds, joinStaffSocketRooms, PRESENCE_STAFF_ROOM, setupPresence } from '../presence.js';
-import { lessonActiveSegments } from '../shared-state.js';
+import { lessonActiveSegments, lessonTilingStates } from '../shared-state.js';
 import { kernelContainer } from '../../packages/core/kernel/index.js';
 
 type Emitted = {
@@ -843,6 +843,139 @@ describe('setupPresence', () => {
       } finally {
         db.prepare('DELETE FROM classroom_sessions WHERE lesson_id = ?').run(lessonId);
       }
+    });
+  });
+
+  /**
+   * 白板平铺状态广播（Issue IL043R）。
+   *
+   * 教师开启平铺后，平铺结果是以**教师画布的绝对像素**写进元素数据的。
+   * 学生端照搬像素在尺寸不同的屏幕上必然错位 —— 因此广播里只传**状态**，
+   * 学生端拿��后用自己的画布尺寸重算同一套平铺算法。
+   */
+  describe('teacher-broadcast-tiling（平铺状态广播）', () => {
+    beforeEach(() => {
+      lessonTilingStates.clear();
+    });
+
+    it('广播到课节房间与班级房间，载荷只含状态不含几何', () => {
+      const m = buildMocks();
+      const socket = m.connect();
+      m.globalEmitted.length = 0;
+
+      socket.trigger('teacher-broadcast-tiling', {
+        classId: 'c1',
+        lessonId: 'L1',
+        enabled: true,
+        stackDirection: 'bottom-full',
+        firstSplit: 'horizontal',
+        tileOrder: ['e1', 'e2'],
+      });
+
+      expect(m.globalEmitted).toEqual([
+        {
+          scope: 'room',
+          room: 'L1',
+          event: 'whiteboard-tiling-changed',
+          payload: {
+            lessonId: 'L1',
+            enabled: true,
+            stackDirection: 'bottom-full',
+            firstSplit: 'horizontal',
+            tileOrder: ['e1', 'e2'],
+            layout: undefined,
+          },
+        },
+        {
+          scope: 'room',
+          room: 'class-c1',
+          event: 'whiteboard-tiling-changed',
+          payload: {
+            lessonId: 'L1',
+            enabled: true,
+            stackDirection: 'bottom-full',
+            firstSplit: 'horizontal',
+            tileOrder: ['e1', 'e2'],
+            layout: undefined,
+          },
+        },
+      ]);
+    });
+
+    it('丢弃非法字段（非法 stackDirection / firstSplit / 非字符串 id）', () => {
+      const m = buildMocks();
+      const socket = m.connect();
+      m.globalEmitted.length = 0;
+
+      socket.trigger('teacher-broadcast-tiling', {
+        lessonId: 'L1',
+        enabled: true,
+        stackDirection: 'diagonal',
+        firstSplit: 'diagonal',
+        tileOrder: ['e1', 42, 'e2'],
+      });
+
+      const payload = m.globalEmitted[0].payload as Record<string, unknown>;
+      expect(payload.stackDirection).toBeUndefined();
+      expect(payload.firstSplit).toBeUndefined();
+      expect(payload.tileOrder).toEqual(['e1', 'e2']);
+    });
+
+    it('SEC-AUTH：学生不能广播平铺状态', () => {
+      const m = buildMocks();
+      const socket = m.connect('sock-student', { role: 'student', userId: 'stu-1' });
+      m.globalEmitted.length = 0;
+      socket._emitted.length = 0;
+
+      socket.trigger('teacher-broadcast-tiling', { lessonId: 'L1', enabled: true });
+
+      expect(socket._emitted).toContainEqual(
+        expect.objectContaining({
+          event: 'error',
+          payload: expect.objectContaining({ message: expect.stringContaining('Forbidden') }),
+        }),
+      );
+      expect(m.globalEmitted.some((e) => e.event === 'whiteboard-tiling-changed')).toBe(false);
+    });
+
+    it('学生进房时补发最近一次平铺状态（晚于广播进房）', () => {
+      const m = buildMocks();
+      const teacher = m.connect('sock-teacher');
+      teacher.trigger('teacher-broadcast-tiling', {
+        classId: 'c1',
+        lessonId: 'L1',
+        enabled: true,
+        firstSplit: 'vertical',
+        tileOrder: ['e1'],
+      });
+
+      const student = m.connect('sock-student-2', { role: 'student', userId: 'stu-1' });
+      student._emitted.length = 0;
+      student.trigger('enter-lesson', { studentId: 'stu-1', lessonId: 'L1' });
+
+      expect(student._emitted).toContainEqual(
+        expect.objectContaining({
+          event: 'whiteboard-tiling-changed',
+          payload: expect.objectContaining({ lessonId: 'L1', enabled: true, firstSplit: 'vertical' }),
+        }),
+      );
+    });
+
+    it('join-room 时补发平铺状态（白板组件自身也会 join-room）', () => {
+      const m = buildMocks();
+      const teacher = m.connect('sock-teacher');
+      teacher.trigger('teacher-broadcast-tiling', { lessonId: 'L1', enabled: true, firstSplit: 'vertical' });
+
+      const student = m.connect('sock-student-3', { role: 'student', userId: 'stu-2' });
+      student._emitted.length = 0;
+      student.trigger('join-room', 'L1');
+
+      expect(student._emitted).toContainEqual(
+        expect.objectContaining({
+          event: 'whiteboard-tiling-changed',
+          payload: expect.objectContaining({ lessonId: 'L1', enabled: true }),
+        }),
+      );
     });
   });
 });

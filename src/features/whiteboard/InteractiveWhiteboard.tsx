@@ -55,6 +55,7 @@ import {
 } from './utils/auto-tiling';
 import { parseElementData } from './utils/element-cache';
 import { resolveCanvasReadOnlyPolicy, resolveSegmentFollow } from './core/view-model';
+import type { TilingBroadcastState } from './core/tiling-protocol';
 import { useFullscreenPresenter } from './hooks/useFullscreenPresenter';
 import {
   filterCurrentPageElements,
@@ -90,7 +91,7 @@ import { WhiteboardTextEditor } from './components/WhiteboardTextEditor';
 import { computeContentBounds, resolveCanvasLayout, toCanvasPoint } from './utils/canvas-bounds';
 import { clampOverlayPosition, runScopedTransition } from './utils/modern-web-utils';
 import { measurePaddingBox, measureScrollbarThickness } from './utils/scrollbar-thickness';
-import { whiteboardViewStore } from '../../store/whiteboardViewStore';
+import { whiteboardViewStore, useWhiteboardViewStore } from '../../store/whiteboardViewStore';
 import { usePluginHostStore } from '../../plugin-host/plugin-host-store';
 import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
 import { themeManager } from './theme';
@@ -119,6 +120,7 @@ import { WhiteboardEmptyState } from './components/WhiteboardEmptyState';
 import { WhiteboardFullscreenOverlay } from './components/WhiteboardFullscreenOverlay';
 import { WhiteboardTilingOverlay } from './components/WhiteboardTilingOverlay';
 import { useAutoTilingState } from './hooks/useAutoTilingState';
+import { useRemoteTilingLayout } from './hooks/useRemoteTilingLayout';
 import { useQuizIngest } from './hooks/useQuizIngest';
 import { useWhiteboardPages } from './hooks/useWhiteboardPages';
 import { useWhiteboardDrop } from './hooks/useWhiteboardDrop';
@@ -303,6 +305,20 @@ export interface InteractiveWhiteboardProps {
    */
   followRemoteFullscreen?: boolean;
   /**
+   * 教师端（互动课堂实时授课）：把白板**平铺状态**广播给同课节学生端。
+   *
+   * Issue IL043R：平铺结果是以教师画布的绝对像素写进元素数据的，
+   * 学生端照搬像素在尺寸不同的屏幕上必然错位。这里只广播**状态**，
+   * 学生端拿��后用自己的画布尺寸重算同一套平铺算法。
+   */
+  broadcastTiling?: boolean;
+  /**
+   * 学生端：跟随教师的平铺状态，在自己的屏幕上实现平铺效果。
+   *
+   * 关闭时学生端按服务端数据渲染（即教师同步过来的绝对像素）。
+   */
+  followRemoteTiling?: boolean;
+  /**
    * 白板全屏/最大化状态变化回调（通知外层容器，如 LiveClassroomView 跨窗口信道广播）
    */
   onFullscreenSync?: (elementId: string | null, mode?: 'board' | 'browser' | 'fill') => void;
@@ -397,6 +413,8 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       broadcastFillToStudents = false,
       fullscreenBroadcastClassId = null,
       followRemoteFullscreen = false,
+      broadcastTiling = false,
+      followRemoteTiling = false,
       onFullscreenSync,
       hidePageBar = false,
       pagesReadOnly = false,
@@ -843,6 +861,28 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       setLocalGeometryVersion((v) => v + 1);
     }, [elements]);
 
+    /**
+     * 平铺状态广播（教师端）。
+     *
+     * Issue IL043R：平铺结果是以教师画布的绝对像素写进元素数据的，
+     * 学生端照搬像素在尺寸不同的屏幕上必然错位。
+     * 因此这里只广播**状态**（是否平铺 / 顺序 / 切分偏好 / 首切方向），
+     * 学生端拿到后用自己的画布尺寸重算同一套平铺算法。
+     */
+    const handleTilingStateChange = useCallback(
+      (state: TilingBroadcastState) => {
+        if (!broadcastTiling) return;
+        const socket = socketRef.current;
+        if (!socket) return;
+        socket.emit('teacher-broadcast-tiling', {
+          lessonId,
+          classId: fullscreenBroadcastClassId ?? classId ?? null,
+          ...state,
+        });
+      },
+      [broadcastTiling, lessonId, classId, fullscreenBroadcastClassId],
+    );
+
     const applyAutoTilingForElementsRef =
       useRef<
         (
@@ -882,6 +922,7 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       pages,
       tileSplitPreferenceRef,
       setIsSyncing,
+      onTilingStateChange: handleTilingStateChange,
     });
 
     useEffect(() => {
@@ -889,6 +930,25 @@ export const InteractiveWhiteboard = forwardRef<WhiteboardHandle, InteractiveWhi
       swapTileElementsRef.current = swapTileElements;
       insertTileInDirectionRef.current = insertTileInDirection;
     }, [applyAutoTilingForElements, swapTileElements, insertTileInDirection]);
+
+    /**
+     * 学生端：跟随教师的平铺状态，在**自己的**屏幕上重算平铺布局。
+     *
+     * 教师端下发的元素数据里带的是教师画布的绝对像素，直接渲染会在尺寸不同的
+     * 屏幕上错位；这里用自己容器的尺寸跑同一套 `computeTiling`，结果只写进
+     * 本地几何覆盖层（不落库、不回传），关闭时清理掉。
+     */
+    const remoteTiling = useWhiteboardViewStore((state) => state.remoteTiling);
+    useRemoteTilingLayout({
+      enabled: followRemoteTiling,
+      lessonId,
+      remoteState: remoteTiling && remoteTiling.lessonId === lessonId ? remoteTiling.state : null,
+      containerSize,
+      currentPageElements,
+      setLocalGeometry,
+      clearLocalGeometry,
+      localGeometryRef,
+    });
 
     /**
      * 画布「逻辑尺寸」—— 与容器可视尺寸解耦。

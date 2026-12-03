@@ -36,6 +36,16 @@ export interface TilingArea {
 
 export type StackDirection = 'bottom-full' | 'top-full' | 'left-full' | 'right-full';
 
+/**
+ * 平铺相关的元素数据。
+ *
+ * 只声明平铺会用到的字段，其余字段允许任意 —— 避免用 `any` 逃逸类型检查。
+ */
+export type TilingElementData = Record<string, unknown> & {
+  width?: number;
+  height?: number;
+};
+
 export interface TilingOptions {
   /** 格子之间的间隙（像素）。在每个叶子格子上做 gap/2 的内缩实现。 */
   gap?: number;
@@ -58,6 +68,17 @@ export interface TilingOptions {
    *  - 'left-full': 左侧全高（Left-Right 左右切分，左侧整列铺满）
    */
   stackDirection?: StackDirection;
+  /**
+   * 首个切分方向（'vertical' = 左右分栏，'horizontal' = 上下分栏）。
+   *
+   * 默认按可用区域的长宽比自适应。显式指定后，首轮切分固定沿该轴二分，
+   * 后续轮次仍按各自区域的长宽比自适应。
+   *
+   * 用途（Issue IL043R）：教师端与学生端屏幕比例可能不同，
+   * 长宽比跨过 1:1 时自适应方向会翻转，导致两边排布不一致；
+   * 教师把实际生效的首切方向广播出来，学生端据此复现同一套排布。
+   */
+  firstSplit?: 'vertical' | 'horizontal';
 }
 
 /** 单个元素在平铺后的最终几何 */
@@ -132,7 +153,13 @@ function clampRect(rect: TilingRect): TilingRect {
  * @param count     需要的格子数
  * @param _depth    兼容旧接口签名，内部按几何长宽比动态自适应
  */
-export function splitArea(area: TilingRect, count: number, _depth = 0, stackDirection?: StackDirection): TilingRect[] {
+export function splitArea(
+  area: TilingRect,
+  count: number,
+  _depth = 0,
+  stackDirection?: StackDirection,
+  firstSplit?: 'vertical' | 'horizontal',
+): TilingRect[] {
   if (count <= 0) return [];
   if (count === 1) return [clampRect(area)];
 
@@ -177,6 +204,8 @@ export function splitArea(area: TilingRect, count: number, _depth = 0, stackDire
       } else if (stackDirection === 'left-full' || stackDirection === 'right-full') {
         splitVertically = true; // 垂直切分线，实现左右分割
       }
+    } else if (tiles.length === 0 && firstSplit) {
+      splitVertically = firstSplit === 'vertical';
     }
 
     if (splitVertically) {
@@ -285,7 +314,7 @@ export function computeTiling(
   });
   if (area.width <= 0 || area.height <= 0) return [];
 
-  const tiles = splitArea(area, elements.length, 0, options.stackDirection);
+  const tiles = splitArea(area, elements.length, 0, options.stackDirection, options.firstSplit);
   const inset = Math.max(0, gap) / 2;
 
   return elements.map((element, index) => {
@@ -303,6 +332,32 @@ export function computeTiling(
     const fitted = placeInTile(inner, element.width, element.height, fillMode, maxScale);
     return { id: element.id, x: fitted.x, y: fitted.y, width: fitted.width, height: fitted.height };
   });
+}
+
+/**
+ * 计算容器在给定选项下**实际生效的首个切分方向**。
+ *
+ * 'vertical' = 左右分栏（竖直切分线），'horizontal' = 上下分栏（水平切分线）。
+ *
+ * 规则与 `splitArea` 的首轮切分保持一致：
+ *  - 指定了单边通栏偏好时，按偏好方向切分；
+ *  - 否则按**可用区域**（扣掉 padding 后）的长宽比自适应。
+ *
+ * 教师端把这个值广播给学生端，学生端即可在自己的屏幕上复现同一套排布，
+ * 而不会因为两边屏幕比例不同而在长宽比跨过 1:1 时翻转切分方向。
+ */
+export function resolveFirstSplit(container: TilingArea, options: TilingOptions = {}): 'vertical' | 'horizontal' {
+  if (options.stackDirection === 'bottom-full' || options.stackDirection === 'top-full') return 'horizontal';
+  if (options.stackDirection === 'left-full' || options.stackDirection === 'right-full') return 'vertical';
+  if (options.firstSplit) return options.firstSplit;
+  const padding = options.padding ?? DEFAULT_TILING_PADDING;
+  const area = clampRect({
+    x: padding,
+    y: padding,
+    width: container.width - padding * 2,
+    height: container.height - padding * 2,
+  });
+  return area.width >= area.height ? 'vertical' : 'horizontal';
 }
 
 /**

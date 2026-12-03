@@ -10,6 +10,7 @@ import {
   computeTiling,
   splitArea,
   fitIntoTile,
+  resolveFirstSplit,
   toTileCandidate,
   toTiledGeometry,
   isTileableType,
@@ -459,7 +460,6 @@ describe('toTileCandidate / toTiledGeometry', () => {
 
 describe('平铺模式下组件移走/删除后的空间重新填满（Auto-tiling Refill on Removal）', () => {
   const CONTAINER = { width: 1600, height: 900 };
-
   it('3 个组件移走其中任意 1 个后，剩余 2 个组件自动二分铺满整个容器（无空洞）', () => {
     const candidates: TileCandidate[] = [
       { id: 'el-1', x: 0, y: 0, width: 800, height: 900 },
@@ -543,5 +543,54 @@ describe('平铺模式下组件移走/删除后的空间重新填满（Auto-tili
     expect(tiled[2].y).toBe(454);
     expect(tiled[2].width).toBeCloseTo(784);
     expect(tiled[2].height).toBeCloseTo(434);
+  });
+});
+
+/**
+ * 首个切分方向（Issue IL043R）。
+ *
+ * 教师端与学生端屏幕比例不同时，长宽比自适应会在跨过 1:1 时翻转切分方向，
+ * 两边排布就不一致了。把教师实际生效的方向广播出来，学生端据此复现同一套排布。
+ */
+describe('firstSplit（首个切分方向）', () => {
+  it('默认按可用区长宽比自适应', () => {
+    // 宽 > 高 → 左右分栏
+    expect(resolveFirstSplit({ width: 1600, height: 900 })).toBe('vertical');
+    // 高 > 宽 → 上下分栏
+    expect(resolveFirstSplit({ width: 900, height: 1600 })).toBe('horizontal');
+  });
+
+  it('单边通栏偏好优先于长宽比', () => {
+    expect(resolveFirstSplit({ width: 1600, height: 900 }, { stackDirection: 'bottom-full' })).toBe('horizontal');
+    expect(resolveFirstSplit({ width: 900, height: 1600 }, { stackDirection: 'left-full' })).toBe('vertical');
+  });
+
+  it('显式 firstSplit 覆盖长宽比自适应', () => {
+    expect(resolveFirstSplit({ width: 1600, height: 900 }, { firstSplit: 'horizontal' })).toBe('horizontal');
+    expect(resolveFirstSplit({ width: 900, height: 1600 }, { firstSplit: 'vertical' })).toBe('vertical');
+  });
+
+  it('computeTiling 尊重 firstSplit：宽容器也能上下分栏', () => {
+    const results = computeTiling(
+      makeCandidates(2),
+      { width: 1600, height: 900 },
+      {
+        firstSplit: 'horizontal',
+        padding: 0,
+        gap: 0,
+      },
+    );
+    // 上下分栏：第一个在上、第二个在下
+    expect(results[0].y).toBe(0);
+    expect(results[1].y).toBeGreaterThan(0);
+    expect(results[0].height).toBeCloseTo(450);
+  });
+
+  it('不传 firstSplit 时行为与原来一致（自适应）', () => {
+    const results = computeTiling(makeCandidates(2), { width: 1600, height: 900 }, { padding: 0, gap: 0 });
+    // 宽容器默认左右分栏
+    expect(results[0].x).toBe(0);
+    expect(results[1].x).toBeGreaterThan(0);
+    expect(results[0].width).toBeCloseTo(800);
   });
 });

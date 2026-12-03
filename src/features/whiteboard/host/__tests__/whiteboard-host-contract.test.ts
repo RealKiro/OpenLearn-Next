@@ -129,6 +129,15 @@ describe('宿主适配器的语义契约', () => {
     expect(props).not.toHaveProperty('readOnly');
   });
 
+  it('教师课堂固定广播平铺状态（Issue IL043R）', () => {
+    const props = buildTeacher();
+
+    // 平铺结果是以教师画布绝对像素写进元素数据的，学生端照搬必然错位；
+    // 教师端必须广播「平铺状态」，学生端用自己的画布尺寸重算。
+    expect(props.broadcastTiling).toBe(true);
+    expect(props.followRemoteTiling).toBeUndefined();
+  });
+
   it('教师课堂的铺满白板广播开关随专注锁定入参透传', () => {
     expect(buildTeacher({ broadcastFillToStudents: false }).broadcastFillToStudents).toBe(false);
     expect(buildTeacher({ broadcastFillToStudents: true }).broadcastFillToStudents).toBe(true);
@@ -141,6 +150,8 @@ describe('宿主适配器的语义契约', () => {
 
     expect(props.userRole).toBe('student');
     expect(props.followRemoteFullscreen).toBe(true);
+    // 跟随教师平铺：在自己的屏幕上实现平铺效果（Issue IL043R）
+    expect(props.followRemoteTiling).toBe(true);
     expect(props.readOnly).toBe(true);
     expect(props.studentId).toBe('s1');
     expect(props.studentName).toBe('Alice');
@@ -205,6 +216,18 @@ describe('契约校验能抓住漏传与语义漂移', () => {
     expect(
       findWhiteboardHostContractViolations('student-classroom', { ...buildStudent(), followRemoteFullscreen: false }),
     ).toContain('followRemoteFullscreen must be true');
+  });
+
+  it('教师端不广播平铺状态会被报告', () => {
+    expect(
+      findWhiteboardHostContractViolations('teacher-classroom', { ...buildTeacher(), broadcastTiling: false }),
+    ).toContain('broadcastTiling must be true');
+  });
+
+  it('学生端不跟随教师平铺会被报告', () => {
+    expect(
+      findWhiteboardHostContractViolations('student-classroom', { ...buildStudent(), followRemoteTiling: false }),
+    ).toContain('followRemoteTiling must be true');
   });
 
   it('学生端 readOnly 不是布尔会被报告', () => {

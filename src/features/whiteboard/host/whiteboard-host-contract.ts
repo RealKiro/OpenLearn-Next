@@ -32,6 +32,7 @@ export const WHITEBOARD_HOST_REQUIRED_KEYS: Record<WhiteboardHostKind, readonly 
     'isEditMode',
     'broadcastFullscreen',
     'broadcastFillToStudents',
+    'broadcastTiling',
     'fullscreenBroadcastClassId',
     'onFullscreenSync',
     'activeSegmentId',
@@ -56,6 +57,7 @@ export const WHITEBOARD_HOST_REQUIRED_KEYS: Record<WhiteboardHostKind, readonly 
     'readOnly',
     'pagesReadOnly',
     'followRemoteFullscreen',
+    'followRemoteTiling',
     'activeSegmentId',
     'onSegmentSync',
     'onElementAdd',
@@ -106,9 +108,12 @@ export function findWhiteboardHostContractViolations(kind: WhiteboardHostKind, p
       if (props.broadcastFullscreen !== true) violations.push('broadcastFullscreen must be true');
       if (props.isEditMode !== false) violations.push('isEditMode must be false');
       if (props.followRemoteFullscreen) violations.push('teacher must not follow remote fullscreen');
+      if (props.broadcastTiling !== true) violations.push('broadcastTiling must be true');
       break;
     case 'student-classroom':
       if (props.followRemoteFullscreen !== true) violations.push('followRemoteFullscreen must be true');
+      // 平铺状态广播：教师只发状态，学生用自己的画布尺寸重算（Issue IL043R）
+      if (props.followRemoteTiling !== true) violations.push('followRemoteTiling must be true');
       if (typeof props.readOnly !== 'boolean') violations.push('readOnly must be a boolean');
       // 学生端页面清单由教师设定：允许翻页/浏览大纲，不得改页面结构
       if (props.pagesReadOnly !== true) violations.push('pagesReadOnly must be true in student classroom');
@@ -166,6 +171,7 @@ export function buildTeacherWhiteboardHostProps(input: TeacherWhiteboardHostInpu
     isEditMode: false,
     broadcastFullscreen: true,
     broadcastFillToStudents: input.broadcastFillToStudents,
+    broadcastTiling: true,
     fullscreenBroadcastClassId: input.classId ?? null,
     onFullscreenSync: input.onFullscreenSync,
     activeSegmentId: input.activeSegmentId,
@@ -214,6 +220,7 @@ export function buildStudentWhiteboardHostProps(input: StudentWhiteboardHostInpu
     readOnly: input.readOnly,
     pagesReadOnly: input.pagesReadOnly ?? true,
     followRemoteFullscreen: true,
+    followRemoteTiling: true,
     activeSegmentId: input.activeSegmentId,
     onSegmentSync: input.onSegmentSync,
     onElementAdd: input.onElementAdd,

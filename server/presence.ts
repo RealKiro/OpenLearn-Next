@@ -1,6 +1,6 @@
 import type { Server } from 'socket.io';
 import type { EventBusPort } from '../packages/core/event-bus/index.js';
-import { lessonActiveSegments, setActiveSegment } from './shared-state.js';
+import { lessonActiveSegments, setActiveSegment, setLessonTilingState, getLessonTilingState } from './shared-state.js';
 import { segmentGateService } from './services/segment-gate-service.js';
 import { randomId } from './utils/id.js';
 import { createLogger } from '../packages/core/observability/logger.js';
@@ -9,6 +9,63 @@ import { CLASS_LOCK_MESSAGE, loadInProgressSessionClass, loadLessonClassId } fro
 import { authorizeClass, authorizeClassroomRead } from './services/class-access.js';
 
 const plog = createLogger('presence');
+
+/**
+ * 白板平铺状态广播事件名。
+ *
+ * 与前端 `src/features/whiteboard/core/tiling-protocol.ts` 中的常量一一对应；
+ * 服务端不引用 `src/`（生产代码不从前端目录导入），靠事件名字符串对齐。
+ */
+const WHITEBOARD_TILING_CHANGED = 'whiteboard-tiling-changed';
+
+/** 合法的单边全域切分偏好 */
+const TILING_STACK_DIRECTIONS = ['bottom-full', 'top-full', 'left-full', 'right-full'] as const;
+
+function normalizeTilingStackDirection(value: unknown): (typeof TILING_STACK_DIRECTIONS)[number] | undefined {
+  return typeof value === 'string' && (TILING_STACK_DIRECTIONS as readonly string[]).includes(value)
+    ? (value as (typeof TILING_STACK_DIRECTIONS)[number])
+    : undefined;
+}
+
+/** 合法的首个切分方向 */
+function normalizeFirstSplit(value: unknown): 'vertical' | 'horizontal' | undefined {
+  return value === 'vertical' || value === 'horizontal' ? value : undefined;
+}
+
+/**
+ * 归一化教师端广播来的平铺布局条目（防御性裁剪，避免异常载荷污染缓存）。
+ */
+function normalizeTilingLayout(value: unknown): NonNullable<ReturnType<typeof getLessonTilingState>>['layout'] {
+  if (!Array.isArray(value)) return undefined;
+  const entries: NonNullable<ReturnType<typeof getLessonTilingState>>['layout'] = [];
+  for (const raw of value.slice(0, 200)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Record<string, unknown>;
+    if (typeof item.id !== 'string' || !item.id) continue;
+    const shape = item.shape === 'circle' ? 'circle' : 'rect';
+    const num = (v: unknown): number => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : 0;
+    };
+    const entry: {
+      id: string;
+      shape: 'rect' | 'circle';
+      x: number;
+      y: number;
+      width?: number;
+      height?: number;
+      radius?: number;
+    } = { id: item.id, shape, x: num(item.x), y: num(item.y) };
+    if (shape === 'circle') {
+      entry.radius = num(item.radius);
+    } else {
+      entry.width = num(item.width);
+      entry.height = num(item.height);
+    }
+    entries.push(entry);
+  }
+  return entries.length > 0 ? entries : undefined;
+}
 export interface PresenceDeps {
   io: Server;
   eventBus: EventBusPort;
@@ -534,6 +591,12 @@ export function setupPresence({
           activeSegmentId: activeSeg,
         });
       }
+
+      // 补发当前平铺状态：学生可能晚于教师的平铺广播进入课节
+      const tilingState = getLessonTilingState(data.lessonId);
+      if (tilingState) {
+        socket.emit(WHITEBOARD_TILING_CHANGED, { lessonId: data.lessonId, ...tilingState });
+      }
     });
 
     socket.on('leave-lesson', (data: { studentId: string }) => {
@@ -556,6 +619,12 @@ export function setupPresence({
         return socket.emit('error', { message: 'Forbidden: Not allowed to join this room' });
       }
       socket.join(roomId);
+      // 补发该课节最近一次的平铺状态（白板组件自身也会 join-room），
+      // 避免学生错过先于自己到达的平铺广播。
+      const tilingState = getLessonTilingState(roomId);
+      if (tilingState) {
+        socket.emit(WHITEBOARD_TILING_CHANGED, { lessonId: roomId, ...tilingState });
+      }
     });
 
     socket.on('whiteboard-update', (data: { roomId: string; type: string; payload: any }) => {
@@ -712,6 +781,50 @@ export function setupPresence({
         // 或从学习面板直接打开了作业，此时不在课节房间里
         if (data.classId) {
           io.to(classRoom(data.classId)).emit(WHITEBOARD_FULLSCREEN_CHANGED, payload);
+        }
+      },
+    );
+
+    socket.on(
+      'teacher-broadcast-tiling',
+      (data: {
+        classId?: string | null;
+        lessonId: string;
+        enabled?: boolean;
+        stackDirection?: string;
+        firstSplit?: string;
+        tileOrder?: string[];
+        layout?: unknown;
+      }) => {
+        // SEC-AUTH: 仅教师或管理员可广播平铺状态（与最大化广播同口径）
+        if (session && !isTeacherOrAdmin) {
+          plog.warn(`[Presence Security] Unauthorized teacher-broadcast-tiling by ${session?.userId}`);
+          return socket.emit('error', {
+            message: 'Forbidden: Only teachers or administrators can broadcast tiling state',
+          });
+        }
+        if (!data?.lessonId) return;
+
+        // 只广播**状态**：学生端拿到后用自己的画布尺寸重算同一套平铺算法，
+        // 而不是照搬教师的绝对像素（那样在尺寸不同的屏幕上必然错位）。
+        const state = {
+          enabled: data.enabled === true,
+          stackDirection: normalizeTilingStackDirection(data.stackDirection),
+          firstSplit: normalizeFirstSplit(data.firstSplit),
+          tileOrder: Array.isArray(data.tileOrder)
+            ? data.tileOrder.filter((id): id is string => typeof id === 'string').slice(0, 200)
+            : undefined,
+          layout: normalizeTilingLayout(data.layout),
+        };
+        // 缓存最近一次状态：学生可能晚于广播进入课节（或中途重连），进房时补发
+        setLessonTilingState(data.lessonId, state);
+
+        const payload = { lessonId: data.lessonId, ...state };
+        // 投递到课节房间：学生正停留在该课节的任意标签页（白板/课件/作业）
+        io.to(data.lessonId).emit(WHITEBOARD_TILING_CHANGED, payload);
+        // 再投递到班级房间：学生可能在作业工作区（已 leave-lesson）
+        if (data.classId) {
+          io.to(classRoom(data.classId)).emit(WHITEBOARD_TILING_CHANGED, payload);
         }
       },
     );

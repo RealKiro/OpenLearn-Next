@@ -23,6 +23,59 @@ export function setActiveSegment(lessonId: string, segmentId: string): void {
   }
 }
 
+// ── Whiteboard Tiling Broadcast State ───────────────────────────────────────
+/**
+ * 白板「平铺状态」广播缓存（Issue IL043R）。
+ *
+ * 教师开启/关闭平铺、拖拽切分或拖动分割条后，平铺状态通过
+ * `teacher-broadcast-tiling` 广播给学生端。学生可能**晚于**这次广播进入课节
+ * （或中途重连），因此服务端保留每个课节最近一次的平铺状态，
+ * 在学生 `enter-lesson` / `join-room` 时补发一次。
+ *
+ * 只存**状态**不存几何：学生端拿到状态后用**自己的画布尺寸**重算同一套平铺算法。
+ */
+export interface LessonTilingState {
+  /** 教师是否处于自动平铺状态 */
+  enabled: boolean;
+  /** 单边全域切分偏好 */
+  stackDirection?: 'bottom-full' | 'top-full' | 'left-full' | 'right-full';
+  /** 实际生效的首个切分方向（'vertical' = 左右分栏，'horizontal' = 上下分栏） */
+  firstSplit?: 'vertical' | 'horizontal';
+  /** 平铺顺序提示（元素 id 数组） */
+  tileOrder?: string[];
+  /**
+   * 教师端手工布局（拖拽切分 / 拖动分割条）的完整布局，已按教师画布归一化。
+   * 缺省表示标准 BSP 平铺。
+   */
+  layout?: Array<{
+    id: string;
+    shape: 'rect' | 'circle';
+    x: number;
+    y: number;
+    width?: number;
+    height?: number;
+    radius?: number;
+  }>;
+}
+
+const MAX_LESSON_TILING_STATES = 500;
+export const lessonTilingStates = new Map<string, LessonTilingState>(); // lessonId -> tiling state
+
+export function setLessonTilingState(lessonId: string, state: LessonTilingState): void {
+  if (!lessonId) return;
+  if (!lessonTilingStates.has(lessonId) && lessonTilingStates.size >= MAX_LESSON_TILING_STATES) {
+    const oldestKey = lessonTilingStates.keys().next().value;
+    if (oldestKey !== undefined) {
+      lessonTilingStates.delete(oldestKey);
+    }
+  }
+  lessonTilingStates.set(lessonId, state);
+}
+
+export function getLessonTilingState(lessonId: string): LessonTilingState | undefined {
+  return lessonTilingStates.get(lessonId);
+}
+
 // ── Classroom Active Countdowns ──────────────────────────────────────────────
 export interface ActiveCountdownState {
   totalDuration: number;
@@ -51,10 +104,11 @@ export function setActiveCountdownBounded(lessonId: string, state: ActiveCountdo
 }
 
 /**
- * 集中清理指定课节的所有内存中常驻运行时状态（分段与倒计时）。
+ * 集中清理指定课节的所有内存中常驻运行时状态（分段、倒计时与平铺广播缓存）。
  */
 export function clearLessonRuntimeState(lessonId: string): void {
   if (!lessonId) return;
   lessonActiveSegments.delete(lessonId);
   activeCountdowns.delete(lessonId);
+  lessonTilingStates.delete(lessonId);
 }

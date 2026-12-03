@@ -449,6 +449,65 @@ describe('useClassroomSocket — 教师端最大化视图同步', () => {
       expect(addToast).toHaveBeenCalledTimes(2);
     });
   });
+
+  /**
+   * 教师端广播的白板**平铺状态**（Issue IL043R）。
+   *
+   * 只传状态不传几何：学生端拿到后用自己的画布尺寸重算同一套平铺算法，
+   * 而不是照搬教师的绝对像素。状态同样必须在 App 层落库 ——
+   * 白板组件在学生切到其他标签页时会卸载。
+   */
+  describe('教师端平铺状态同步', () => {
+    beforeEach(() => {
+      whiteboardViewStore.getState().setRemoteTiling(null);
+    });
+
+    afterEach(() => {
+      whiteboardViewStore.getState().setRemoteTiling(null);
+    });
+
+    it('学生端落库平铺状态（含课节归属）', () => {
+      const options = makeOptions({ selectedLesson: 'l1' });
+      renderHook(() => useClassroomSocket(options));
+
+      trigger('whiteboard-tiling-changed', {
+        lessonId: 'l1',
+        enabled: true,
+        stackDirection: 'bottom-full',
+        firstSplit: 'horizontal',
+        tileOrder: ['e1', 'e2'],
+      });
+
+      expect(whiteboardViewStore.getState().remoteTiling).toEqual({
+        lessonId: 'l1',
+        state: {
+          enabled: true,
+          stackDirection: 'bottom-full',
+          firstSplit: 'horizontal',
+          tileOrder: ['e1', 'e2'],
+          layout: undefined,
+        },
+      });
+    });
+
+    it('其他课节的平铺广播不得落到当前白板', () => {
+      const options = makeOptions({ selectedLesson: 'l1' });
+      renderHook(() => useClassroomSocket(options));
+
+      trigger('whiteboard-tiling-changed', { lessonId: 'l2', enabled: true });
+
+      expect(whiteboardViewStore.getState().remoteTiling).toBeNull();
+    });
+
+    it('教师端不落库平铺状态', () => {
+      const options = makeOptions({ activeRole: 'teacher', activeStudentId: null, selectedLesson: 'l1' });
+      renderHook(() => useClassroomSocket(options));
+
+      trigger('whiteboard-tiling-changed', { lessonId: 'l1', enabled: true });
+
+      expect(whiteboardViewStore.getState().remoteTiling).toBeNull();
+    });
+  });
 });
 
 /**

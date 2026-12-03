@@ -3,6 +3,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { frontendEventBus } from '../../../services/event-bus';
 import {
   computeTiling,
+  resolveFirstSplit,
   toTileCandidate,
   toTiledGeometry,
   isTileableType,
@@ -19,9 +20,11 @@ import {
   type TilingSplitter,
   type DropZoneActionType,
   type StackDirection,
+  type TilingElementData,
 } from '../utils/auto-tiling';
 import { parseElementData } from '../utils/element-cache';
 import { getDefaultElementSize } from '../core/element-capabilities';
+import type { TilingBroadcastState, TilingLayoutEntry } from '../core/tiling-protocol';
 
 export interface WhiteboardElement {
   id: string;
@@ -52,6 +55,16 @@ export interface UseAutoTilingStateParams {
   pages: WhiteboardPageItem[];
   tileSplitPreferenceRef: React.MutableRefObject<StackDirection | undefined>;
   setIsSyncing: (syncing: boolean) => void;
+  /**
+   * 平铺状态变化回调（Issue IL043R）。
+   *
+   * 教师端开启/关闭平铺、重新平铺、交换、拖拽切分、拖动分割条后，
+   * 由宿主（InteractiveWhiteboard）把状态广播给学生端。
+   *
+   * 只广播**状态**不广播绝对像素：学生端拿到后用自己的画布尺寸重算同一套平铺算法，
+   * 从而在尺寸不同的屏幕上得到等价的相对布局。
+   */
+  onTilingStateChange?: (state: TilingBroadcastState) => void;
 }
 
 export interface ActiveSplitterDragState {
@@ -75,14 +88,143 @@ export function useAutoTilingState({
   pages,
   tileSplitPreferenceRef,
   setIsSyncing,
+  onTilingStateChange,
 }: UseAutoTilingStateParams) {
   const [autoTileEnabled, setAutoTileEnabled] = useState(false);
   const [activeSplitterDrag, setActiveSplitterDrag] = useState<ActiveSplitterDragState | null>(null);
   const activeSplitterDragRef = useRef<ActiveSplitterDragState | null>(null);
 
+  // getCurrentPageElements 的身份随渲染变化，不能进 effect 依赖；
+  // 需要在事件回调里读取当前页元素时统一走这个 ref。
+  const getCurrentPageElementsRef = useRef(getCurrentPageElements);
+  getCurrentPageElementsRef.current = getCurrentPageElements;
+
+  /**
+   * 当前布局是否已被「手工调整」偏离标准 BSP 平铺。
+   *
+   * 拖拽切分（insertTileInDirection）与拖动分割条会产出非 BSP 布局，
+   * 学生端无法用同一套算法重算，只能按比例映射教师的手工布局。
+   * 重新平铺（applyAutoTilingForElements）会把它重置回标准 BSP。
+   */
+  const manualLayoutRef = useRef(false);
+
+  // 平铺广播的尾随节流器（拖拽窗口 / 连续重排时合并广播）
+  const pendingTilingStateRef = useRef<TilingBroadcastState | null>(null);
+  const tilingStateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const emitTilingState = useCallback(
+    (state: TilingBroadcastState) => {
+      if (!onTilingStateChange) return;
+      // 合并广播：拖拽窗口会连续触发「重新平铺」，逐次广播会打爆 socket。
+      // 这里只保留**最后**一个状态，并在 120ms 后发出（尾随节流）。
+      pendingTilingStateRef.current = state;
+      if (tilingStateTimerRef.current !== null) return;
+      tilingStateTimerRef.current = setTimeout(() => {
+        tilingStateTimerRef.current = null;
+        const pending = pendingTilingStateRef.current;
+        pendingTilingStateRef.current = null;
+        if (pending) onTilingStateChange(pending);
+      }, 120);
+    },
+    [onTilingStateChange],
+  );
+
+  // 组件卸载时丢弃尚未发出的广播，避免向已断开的 socket 写入
+  useEffect(
+    () => () => {
+      if (tilingStateTimerRef.current !== null) {
+        clearTimeout(tilingStateTimerRef.current);
+        tilingStateTimerRef.current = null;
+      }
+      pendingTilingStateRef.current = null;
+    },
+    [],
+  );
+
+  /**
+   * 抓取当前页所有可平铺元素的**有效几何**（覆盖层优先）并按教师画布归一化，
+   * 供学生端按比例映射到自己的屏幕。
+   */
+  const buildNormalizedManualLayout = useCallback((): TilingLayoutEntry[] | undefined => {
+    const containerWidth = containerSize.width;
+    const containerHeight = containerSize.height;
+    if (containerWidth <= 0 || containerHeight <= 0) return undefined;
+    const minSide = Math.min(containerWidth, containerHeight);
+    if (minSide <= 0) return undefined;
+
+    const entries: TilingLayoutEntry[] = [];
+    for (const el of getCurrentPageElementsRef.current()) {
+      if (!isTileableType(el.type)) continue;
+      const data = parseElementData<TilingElementData | null>(el, null);
+      if (!data) continue;
+      const overlay = localGeometryRef.current.get(el.id);
+      const defaultSize = getDefaultElementSize(el.type, data);
+      if (el.type === 'circle') {
+        const x = Number(overlay?.x ?? data.x ?? 0);
+        const y = Number(overlay?.y ?? data.y ?? 0);
+        const radius = Number(overlay?.radius ?? data.radius ?? defaultSize.width / 2);
+        entries.push({
+          id: el.id,
+          shape: 'circle',
+          x: x / containerWidth,
+          y: y / containerHeight,
+          radius: radius / minSide,
+        });
+      } else {
+        const x = Number(overlay?.x ?? data.x ?? 0);
+        const y = Number(overlay?.y ?? data.y ?? 0);
+        const width = Number(overlay?.width ?? data.width ?? defaultSize.width);
+        const height = Number(overlay?.height ?? data.height ?? defaultSize.height);
+        entries.push({
+          id: el.id,
+          shape: 'rect',
+          x: x / containerWidth,
+          y: y / containerHeight,
+          width: width / containerWidth,
+          height: height / containerHeight,
+        });
+      }
+    }
+    return entries.length > 0 ? entries : undefined;
+  }, [containerSize, localGeometryRef]);
+
   useEffect(() => {
     activeSplitterDragRef.current = activeSplitterDrag;
   }, [activeSplitterDrag]);
+
+  /**
+   * 当前页可平铺元素的平铺顺序（按元素数据里的 `tileOrder` 升序）。
+   *
+   * 用于广播顺序提示：学生端优先采用**广播里的顺序**，因为它与本次状态变更同时到达，
+   * 比元素数据（可能还没同步到）更新。
+   */
+  const buildCurrentTileOrder = useCallback((): string[] => {
+    const items: { id: string; order: number | undefined; index: number }[] = [];
+    getCurrentPageElementsRef
+      .current()
+      .filter((el) => isTileableType(el.type))
+      .forEach((el, index) => {
+        const data = parseElementData<TilingElementData | null>(el, null);
+        const order = typeof data?.tileOrder === 'number' ? data.tileOrder : undefined;
+        items.push({ id: el.id, order, index });
+      });
+    items.sort((a, b) => {
+      if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
+      if (a.order !== undefined) return -1;
+      if (b.order !== undefined) return 1;
+      return a.index - b.index;
+    });
+    return items.map((item) => item.id);
+  }, []);
+
+  /**
+   * 当前容器在给定切分偏好下**实际生效的首个切分方向**（用于广播）。
+   */
+  const currentFirstSplit = useCallback(
+    (stackDirection?: StackDirection): 'vertical' | 'horizontal' =>
+      resolveFirstSplit(containerSize, { stackDirection }),
+    [containerSize],
+  );
 
   // 1. 指定列表平铺
   const applyAutoTilingForElements = useCallback(
@@ -123,6 +265,18 @@ export function useAutoTilingState({
         stackDirection: detectedStackDir,
       });
       if (results.length === 0) return;
+
+      // 标准 BSP 平铺：广播「平铺状态 + 顺序」。
+      // 学生端用自己的画布尺寸重算同一套算法（computeTiling 在 fill 模式下
+      // 只取决于「容器尺寸 + 元素个数 + 顺序 + stackDirection」），
+      // 从而在尺寸不同的屏幕上得到等价的相对布局，而不是照搬教师的绝对像素。
+      manualLayoutRef.current = false;
+      emitTilingState({
+        enabled: true,
+        stackDirection: detectedStackDir,
+        firstSplit: resolveFirstSplit(containerSize, { stackDirection: detectedStackDir }),
+        tileOrder: sortedCandidates.map((candidate) => candidate.id),
+      });
 
       let changed = false;
       setIsSyncing(true);
@@ -174,7 +328,16 @@ export function useAutoTilingState({
         setIsSyncing(false);
       }
     },
-    [onElementUpdate, containerSize, safeElements, lessonId, setLocalGeometry, tileSplitPreferenceRef, setIsSyncing],
+    [
+      onElementUpdate,
+      containerSize,
+      safeElements,
+      lessonId,
+      setLocalGeometry,
+      tileSplitPreferenceRef,
+      setIsSyncing,
+      emitTilingState,
+    ],
   );
 
   // 2. 当前视口平铺
@@ -248,8 +411,32 @@ export function useAutoTilingState({
       } finally {
         setIsSyncing(false);
       }
+
+      // 交换只改变元素与格子的对应关系，标准 BSP 平铺可以由学生端重算复现，
+      // 因此广播新顺序即可（顺序提示优先于元素数据里的旧 tileOrder）；
+      // 若当前布局已被手工调整过（非 BSP），则连同手工布局一起广播。
+      emitTilingState({
+        enabled: true,
+        stackDirection: tileSplitPreferenceRef.current,
+        firstSplit: currentFirstSplit(tileSplitPreferenceRef.current),
+        tileOrder: buildCurrentTileOrder(),
+        ...(manualLayoutRef.current ? { layout: buildNormalizedManualLayout() } : {}),
+      });
     },
-    [onElementUpdate, safeElements, getCurrentPageElements, setLocalGeometry, localGeometryRef, lessonId, setIsSyncing],
+    [
+      onElementUpdate,
+      safeElements,
+      getCurrentPageElements,
+      setLocalGeometry,
+      localGeometryRef,
+      lessonId,
+      setIsSyncing,
+      emitTilingState,
+      tileSplitPreferenceRef,
+      buildCurrentTileOrder,
+      buildNormalizedManualLayout,
+      currentFirstSplit,
+    ],
   );
 
   // 4. 还原平铺前状态
@@ -361,6 +548,17 @@ export function useAutoTilingState({
       } finally {
         setIsSyncing(false);
       }
+
+      // 定向切分产出的是**非 BSP 布局**，学生端无法用同一套算法重算，
+      // 因此连同归一化后的手工布局一起广播。
+      manualLayoutRef.current = true;
+      emitTilingState({
+        enabled: true,
+        stackDirection: tileSplitPreferenceRef.current,
+        firstSplit: currentFirstSplit(tileSplitPreferenceRef.current),
+        tileOrder: buildCurrentTileOrder(),
+        layout: buildNormalizedManualLayout(),
+      });
     },
     [
       onElementUpdate,
@@ -371,6 +569,11 @@ export function useAutoTilingState({
       localGeometryRef,
       lessonId,
       setIsSyncing,
+      emitTilingState,
+      tileSplitPreferenceRef,
+      buildCurrentTileOrder,
+      buildNormalizedManualLayout,
+      currentFirstSplit,
     ],
   );
 
@@ -378,9 +581,16 @@ export function useAutoTilingState({
   const handleToggleAutoTile = useCallback(() => {
     if (autoTileEnabled) {
       void restoreAutoTiling();
+      manualLayoutRef.current = false;
+      // 关闭平铺：学生端收到后清掉自己按比例重排的覆盖层，
+      // 回落到教师同步过来的「平铺前」几何。
+      emitTilingState({ enabled: false });
+    } else {
+      // 开启平铺：先发信号，具体顺序由随后的重新平铺补发。
+      emitTilingState({ enabled: true });
     }
     setAutoTileEnabled(!autoTileEnabled);
-  }, [autoTileEnabled, restoreAutoTiling]);
+  }, [autoTileEnabled, restoreAutoTiling, emitTilingState]);
 
   // 7. 当前所有处于平铺模式下的组件包围盒
   const currentTilingBoxes = useMemo<BoxWithId[]>(() => {
@@ -524,6 +734,17 @@ export function useAutoTilingState({
           setIsSyncing(false);
         }
       }
+
+      // 拖动分割条同样是**非 BSP 布局**：广播归一化后的手工布局，
+      // 学生端按比例映射到自己的屏幕。
+      manualLayoutRef.current = true;
+      emitTilingState({
+        enabled: true,
+        stackDirection: tileSplitPreferenceRef.current,
+        firstSplit: currentFirstSplit(tileSplitPreferenceRef.current),
+        tileOrder: buildCurrentTileOrder(),
+        layout: buildNormalizedManualLayout(),
+      });
     };
 
     window.addEventListener('pointermove', onPointerMove);
@@ -532,7 +753,20 @@ export function useAutoTilingState({
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
     };
-  }, [activeSplitterDrag, onElementUpdate, safeElements, lessonId, setLocalGeometry, localGeometryRef, setIsSyncing]);
+  }, [
+    activeSplitterDrag,
+    onElementUpdate,
+    safeElements,
+    lessonId,
+    setLocalGeometry,
+    localGeometryRef,
+    setIsSyncing,
+    emitTilingState,
+    tileSplitPreferenceRef,
+    buildCurrentTileOrder,
+    buildNormalizedManualLayout,
+    currentFirstSplit,
+  ]);
 
   return {
     autoTileEnabled,
