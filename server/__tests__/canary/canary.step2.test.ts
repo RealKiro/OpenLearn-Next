@@ -13,6 +13,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ServiceRegistry } from '../../../packages/core/di/service-registry.js';
+import { ReportExportRegistry } from '../../../packages/core/di/report-export-registry.js';
+import { DataSyncAdapterRegistry } from '../../../packages/core/di/data-sync-adapter-registry.js';
 import { assessmentGraderRegistry } from '../../../packages/core/assessment/registry-service.js';
 import { NodeEsmLoader } from '../../../packages/core/esm-loader/node-loader.js';
 import { PluginHost } from '../../../packages/core/plugin-host/index.js';
@@ -69,6 +71,8 @@ import {
   IProgressReadServiceToken,
   ILessonReportServiceToken,
   IClassroomSelfMessageServiceToken,
+  IReportExportRegistryToken,
+  IDataSyncAdapterRegistryToken,
 } from '../../../packages/core/di/interfaces.js';
 import { FileStorageExtensionRegistry } from '../../../packages/core/di/file-storage-extension-registry.js';
 import { IActivityRegistryToken } from '../../../packages/activity-ecosystem/index.js';
@@ -377,6 +381,8 @@ describe('金丝雀第 2 步：探针报告与 Token/require 扫描', () => {
       [IXueanActivityProgressServiceToken, new XueanActivityProgressService(db as never)],
       [IProgressReadServiceToken, new ProgressReadService(db as never)],
       [ILessonReportServiceToken, new LessonReportService(db as never)],
+      [IReportExportRegistryToken, new ReportExportRegistry()],
+      [IDataSyncAdapterRegistryToken, new DataSyncAdapterRegistry()],
       [
         IClassroomSelfMessageServiceToken,
         new ClassroomSelfMessageService(db as never, new ClassroomMessageService(db as never)),

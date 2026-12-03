@@ -70,4 +70,12 @@ export class InsightEngine {
   public registerInsightRule(rule: CustomInsightRule): void {
     this.customRules.push(rule);
   }
+
+  /** 按 id 撤销自定义洞察规则（插件停用时回收，Issue IKZWW7 · P1）。 */
+  public unregisterInsightRule(id: string): boolean {
+    const index = this.customRules.findIndex((rule) => rule.id === id);
+    if (index === -1) return false;
+    this.customRules.splice(index, 1);
+    return true;
+  }
 }

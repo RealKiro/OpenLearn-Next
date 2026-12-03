@@ -37,6 +37,8 @@ OpenLearn V2 提供了双层扩展点架构：
 | 课堂阶段门禁      | `ctx.resolve(IClassroomLifecycleServiceToken)`            | `registerStageGuard(owner, guard)` / `unregisterStageGuard(owner)`                              | `ctx.resolve` 层 per-plugin 代理 → `ResourceTracker`（#327） | 服务端（**仅 inline**，守卫是函数） | §0.3.7                                             |
 | 课堂互动提供者    | `ctx.resolve(IInteractionRuntimeServiceToken)`            | `registerActivityProvider(owner, descriptor)` / `unregisterActivityProvider(owner, id)`         | `ctx.resolve` 层 per-plugin 代理 → `ResourceTracker`（#327） | 服务端                              | §0.3.8                                             |
 | AI 上下文提供者   | `ctx.services.ai`                                         | `registerAIContextProvider(id, fn)` / `unregisterAIContextProvider(id)`                         | `ResourceTracker`                                            | 服务端（**仅 inline**，fn 是函数）  | §0.3.9                                             |
+| 报表导出格式      | `ctx.resolve(IReportExportRegistryToken)`                 | `register(owner, format)` / `unregister(id, owner?)`                                            | 插件自行 `unregister`（owner 约束），停用不自动清            | 服务端（**纯数据**，跨隔离模式）    | §0.3.10                                            |
+| 外部数据同步      | `ctx.resolve(IDataSyncAdapterRegistryToken)`              | `register(owner, adapter)` / `unregister(id, owner?)`                                           | 同上                                                         | 服务端（**纯数据**，跨隔离模式）    | §0.3.11                                            |
 
 > 🔑 **一条判据**：经 `ctx.services.*` 拿到的注册表是宿主包装过的，注册项自动进 `ResourceTracker`；
 > 经 `ctx.resolve(token)` 拿到的是**裸注册表**，需要额外兜底。三条兜底路径都已落地：
@@ -239,6 +241,42 @@ ctx.services.ai.registerAIContextProvider?.('ext-quiz:progress', (lessonId) => {
 - **回收**：`ResourceTracker` 自动 `unregisterAIContextProvider(id)`。
 - **错用**：把大段内容塞进返回值 —— 它会进每一次 AI 请求的上下文，token 成本按对话次数放大。
 
+#### 0.3.10 报表导出格式（Issue IKZWW7 · P1）
+
+```ts
+const exports = await ctx.resolve(IReportExportRegistryToken);
+exports.register('ext-grade', {
+  id: 'ext-grade:edu-csv',
+  labelZh: '教务 CSV',
+  labelEn: 'Edu CSV',
+  mime: 'text/csv',
+  extension: 'csv',
+  commandType: 'ext-grade.export_csv', // 必须自己注册该命令的 handler
+});
+```
+
+- **回收**：注册项带 `owner`；`unregister(id, owner)` 只允许撤销自己的格式，停用时不会自动清（纯元数据，宿主持有）。
+- **错用 1**：`id` 不带 `<pluginId>:` 前缀 → 直接抛错（避免不同插件的导出项撞键）。
+- **错用 2**：只注册格式不注册命令 handler → 用户点导出时只会拿到「命令未注册」。
+- **边界**：宿主只负责列格式与派发命令，文件内容完全由插件生成（命令返回 `{ filename, content, mime? }`）。
+
+#### 0.3.11 外部数据同步适配器（Issue IKZWW7 · P1）
+
+```ts
+const sync = await ctx.resolve(IDataSyncAdapterRegistryToken);
+sync.register('ext-sync', {
+  id: 'ext-sync:timetable',
+  kind: 'timetable', // roster | timetable | grade
+  labelZh: '教务课表',
+  labelEn: 'Timetable',
+  commandType: 'ext-sync.pull_timetable',
+});
+```
+
+- **回收**：同 0.3.10，按 `owner` 撤销；`list(kind)` 可按种类筛选。
+- **错用**：`kind` 传未知值 → 抛错（可选项只有 `roster` / `timetable` / `grade`），避免前端筛不到。
+- **边界**：适配器只声明「我能同步什么」，拉取、对账、写库仍由插件自己的命令实现。
+
 ---
 
 ## 1. `ContributionRegistry` 声明式贡献点
@@ -256,9 +294,30 @@ ctx.services.ai.registerAIContextProvider?.('ext-quiz:progress', (lessonId) => {
 | `student.lesson.tool`      | 学生端课中互动小工具                       | `id`, `label`, `icon`                                  |
 | `anchor:*`                 | 宿主原生按钮/元素前后（锚点槽位，v0.2.6+） | `id`, `label`, `icon`, `placement`（`before`/`after`） |
 
-> **注意**：上表仅列举最早一批核心槽位，**并非全集**。截至当前版本，`ContributionConfig` 联合类型已定义 **109 种**贡献配置（对应 manifest `contributes` 的 108 个键），而前端 `ExtensionSlot` 联合类型有 **120 个**成员 —— 两套数量口径不同，不可混用。完整清单与配置字段以 [UI 扩展槽位全目录](../reference/plugin-ui-extension-slots.md) 为权威。
+> **注意**：上表仅列举最早一批核心槽位，**并非全集**。manifest `contributes` 现有 **198** 个键：**186** 个与前端 `ExtensionSlot` 联合类型同名且一一对应（Issue IKZWW7 已把此前漏登记的 31 个补齐，并新增 `gradebook.*` / `notification.item` / `assignment.list.*` 5 个业务闭环槽位），另有 12 个非槽位声明键（`locales` / `timeline.segments` / `palette.items` / `teacher.cockpit.widget` / `workspace.view` / `assessment.question_type` / `learning.surface` / `mode.pack` / `ai.persona.provider` / `schedules` / `automations` / `ai_tools`）。完整清单与配置字段以 [UI 扩展槽位全目录](../reference/plugin-ui-extension-slots.md) 为权威，分组明细见 `docs/agent/contracts/contributes-groups.json`。
 
 > 锚点槽位是开放命名空间，具体锚点 id 由宿主定义并公布，见 [`anchor-slots.md`](./anchor-slots.md)。
+
+### 1.1 槽位目录 API 与 props 契约（Issue IKZWW7 · P0-3）
+
+`GET /api/system/extension-points`（管理员）在原有健康字段之外返回 `catalog`：
+
+| 字段              | 说明                                                                                       |
+| :---------------- | :----------------------------------------------------------------------------------------- |
+| `total`           | 槽位总数（与 `ExtensionSlot` 联合类型一致）                                                |
+| `withPropsSchema` | 有 props 字段契约的槽位数                                                                  |
+| `domains`         | 槽位域列表（id 第一段，如 `classroom` / `gradebook`）                                      |
+| `declarativeKeys` | 非槽位的声明式 `contributes` 键（`palette.items` 等，**不能**按槽位注册）                  |
+| `slots[]`         | `{ id, domain, manifestDeclarable, since?, deprecated?, removedIn?, replacement?, props }` |
+
+`props` 形如 `{ propsType, extends?, fields: [{ name, type, optional, description? }] }`，
+由 `node scripts/generate-slot-contracts.mjs` 从 `src/plugin-host/types.ts` 的 `*SlotProps`
+接口生成（生成物：`packages/core/extension-registry/slot-contracts.generated.ts`）；
+没有 props 契约的槽位为 `null`。
+
+约定：给新槽位的 props 接口写 JSDoc `Props passed to <slot> extensions` —— 脚本靠这行注释完成
+「槽位 ↔ 接口」配对。改动 `types.ts` 后必须重新生成，`audit-tools/run.sh` 会以 `--check` 校验
+生成物是否最新。
 
 ### API 使用示例
 

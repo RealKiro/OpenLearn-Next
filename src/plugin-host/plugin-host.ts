@@ -264,6 +264,9 @@ export function registerManifestContributions(
     for (const [slotName, entries] of Object.entries(contributes)) {
       if (!Array.isArray(entries)) continue;
       if (slotName === 'assessment.question_type') continue;
+      // 声明式服务端扩展（schedules / automations / ai_tools）由宿主激活期接管，
+      // 不是 UI 槽位 —— 进通用循环会注册出三个永远不渲染的「幽灵槽位」。
+      if (slotName === 'schedules' || slotName === 'automations' || slotName === 'ai_tools') continue;
       // classroom.tool 与 legacy manifest.classroomTools 二选一，避免双注册
       if (slotName === 'classroom.tool' && manifest.classroomTools) continue;
       for (const rawEntry of entries) {

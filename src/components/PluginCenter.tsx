@@ -26,8 +26,13 @@ import { PluginDataPanel } from './plugin-center/sub-views/PluginDataPanel';
 import { PluginUninstallDialog } from './PluginUninstallDialog';
 import { PluginSnapshotRollbackModal } from './PluginSnapshotRollbackModal';
 import { excludeSystemPlugins } from './plugin-center/utils/pluginCenterUtils';
+import { ExtensionPointRenderer } from '../plugin-host/extension-point-renderer';
+import { usePluginHostStore } from '../plugin-host/plugin-host-store';
 import { sanitizeHref } from '../../packages/core/security/url-safety.js';
 export type { PluginType, PluginCenterProps } from './plugin-center/types';
+
+/** 稳定的空数组：避免 zustand 选择器每次都返回新引用触发无限重渲染。 */
+const EMPTY_TABS: ReadonlyArray<{ id: string; label: string }> = [];
 
 export function PluginCenter({
   plugins,
@@ -64,6 +69,12 @@ export function PluginCenter({
   // 系统插件由宿主随启动预加载，既不能让用户停用/卸载，也不属于「已安装扩展」。
   // 在入口统一过滤，发现 / 社区 / 开发者三个子视图都不再出现系统插件。
   const visiblePlugins = useMemo(() => excludeSystemPlugins(plugins), [plugins]);
+
+  // 插件贡献的自定义 tab（`plugin.center.tab`）—— 内建 tab 仍走硬编码分支，
+  // 贡献 tab 只做入口与内容分发，不参与「发现/社区」的数据逻辑。
+  const pluginCenterTabs = usePluginHostStore(
+    (s) => (s.extensionPoints.get('plugin.center.tab') ?? EMPTY_TABS) as ReadonlyArray<{ id: string; label: string }>,
+  );
 
   // 卸载确认（Issue #141）：触发卸载前先弹出数据策略选择对话框
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string; manifestId: string } | null>(null);
@@ -408,6 +419,20 @@ export function PluginCenter({
                 >
                   <Database size={14} /> {lang === 'zh' ? '插件数据' : 'Data'}
                 </button>
+                {pluginCenterTabs.map((tab) => (
+                  <button
+                    key={tab.id}
+                    data-testid={`plugin-center-tab-${tab.id}`}
+                    onClick={() => setStoreTab(tab.id)}
+                    className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors flex items-center gap-1 cursor-pointer ${
+                      storeTab === tab.id
+                        ? 'bg-white shadow text-indigo-600 font-bold'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    <Puzzle size={14} /> {tab.label}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -500,7 +525,7 @@ export function PluginCenter({
               onPurge={(item) => void handlePurgeOrphanData?.(item)}
               onDownloadArchive={handleDownloadOrphanArchive}
             />
-          ) : (
+          ) : storeTab === 'dev' ? (
             <PluginDevPanel
               lang={lang}
               pluginCode={pluginCode}
@@ -521,6 +546,15 @@ export function PluginCenter({
               hasLegacyPlugins={hasLegacyPlugins}
               dismissMigration={dismissMigration}
               MigrationPromptBanner={MigrationPromptBanner}
+            />
+          ) : (
+            // 插件贡献的自定义 tab：只渲染当前激活的那一个（其余排除），
+            // 避免所有贡献 tab 的内容同时挂在页面上。
+            <ExtensionPointRenderer
+              slot="plugin.center.tab"
+              lang={lang}
+              slotProps={{ activeTab: storeTab, lang }}
+              excludeExtensionIds={pluginCenterTabs.filter((tab) => tab.id !== storeTab).map((tab) => tab.id)}
             />
           )}
         </div>

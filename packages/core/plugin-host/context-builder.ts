@@ -20,6 +20,7 @@ import { PLUGIN_SHARED_MODULES } from './types.js';
 import type { ContributionRegistry } from './contribution-registry.js';
 import { ConfigService } from './config-service.js';
 import { PluginHttpRouter } from './http-router.js';
+import { applyDeclarativeExtensions } from './declarative-runtime.js';
 import type { Token } from '../di/token.js';
 import type { ResourceTracker } from './resource-tracker.js';
 import type { ServiceRegistry } from '../di/service-registry.js';
@@ -1522,6 +1523,20 @@ export async function buildContext(
   // =============================================================================
 
   Object.freeze(services);
+
+  // 声明式服务端扩展（Issue IKZWW7 · P1）：schedules / automations / ai_tools。
+  // 全部经上面的包装层注册，停用时由 ResourceTracker 统一回收。
+  await applyDeclarativeExtensions({
+    pluginId,
+    manifest,
+    commandBus: services.commandBus,
+    eventBus: services.eventBus,
+    actionRegistry: services.actionRegistry,
+    processManager: services.processManager,
+    log: {
+      warn: (message) => console.warn(`[PluginHost] plugin "${manifest?.id ?? pluginId}" ${message}`),
+    },
+  });
 
   // 5. 构建插件自建表 API（v5.1）
   const tablePrefix = pluginTablePrefix(pluginId, manifest?.id);

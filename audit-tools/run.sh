@@ -212,4 +212,7 @@ if [ "${TOTAL_DRIFT}" -gt 0 ]; then
   exit 1
 fi
 
+# 槽位 props 契约生成物（Issue IKZWW7 · P0-3）：types.ts 改了但没重新生成会在这里失败。
+node scripts/generate-slot-contracts.mjs --check
+
 echo "✅ No architecture drift detected."

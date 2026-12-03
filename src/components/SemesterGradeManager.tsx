@@ -17,6 +17,9 @@ import {
   AwardIcon,
 } from 'lucide-react';
 import { AccessibleTableRegion } from './AccessibleTableRegion';
+import { ExtensionPointRenderer } from '../plugin-host/extension-point-renderer';
+import { usePluginHostStore } from '../plugin-host/plugin-host-store';
+import type { SemesterGradeRowView } from '../plugin-host/types';
 
 interface Student {
   id: string;
@@ -369,6 +372,21 @@ export function SemesterGradeManager({ classId, className, students, lang }: Sem
     Number(weightInputs.assignment) +
     Number(weightInputs.exam);
 
+  // 「追加列」只在确有插件贡献时出列，否则会给所有学校的成绩单留一列空白。
+  const hasColumnAddon = usePluginHostStore((s) => (s.extensionPoints.get('gradebook.column.addon')?.length ?? 0) > 0);
+
+  const toGradebookRow = (report: StudentGradeReport): SemesterGradeRowView => ({
+    studentId: report.studentId,
+    studentName: report.studentName,
+    studentNumber: report.studentNumber,
+    attendanceScore: report.attendanceScore,
+    progressScore: report.progressScore,
+    assignmentScore: report.assignmentScore,
+    examScore: report.examScore,
+    totalScore: report.totalScore,
+    gradeLevel: report.gradeLevel,
+  });
+
   return (
     <div className="flex-1 flex flex-col font-sans p-4 bg-white">
       {/* Top Header Controls */}
@@ -402,6 +420,23 @@ export function SemesterGradeManager({ classId, className, students, lang }: Sem
             <option value="2025年秋季学期">2025年秋季学期</option>
             <option value="2025年春季学期">2025年春季学期</option>
           </select>
+          <ExtensionPointRenderer
+            slot="gradebook.toolbar.action"
+            lang={lang}
+            slotProps={{
+              classId,
+              className,
+              semesterName,
+              weights: {
+                attendance: weights.attendance_weight,
+                progress: weights.progress_weight,
+                assignment: weights.assignment_weight,
+                exam: weights.exam_weight,
+              },
+              refresh: fetchGradesAndWeights,
+              lang,
+            }}
+          />
         </div>
       </div>
 
@@ -561,6 +596,11 @@ export function SemesterGradeManager({ classId, className, students, lang }: Sem
                       <th scope="col" className="p-3 text-center w-[100px]">
                         {lang === 'zh' ? 'AI 评价' : 'AI Bot'}
                       </th>
+                      {hasColumnAddon && (
+                        <th scope="col" className="p-3 text-center w-[120px]">
+                          {lang === 'zh' ? '扩展列' : 'Extension'}
+                        </th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -661,11 +701,20 @@ export function SemesterGradeManager({ classId, className, students, lang }: Sem
                             <span>{lang === 'zh' ? '一键生成评语' : 'AI Gen'}</span>
                           </button>
                         </td>
+                        {hasColumnAddon && (
+                          <td data-label={lang === 'zh' ? '扩展列' : 'Extension'} className="p-3 text-center">
+                            <ExtensionPointRenderer
+                              slot="gradebook.column.addon"
+                              lang={lang}
+                              slotProps={{ classId, semesterName, row: toGradebookRow(report), lang }}
+                            />
+                          </td>
+                        )}
                       </tr>
                     ))}
                     {gradeReports.length === 0 && (
                       <tr>
-                        <td colSpan={10} className="p-8 text-center text-xs text-slate-400">
+                        <td colSpan={hasColumnAddon ? 11 : 10} className="p-8 text-center text-xs text-slate-400">
                           {lang === 'zh' ? '当前班级内暂无学生数据' : 'No student reports available'}
                         </td>
                       </tr>

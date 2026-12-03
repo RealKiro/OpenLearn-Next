@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
 import {
   X,
   Upload,
@@ -215,9 +216,16 @@ export function CoursewareHubPanel({ onClose, lang }: Props) {
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
-            <X size={18} className="text-gray-400" />
-          </button>
+          <div className="flex items-center gap-2">
+            <ExtensionPointRenderer
+              slot="courseware.hub.toolbar"
+              lang={lang as 'zh' | 'en'}
+              slotProps={{ refresh: fetchList, lang }}
+            />
+            <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+              <X size={18} className="text-gray-400" />
+            </button>
+          </div>
         </div>
 
         {detailId ? (
@@ -482,6 +490,21 @@ export function CoursewareHubPanel({ onClose, lang }: Props) {
                           >
                             <Trash2 size={15} className="text-red-400" />
                           </button>
+                          <ExtensionPointRenderer
+                            slot="courseware.card.action"
+                            lang={lang as 'zh' | 'en'}
+                            slotProps={{
+                              courseware: {
+                                id: item.id,
+                                title: item.title,
+                                status: item.status,
+                                version: item.version,
+                                description: item.description,
+                              },
+                              refresh: fetchList,
+                              lang,
+                            }}
+                          />
                         </div>
                       </div>
                     </div>

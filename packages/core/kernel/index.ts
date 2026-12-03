@@ -71,10 +71,14 @@ import {
   IProgressReadServiceToken,
   ILessonReportServiceToken,
   IClassroomSelfMessageServiceToken,
+  IReportExportRegistryToken,
+  IDataSyncAdapterRegistryToken,
 } from '../di/interfaces.js';
 import { StorageService } from '../di/storage-service.js';
 import { AIService } from '../di/ai-service.js';
 import { SemesterGradeService } from '../di/semester-grade-service.js';
+import { ReportExportRegistry } from '../di/report-export-registry.js';
+import { DataSyncAdapterRegistry } from '../di/data-sync-adapter-registry.js';
 import { ClassRosterService } from '../di/roster-service.js';
 import { AssessmentReadService } from '../di/assessment-read-service.js';
 import { LessonOutlineService } from '../di/lesson-outline-service.js';
@@ -329,6 +333,11 @@ export class Kernel {
       IClassroomSelfMessageServiceToken,
       new ClassroomSelfMessageService(flowDb, classroomMessageService),
     );
+
+    // P1（Issue IKZWW7）：报表导出格式与外部数据同步适配器。两者都是纯元数据注册表，
+    // 插件通过 ctx.resolve 拿 token；注册项带 owner，停用时可精确回收。
+    this.serviceRegistry.register(IReportExportRegistryToken, new ReportExportRegistry());
+    this.serviceRegistry.register(IDataSyncAdapterRegistryToken, new DataSyncAdapterRegistry());
 
     // Issue #366：受管名册读取（插件禁止直查 classes / students / class_students 的替代通道）
     this.serviceRegistry.register(IClassRosterServiceToken, new ClassRosterService(this.db));

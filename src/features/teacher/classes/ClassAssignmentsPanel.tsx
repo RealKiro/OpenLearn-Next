@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { ClassType, StudentType, Lesson } from '../../../types/app';
 import { AccessibleTableRegion } from '../../../components/AccessibleTableRegion';
+import { ExtensionPointRenderer } from '../../../plugin-host/extension-point-renderer';
 
 export interface ClassAssignmentsPanelProps {
   cls: ClassType;
@@ -178,6 +179,16 @@ export function ClassAssignmentsPanel(props: ClassAssignmentsPanelProps) {
             {isGeneratingAssignment === cls.id ? <Loader2 size={10} className="animate-spin" /> : <Wand2 size={10} />}{' '}
             Generate AI Quiz
           </button>
+          <ExtensionPointRenderer
+            slot="assignment.list.toolbar.action"
+            lang={lang}
+            slotProps={{
+              classId: cls.id,
+              className: cls.name,
+              refresh: () => fetchClassDashboard(cls.id),
+              lang,
+            }}
+          />
         </div>
       </div>
 
@@ -317,6 +328,26 @@ export function ClassAssignmentsPanel(props: ClassAssignmentsPanelProps) {
                         >
                           <Send size={8} /> {lang === 'zh' ? '模拟' : 'Simulate'}
                         </button>
+                        <ExtensionPointRenderer
+                          slot="assignment.card.action"
+                          lang={lang}
+                          slotProps={{
+                            classId: cls.id,
+                            assignment: {
+                              assignmentId: ast.id,
+                              title: ast.title,
+                              description: ast.description || ast.content,
+                              status: ast.status,
+                              statusLabel: ast.statusLabel,
+                              avgScore: ast.avgScore,
+                              pendingGradingCount: ast.pendingGradingCount,
+                              gradedCount: ast.gradedCount,
+                              dueDateTimestamp: ast.dueDateTimestamp,
+                            },
+                            refresh: () => fetchClassDashboard(cls.id),
+                            lang,
+                          }}
+                        />
                       </div>
                     </div>
                   ));

@@ -339,6 +339,44 @@
 
 ---
 
+### 2.4.1 声明式服务端扩展：`schedules` / `automations` / `ai_tools`（Issue IKZWW7 · P1）
+
+这三个键与 UI 槽位不同：它们是**纯数据**，由宿主在插件激活期接管，按 `commandType` 派发命令，
+因此 inline / worker / process 三种隔离模式行为一致，插件不需要在 `activate` 里手写
+`subscribe` / `registerInterval` / `actionRegistry.register`。停用时由 `ResourceTracker` 自动回收。
+
+```json
+{
+  "contributes": {
+    "schedules": [
+      { "id": "daily-sync", "commandType": "ext-demo.sync", "intervalMs": 3600000, "payload": { "scope": "all" } }
+    ],
+    "automations": [
+      { "id": "on-submit", "on": "assignment.submitted", "if": { "classId": "c1" }, "run": "ext-demo.notify" }
+    ],
+    "ai_tools": [
+      {
+        "id": "sync",
+        "commandType": "ext-demo.sync",
+        "description": "同步外部名单",
+        "inputSchema": { "type": "object" }
+      }
+    ]
+  }
+}
+```
+
+| 键            | 字段                                                       | 说明                                                                                                                 |
+| ------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `schedules`   | `id` / `commandType` / `intervalMs` / `cron?` / `payload?` | 周期任务；`intervalMs` 范围 1s ~ 24h。**`cron` 目前只做 schema 占位，激活时会告警并跳过**。                          |
+| `automations` | `id` / `on` / `if?` / `run` / `payload?`                   | 事件触发；`if` 对事件 `payload` 做浅匹配（同名键全等）。订阅进度类事件仍受 `subscribes` + `progress:read` 闸门约束。 |
+| `ai_tools`    | `id` / `commandType` / `description` / `inputSchema?`      | 把命令暴露给 AI Agent；描述符带 `agent:tool` 能力门禁，`id` 会被命名空间化为 `<manifest.id>:<id>`。                  |
+
+> 边界：派发出去的仍是普通命令，必须由插件自己 `registerHandler` 注册对应 `commandType`
+> （或在 manifest 的 `actions` 中声明）；否则 tick 到达时只会拿到「命令未注册」并在宿主日志告警。
+
+---
+
 ### 2.5 配置项声明 (`configuration`)
 
 通过 `properties` 字段声明插件的可配参数，支持类型校验与默认值设定。平台会自动生成配置编辑界面，并允许插件通过 `ctx.config.get(key)` 访问：

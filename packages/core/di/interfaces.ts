@@ -35,6 +35,11 @@ import type { PlatformEvent, EventSubscriber } from '../event-bus/index.js';
 import type { ActionDescriptor } from '../registry/index.js';
 import type { ProcessHandler } from '../process-manager/index.js';
 import type { GradeWriteResult } from '../db/assignment-grade-writer.js';
+import type {
+  CustomIndicatorDefinition,
+  CustomInsightRule,
+  CustomMetricDefinition,
+} from '../analytics-engine/types.js';
 
 export type { CommandHandler, CommandMetadata } from '../command-bus/index.js';
 export type { EventSubscriber } from '../event-bus/index.js';
@@ -1178,11 +1183,80 @@ export const ITeachingCollaborationServiceToken = new Token<ITeachingCollaborati
 );
 
 /**
+ * 学习分析引擎的插件可见契约（Issue IKZWW7 · P1）。
+ *
+ * 此前 `getAnalyticsEngine(): Promise<unknown>` —— 能力实现完整，但插件侧拿不到
+ * 任何类型，只能自行断言。注册项按「指标名 / 指标项名 / 洞察规则 id」回收，
+ * 插件停用时宿主调用对应的 `unregister*`。
+ */
+export interface IAnalyticsEngine {
+  registerMetric(definition: CustomMetricDefinition): void;
+  registerIndicator(definition: CustomIndicatorDefinition): void;
+  registerInsight(rule: CustomInsightRule): void;
+  registerCollector(collectorId: string, collectorInstance: unknown): void;
+  /** 返回是否真的撤销了一条（幂等，可重复调用）。 */
+  unregisterMetric(name: string): boolean;
+  unregisterIndicator(name: string): boolean;
+  unregisterInsight(id: string): boolean;
+  unregisterCollector(collectorId: string): boolean;
+}
+
+/**
  * Interface for LearningAnalyticsService.
  */
 export interface ILearningAnalyticsService {
-  getAnalyticsEngine(): Promise<unknown>;
+  getAnalyticsEngine(): Promise<IAnalyticsEngine>;
 }
+
+// ── 报表导出与外部数据同步（Issue IKZWW7 · P1）────────────────────────────
+
+/** 一种报表导出格式；实际生成文件时由宿主按 `commandType` 派发命令。 */
+export interface ReportExportFormat {
+  /** 必须带 `<pluginId>:` 命名空间 */
+  id: string;
+  labelZh: string;
+  labelEn: string;
+  mime: string;
+  extension: string;
+  /** 命令应返回 `{ filename, content, mime? }` */
+  commandType: string;
+  owner?: string;
+}
+
+export interface IReportExportRegistry {
+  register(owner: string, format: ReportExportFormat): void;
+  /** 传 `owner` 时只允许注销自己的格式（防互踢）。 */
+  unregister(id: string, owner?: string): boolean;
+  list(): ReportExportFormat[];
+}
+
+export const IReportExportRegistryToken = new Token<IReportExportRegistry>('@openlearn/core:IReportExportRegistry');
+
+/** 外部数据同步的实体种类。 */
+export type DataSyncKind = 'roster' | 'timetable' | 'grade';
+
+/** 一条外部同步能力（课表 / 花名册 / 成绩）。 */
+export interface DataSyncAdapter {
+  /** 必须带 `<pluginId>:` 命名空间 */
+  id: string;
+  kind: DataSyncKind;
+  labelZh: string;
+  labelEn: string;
+  description?: string;
+  /** 宿主按此命令拉起一次同步任务 */
+  commandType: string;
+  owner?: string;
+}
+
+export interface IDataSyncAdapterRegistry {
+  register(owner: string, adapter: DataSyncAdapter): void;
+  unregister(id: string, owner?: string): boolean;
+  list(kind?: DataSyncKind): DataSyncAdapter[];
+}
+
+export const IDataSyncAdapterRegistryToken = new Token<IDataSyncAdapterRegistry>(
+  '@openlearn/core:IDataSyncAdapterRegistry',
+);
 
 /**
  * Token for ILearningAnalyticsService.

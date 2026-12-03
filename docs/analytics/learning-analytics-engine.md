@@ -43,3 +43,21 @@ export interface HighLevelIndicators {
 
 > 同文件另有 `StudentTrajectoryPoint`（学习轨迹点）、`WhiteboardAnalyticsModel`（白板热力图模型）、`PredictionResult`（预测结果）等类型。
 > 完整定义见 `packages/core/analytics-engine/types.ts` 的 `HighLevelIndicators`。
+
+## 插件扩展与回收（Issue IKZWW7 · P1）
+
+插件通过 `ctx.resolve(ILearningAnalyticsServiceToken)` 拿到类型化的 `IAnalyticsEngine`，
+不再需要把 `Promise<unknown>` 自行断言：
+
+| 方法                              | 说明                                                            |
+| --------------------------------- | --------------------------------------------------------------- |
+| `registerMetric(def)`             | 注册自定义指标（`{ name, description, computeFn(events) }`）    |
+| `registerIndicator(def)`          | 注册自定义指标项（`{ name, description, computeFn(metrics) }`） |
+| `registerInsight(rule)`           | 注册洞察规则（`{ id, evaluateFn(metrics, indicators) }`）       |
+| `registerCollector(id, instance)` | 挂载自定义采集器                                                |
+
+对应四个 `unregister*` 幂等撤销方法（返回是否真的删掉一条）：插件停用时由宿主调用，
+避免「停用后指标仍在算」。名称是回收键 —— 同一插件重复注册同名项会覆盖，跨插件请用
+`<manifest.id>:` 前缀命名。
+
+> 边界：`unregister*` 只撤销插件注册项，内置指标与指标项不可撤销；`dispose()` 仍是整引擎清空。

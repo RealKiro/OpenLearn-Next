@@ -315,7 +315,18 @@ export type ExtensionSlot =
   | 'xuean.activity.editor.footer' // 活动编辑弹窗底部操作栏（按 activityType 分发）
   | 'xuean.activity.student.addon' // 学生活动卡片附加区（笔记 / 提问 / AI 辅导）
   | 'xuean.progress.summary' // 学生学案进度摘要区（完成度分析 / 学习路径）
-  | 'xuean.home.block'; // 学生学案首页块区域（聚合卡片 / 推荐内容）
+  | 'xuean.home.block' // 学生学案首页块区域（聚合卡片 / 推荐内容）
+  // ── 学期总评 / 通知中心 / 教师作业列表（Issue IKZWW7 · P0-2）──
+  | 'gradebook.toolbar.action' // 学期总评顶栏操作（教务格式导出 / 评语模板 / 批量重算）
+  | 'gradebook.column.addon' // 学期总评成绩表追加列（逐行渲染，宿主按贡献存在性决定是否出列）
+  | 'notification.item' // 通知条目附加区（插件长任务结果 / 外发状态）
+  | 'assignment.list.toolbar.action' // 教师班级作业列表工具栏（批量布置 / 模板 / 同步外部系统）
+  | 'assignment.card.action' // 教师作业卡片操作区（卡片底部动作，与「模拟提交」并排）
+  // ── 插件中心（Issue IKZWW7 · P2）──
+  | 'plugin.center.tab' // 插件中心自定义子标签页（私有源市场 / 许可证 / 企业签名）
+  // ── 课件库（Issue IKZWW7 · P2）──
+  | 'courseware.hub.toolbar' // 课件库顶栏操作（批量导入 / 转码状态 / 版权登记）
+  | 'courseware.card.action'; // 课件卡片操作区（单条课件的扩展动作）
 
 /**
  * Anchor slot — 锚点扩展槽（v0.2.6）。
@@ -1926,4 +1937,126 @@ export interface ClassCreateSourceSlotProps {
   /** 宿主班级列表重载入口：插件建班后调用。 */
   onRefresh?: () => void | Promise<void>;
   dispatcher?: IHostActionDispatcher;
+}
+
+// ── 学期总评 / 通知中心 / 教师作业列表（Issue IKZWW7 · P0-2）──────────────
+
+/** 学期总评成绩单行（白名单投影：不含评语正文与档案状态）。 */
+export interface SemesterGradeRowView {
+  studentId: string;
+  studentName: string;
+  studentNumber: string;
+  attendanceScore: number;
+  /** `null` = 无已验证进度，该分项不参与总评 */
+  progressScore: number | null;
+  assignmentScore: number;
+  examScore: number;
+  totalScore: number;
+  gradeLevel: string;
+}
+
+/** Props passed to gradebook.toolbar.action extensions（学期总评顶栏操作区） */
+export interface GradebookToolbarActionSlotProps {
+  classId: string;
+  className: string;
+  semesterName: string;
+  /** 当前生效的四维权重（0~1 小数，与宿主存储口径一致） */
+  weights: { attendance: number; progress: number; assignment: number; exam: number };
+  /** 宿主成绩单重载入口：插件改分/改权重后调用。 */
+  refresh: () => void | Promise<void>;
+  lang?: 'zh' | 'en';
+  dispatcher?: IHostActionDispatcher;
+}
+
+/** Props passed to gradebook.column.addon extensions（学期总评追加列，逐行渲染） */
+export interface GradebookColumnAddonSlotProps {
+  classId: string;
+  semesterName: string;
+  row: SemesterGradeRowView;
+  lang?: 'zh' | 'en';
+}
+
+/** 通知条目白名单投影（学生端通知由宿主派生，不含收件人之外的任何用户信息）。 */
+export interface NotificationView {
+  id: string;
+  /** `new_assignment` / `graded` / 插件自定义类型 */
+  type: string;
+  title?: string;
+  message?: string;
+  /** 关联实体 id（如作业 id） */
+  relatedId?: string;
+  createdAt?: number;
+}
+
+/** Props passed to notification.item extensions（通知条目附加区） */
+export interface NotificationItemSlotProps {
+  notification: NotificationView;
+  lang?: 'zh' | 'en';
+}
+
+/** 教师班级作业列表的一张作业卡片（白名单投影）。 */
+export interface ClassAssignmentCardView {
+  assignmentId: string;
+  title: string;
+  /** 摘要正文（description 优先，缺失时回落 content） */
+  description?: string;
+  /** `pending` / `graded` */
+  status: string;
+  statusLabel: string;
+  /** 已评分提交的平均分；无已评分提交时为 null */
+  avgScore: number | null;
+  pendingGradingCount: number;
+  gradedCount: number;
+  /** 宿主按 created_at + 7 天推算的截止时间戳（毫秒） */
+  dueDateTimestamp: number;
+}
+
+/** Props passed to assignment.list.toolbar.action extensions（教师班级作业列表工具栏） */
+export interface AssignmentListToolbarActionSlotProps {
+  classId: string;
+  className: string;
+  /** 宿主作业看板重载入口。 */
+  refresh: () => void | Promise<void>;
+  lang?: 'zh' | 'en';
+  dispatcher?: IHostActionDispatcher;
+}
+
+/** Props passed to assignment.card.action extensions（教师作业卡片操作区） */
+export interface AssignmentCardActionSlotProps {
+  classId: string;
+  assignment: ClassAssignmentCardView;
+  refresh: () => void | Promise<void>;
+  lang?: 'zh' | 'en';
+  dispatcher?: IHostActionDispatcher;
+}
+
+/** Props passed to plugin.center.tab extensions（插件中心自定义子标签页） */
+export interface PluginCenterTabSlotProps {
+  /** 当前激活的 tab id（内建 tab 不会走到这里，只有贡献 tab 才渲染） */
+  activeTab: string;
+  lang?: 'zh' | 'en';
+}
+
+/** 课件库的一项课件（白名单投影）。 */
+export interface CoursewareCardView {
+  id: string;
+  title: string;
+  /** `draft` / `published` / `archived` */
+  status: string;
+  version: string;
+  description?: string;
+}
+
+/** Props passed to courseware.hub.toolbar extensions（课件库顶栏操作区） */
+export interface CoursewareHubToolbarSlotProps {
+  /** 宿主课件列表重载入口。 */
+  refresh: () => void | Promise<void>;
+  lang?: 'zh' | 'en';
+}
+
+/** Props passed to courseware.card.action extensions（课件卡片操作区） */
+export interface CoursewareCardActionSlotProps {
+  courseware: CoursewareCardView;
+  refresh: () => void | Promise<void>;
+  lang?: 'zh' | 'en';
 }

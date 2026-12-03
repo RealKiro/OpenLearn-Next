@@ -48,8 +48,17 @@ export interface OrphanDataItem {
   archiveDir?: string;
 }
 
-/** 插件中心子标签页。 */
-export type PluginStoreTab = 'store' | 'widgets' | 'dev' | 'logs' | 'community' | 'data';
+/** 插件中心内建子标签页。 */
+export type BuiltinPluginStoreTab = 'store' | 'widgets' | 'dev' | 'logs' | 'community' | 'data';
+
+/**
+ * 插件中心子标签页。
+ *
+ * 除内建项外还允许 `plugin.center.tab` 贡献的自定义 tab id（Issue IKZWW7 · P2），
+ * 故用 `BuiltinPluginStoreTab | (string & {})` —— 直接用 `string` 会丢掉内建项的
+ * 字面量提示，用 `(string & {})` 既保留提示又允许任意贡献 id。
+ */
+export type PluginStoreTab = BuiltinPluginStoreTab | (string & {});
 
 export interface PluginCenterProps {
   plugins: PluginType[];

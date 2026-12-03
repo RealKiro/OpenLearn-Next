@@ -70,6 +70,27 @@ export class AnalyticsEngineKernel {
     this.insightEngine.registerInsightRule(rule);
   }
 
+  // ── 按 owner 回收（Issue IKZWW7 · P1）──────────────────────────────────
+  //
+  // 插件停用时宿主按注册项的名字/id 撤销，避免「停用后指标仍在算」。
+  // 返回值表示是否真的删掉了一条（用于停用链的幂等告警）。
+
+  public unregisterMetric(name: string): boolean {
+    return this.metricsEngine.unregisterCustomMetric(name);
+  }
+
+  public unregisterIndicator(name: string): boolean {
+    return this.indicatorEngine.unregisterCustomIndicator(name);
+  }
+
+  public unregisterCollector(collectorId: string): boolean {
+    return this.registeredCollectors.delete(collectorId);
+  }
+
+  public unregisterInsight(id: string): boolean {
+    return this.insightEngine.unregisterInsightRule(id);
+  }
+
   public dispose(): void {
     this.eventStream.clear();
     this.registeredCollectors.clear();

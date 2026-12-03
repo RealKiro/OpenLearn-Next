@@ -622,6 +622,8 @@ export {
   IXueanActivityProgressServiceToken,
   IProgressReadServiceToken,
   ILessonReportServiceToken,
+  IReportExportRegistryToken,
+  IDataSyncAdapterRegistryToken,
   IClassroomSelfMessageServiceToken,
   IAssessmentReadServiceToken,
 } from '../core/di/interfaces.js';

@@ -41,6 +41,11 @@ export class IndicatorEngine {
     this.customIndicators.set(def.name, def);
   }
 
+  /** 按名称撤销自定义指标项（插件停用时回收，Issue IKZWW7 · P1）。 */
+  public unregisterCustomIndicator(name: string): boolean {
+    return this.customIndicators.delete(name);
+  }
+
   public computeCustomIndicators(metrics: RawAnalyticsMetrics): Record<string, number> {
     const results: Record<string, number> = {};
     for (const [name, def] of this.customIndicators.entries()) {

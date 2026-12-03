@@ -4,8 +4,7 @@ import type { PluginType } from '../../store/appStore';
 
 import type { Language } from '../../i18n';
 import { useOptionalAppData } from '../../context/AppDataContext';
-
-type PluginStoreTab = 'store' | 'widgets' | 'dev' | 'logs' | 'community' | 'data';
+import type { PluginStoreTab } from '../../components/plugin-center/types';
 
 export interface PluginViewProps {
   plugins?: PluginType[];

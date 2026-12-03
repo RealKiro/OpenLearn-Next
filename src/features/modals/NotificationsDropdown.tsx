@@ -1,5 +1,6 @@
 import React from 'react';
 import { ClipboardList, CheckCircle2 } from 'lucide-react';
+import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
 
 interface NotificationsDropdownProps {
   isOpen: boolean;
@@ -104,6 +105,23 @@ export function NotificationsDropdown({
                       </div>
                       <div className={`text-xs mt-0.5 ${isUnread ? 'text-gray-600' : 'text-gray-500'}`}>
                         {notif.message}
+                      </div>
+                      <div className="mt-1.5">
+                        <ExtensionPointRenderer
+                          slot="notification.item"
+                          lang={lang as 'zh' | 'en'}
+                          slotProps={{
+                            notification: {
+                              id: String(notif.id),
+                              type: String(notif.type ?? ''),
+                              title: notif.title,
+                              message: notif.message,
+                              relatedId: notif.relatedId ?? notif.related_id,
+                              createdAt: notif.createdAt ?? notif.created_at,
+                            },
+                            lang,
+                          }}
+                        />
                       </div>
                     </div>
                     {isUnread && <div className="w-2 h-2 rounded-full bg-indigo-500 mt-1"></div>}

@@ -798,6 +798,42 @@ const assessmentQuestionTypeSchema = z
   })
   .passthrough();
 
+/** 声明式周期任务（Issue IKZWW7 · P1）：宿主按 `commandType` 派发，跨隔离模式可用。 */
+const pluginScheduleSchema = z
+  .object({
+    id: z.string().min(1).max(128),
+    commandType: z.string().min(1).max(200),
+    intervalMs: z
+      .number()
+      .int()
+      .min(1000)
+      .max(24 * 60 * 60 * 1000)
+      .optional(),
+    /** 预留：本轮只支持 `intervalMs`，声明 `cron` 会在激活时告警并跳过。 */
+    cron: z.string().min(1).max(64).optional(),
+    payload: z.record(z.string(), z.unknown()).optional(),
+  })
+  .refine((value) => Boolean(value.intervalMs || value.cron), {
+    message: 'schedules 条目必须声明 intervalMs 或 cron',
+  });
+
+/** 声明式事件触发器：事件名 + 可选浅匹配条件 + 要执行的命令。 */
+const pluginAutomationSchema = z.object({
+  id: z.string().min(1).max(128),
+  on: z.string().min(1).max(120),
+  run: z.string().min(1).max(200),
+  if: z.record(z.string(), z.unknown()).optional(),
+  payload: z.record(z.string(), z.unknown()).optional(),
+});
+
+/** 声明式 AI 工具：把一条命令暴露给 AI Agent（能力门禁 `agent:tool`）。 */
+const pluginAiToolSchema = z.object({
+  id: z.string().min(1).max(128),
+  commandType: z.string().min(1).max(200),
+  description: z.string().min(1).max(500),
+  inputSchema: z.record(z.string(), z.unknown()).optional(),
+});
+
 const frontendSlotsShape = {
   'header.action': z.array(frontendSlotEntrySchema).optional(),
   'statusbar.item': z.array(frontendSlotEntrySchema).optional(),
@@ -889,6 +925,63 @@ const frontendSlotsShape = {
   'xuean.activity.student.addon': z.array(xueanActivityRendererSchema).optional(),
   'xuean.progress.summary': z.array(frontendSlotEntrySchema).optional(),
   'xuean.home.block': z.array(frontendSlotEntrySchema).optional(),
+  // ── Issue IKZWW7：宿主编译期已有、manifest 白名单漏登记的槽位 ──
+  // 这些槽位在 `src/plugin-host/types.ts` 的 ExtensionSlot 联合类型里已存在，
+  // 但没进本白名单 —— 后果是第三方声明时安装期不校验，且注册链在
+  // `assertSlotExists` 里被判为「未知 slot」：warn 模式只告警，
+  // OPENLEARN_EXTENSION_STRICT_SLOTS=strict 下直接抛错。
+  // 与既有前端槽位同样走宽松兜底（id 必填，其余字段透传）。
+  // 作业批改
+  'assignment.grade.toolbar.action': z.array(frontendSlotEntrySchema).optional(),
+  'assignment.grade.item.addon': z.array(frontendSlotEntrySchema).optional(),
+  'assignment.grade.rubric.addon': z.array(frontendSlotEntrySchema).optional(),
+  // 课堂主工作区 / 备课 / 大纲
+  'classroom.active_segment.main': z.array(frontendSlotEntrySchema).optional(),
+  'classroom.active_segment.student_main': z.array(frontendSlotEntrySchema).optional(),
+  'classroom.prep': z.array(frontendSlotEntrySchema).optional(),
+  'classroom.prep.addon': z.array(frontendSlotEntrySchema).optional(),
+  'classroom.outline': z.array(frontendSlotEntrySchema).optional(),
+  'classroom.outline.page_action': z.array(frontendSlotEntrySchema).optional(),
+  'classroom.outline.activity_action': z.array(frontendSlotEntrySchema).optional(),
+  // 互动课堂顶栏与课中高级弹窗
+  'classroom.toolbar.quick_action': z.array(frontendSlotEntrySchema).optional(),
+  'classroom.monitor.header_action': z.array(frontendSlotEntrySchema).optional(),
+  'classroom.submissions.toolbar': z.array(frontendSlotEntrySchema).optional(),
+  'classroom.top_performers.action': z.array(frontendSlotEntrySchema).optional(),
+  'classroom.showcase_diff.action': z.array(frontendSlotEntrySchema).optional(),
+  'classroom.macro_runner.action': z.array(frontendSlotEntrySchema).optional(),
+  'classroom.hardware_bridge.addon': z.array(frontendSlotEntrySchema).optional(),
+  'classroom.sessions.action': z.array(frontendSlotEntrySchema).optional(),
+  // 备课端环节与画板
+  'editor.palette_item': z.array(frontendSlotEntrySchema).optional(),
+  'editor.timeline_segment': z.array(frontendSlotEntrySchema).optional(),
+  'editor.segment.type_config': z.array(frontendSlotEntrySchema).optional(),
+  'editor.timeline.node_badge': z.array(frontendSlotEntrySchema).optional(),
+  // 学生端环节与学业对比
+  'student.segment.badge': z.array(frontendSlotEntrySchema).optional(),
+  'student.segment.gate_fallback': z.array(frontendSlotEntrySchema).optional(),
+  'student.academic_year.metric_card': z.array(frontendSlotEntrySchema).optional(),
+  // 课表与课程向导
+  'timetable.import.source': z.array(frontendSlotEntrySchema).optional(),
+  'timetable.entry.action': z.array(frontendSlotEntrySchema).optional(),
+  'course.wizard.quick_apply': z.array(frontendSlotEntrySchema).optional(),
+  // 全局壳层
+  'header.async_task.item': z.array(frontendSlotEntrySchema).optional(),
+  // 学案教师端实时视图（按 activityType 分发，与 editor / student 同一渲染器形状）
+  'xuean.activity.teacher': z.array(xueanActivityRendererSchema).optional(),
+  // 互评
+  'peer_review.work.preview': z.array(frontendSlotEntrySchema).optional(),
+  // ── P0-2：学期总评 / 通知中心 / 教师作业列表（同 Issue IKZWW7）──
+  'gradebook.toolbar.action': z.array(frontendSlotEntrySchema).optional(),
+  'gradebook.column.addon': z.array(frontendSlotEntrySchema).optional(),
+  'notification.item': z.array(frontendSlotEntrySchema).optional(),
+  'assignment.list.toolbar.action': z.array(frontendSlotEntrySchema).optional(),
+  'assignment.card.action': z.array(frontendSlotEntrySchema).optional(),
+  // ── P2：插件中心自定义子标签页（同 Issue IKZWW7）──
+  'plugin.center.tab': z.array(frontendSlotEntrySchema).optional(),
+  // ── P2：课件库顶栏与卡片动作 ──
+  'courseware.hub.toolbar': z.array(frontendSlotEntrySchema).optional(),
+  'courseware.card.action': z.array(frontendSlotEntrySchema).optional(),
 } as const;
 
 export const pluginLocalesSchema = z
@@ -1059,6 +1152,10 @@ const contributesSchema = z
     'ai.prompt.template': z.array(aiPromptTemplateSchema).optional(),
     'ai.skill.provider': z.array(aiSkillProviderSchema).optional(),
     'ai.persona.provider': z.array(aiPersonaProviderSchema).optional(),
+    // 声明式服务端扩展（Issue IKZWW7 · P1）：不是 UI 槽位，由宿主在激活期接管。
+    schedules: z.array(pluginScheduleSchema).optional(),
+    automations: z.array(pluginAutomationSchema).optional(),
+    ai_tools: z.array(pluginAiToolSchema).optional(),
     // 补齐宿主 UI 槽位
     'class.tab': z.array(classTabSchema).optional(),
     'class.batch.action': z.array(classBatchActionSchema).optional(),
@@ -1139,6 +1236,28 @@ const contributesSchema = z
  * 包裹，故先 `unwrap()` 再取 shape。
  */
 export const CONTRIBUTES_SLOT_KEYS: ReadonlyArray<string> = Object.keys(contributesSchema.unwrap().shape);
+
+/**
+ * 非槽位的声明式 `contributes` 键（Issue IKZWW7 · P0-3）。
+ *
+ * 这些键在 manifest 里合法，但不对应 `src/plugin-host/types.ts` 的 `ExtensionSlot`，
+ * 也没有渲染调用点 —— 它们由各自领域消费（语言包 / 题型注册表 / 备课画板 / 视图路由等）。
+ * 槽位目录 API 依据本清单把它们与真正的 UI 槽位分开，避免第三方按槽位注册后界面空白。
+ */
+export const DECLARATIVE_CONTRIBUTES_KEYS: ReadonlyArray<string> = [
+  'locales',
+  'timeline.segments',
+  'palette.items',
+  'teacher.cockpit.widget',
+  'workspace.view',
+  'assessment.question_type',
+  'learning.surface',
+  'mode.pack',
+  'ai.persona.provider',
+  'schedules',
+  'automations',
+  'ai_tools',
+];
 
 const deploySchema = z
   .object({
