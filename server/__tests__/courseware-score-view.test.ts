@@ -26,6 +26,10 @@ describe('unified courseware score view (Issue IKYP8P)', () => {
   const linkedAttempt = `att-linked-${branch}`;
   const linkedSurfaceAttempt = `sa-linked-${branch}`;
   const staleUuid = `cw-stale-${branch}`;
+  const autoOnlyStudent = `stu-auto-${branch}`;
+  const autoOnlyAttempt = `sa-auto-${branch}`;
+  const bothScoreStudent = `stu-both-${branch}`;
+  const bothScoreAttempt = `sa-both-${branch}`;
 
   beforeAll(() => {
     const db = kernelContainer.db;
@@ -42,12 +46,16 @@ describe('unified courseware score view (Issue IKYP8P)', () => {
     insertStudent.run(stuA, `${branch}-a`, '学生甲', 'a@test', now);
     insertStudent.run(stuB, `${branch}-b`, '学生乙', 'b@test', now);
     insertStudent.run(stuOut, `${branch}-out`, '外班学生', 'out@test', now);
+    insertStudent.run(autoOnlyStudent, `${branch}-auto`, '仅自动分学生', 'auto@test', now);
+    insertStudent.run(bothScoreStudent, `${branch}-both`, '双分学生', 'both@test', now);
     const enroll = db.prepare(
       'INSERT OR REPLACE INTO class_students (class_id, student_id, joined_at) VALUES (?, ?, ?)',
     );
     enroll.run(classId, stuA, now);
     enroll.run(classId, stuB, now);
     enroll.run(otherClassId, stuOut, now);
+    enroll.run(classId, autoOnlyStudent, now);
+    enroll.run(classId, bothScoreStudent, now);
 
     db.prepare(
       'INSERT OR REPLACE INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)',
@@ -139,6 +147,48 @@ describe('unified courseware score view (Issue IKYP8P)', () => {
       now + 20,
     );
 
+    // Issue IL02ND：自动提交只写 auto_score（learning-surface-service.submit），
+    // score 列仅由教师手动评分写入。统一视图必须采用 score ?? auto_score 口径，
+    // 否则只有自动分的学生在教师端会显示无分/0 分。
+    const insertAutoAttempt = db.prepare(
+      `INSERT OR REPLACE INTO learning_surface_attempts
+         (id, lesson_id, surface_id, student_id, attempt_no, renderer_id, status, auto_score, score, max_score,
+          completion, is_preview, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    insertAutoAttempt.run(
+      autoOnlyAttempt,
+      'lesson-sv',
+      surfaceId,
+      autoOnlyStudent,
+      1,
+      'html_courseware',
+      'submitted',
+      100,
+      null,
+      100,
+      1,
+      0,
+      now,
+      now + 40,
+    );
+    insertAutoAttempt.run(
+      bothScoreAttempt,
+      'lesson-sv',
+      surfaceId,
+      bothScoreStudent,
+      1,
+      'html_courseware',
+      'graded',
+      100,
+      85,
+      100,
+      1,
+      0,
+      now,
+      now + 50,
+    );
+
     // 内容引用已过期（指向 staleUuid），但显式关联到 linkedAttempt：
     // 统一视图应按 attemptId 把它归到 linkedCoursewareUuid，而不是按过期引用丢弃。
     db.prepare(
@@ -185,16 +235,24 @@ describe('unified courseware score view (Issue IKYP8P)', () => {
 
   afterAll(() => {
     const db = kernelContainer.db;
-    db.prepare('DELETE FROM learning_surface_attempts WHERE id IN (?, ?, ?)').run(
+    db.prepare('DELETE FROM learning_surface_attempts WHERE id IN (?, ?, ?, ?, ?)').run(
       surfaceAttemptA,
       surfaceAttemptB,
       linkedSurfaceAttempt,
+      autoOnlyAttempt,
+      bothScoreAttempt,
     );
     db.prepare('DELETE FROM learning_surfaces WHERE id IN (?, ?)').run(surfaceId, `surf-linked-${branch}`);
     db.prepare('DELETE FROM courseware_attempt WHERE id = ?').run(linkedAttempt);
     db.prepare('DELETE FROM courseware WHERE id IN (?, ?)').run(coursewareId, linkedCoursewareId);
     db.prepare('DELETE FROM class_students WHERE class_id IN (?, ?)').run(classId, otherClassId);
-    db.prepare('DELETE FROM students WHERE id IN (?, ?, ?)').run(stuA, stuB, stuOut);
+    db.prepare('DELETE FROM students WHERE id IN (?, ?, ?, ?, ?)').run(
+      stuA,
+      stuB,
+      stuOut,
+      autoOnlyStudent,
+      bothScoreStudent,
+    );
     db.prepare('DELETE FROM classes WHERE id IN (?, ?)').run(classId, otherClassId);
   });
 
@@ -217,6 +275,29 @@ describe('unified courseware score view (Issue IKYP8P)', () => {
     expect(rowB?.hasSurfaceAttempt).toBe(true);
   });
 
+  it('IL02ND：只有 auto_score 时教师端也应读到自动分，不出现学生端 100 / 教师端 0', () => {
+    const rows = buildCoursewareScoreView(kernelContainer.db, {
+      classId,
+      coursewareUuid,
+      studentId: autoOnlyStudent,
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].score).toBe(100);
+    expect(rows[0].source).toBe('learning-surface');
+    expect(rows[0].hasSurfaceAttempt).toBe(true);
+  });
+
+  it('IL02ND：教师手动 score 优先于 auto_score', () => {
+    const rows = buildCoursewareScoreView(kernelContainer.db, {
+      classId,
+      coursewareUuid,
+      studentId: bothScoreStudent,
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].score).toBe(85);
+    expect(rows[0].source).toBe('learning-surface');
+  });
+
   it('显式 attemptId 关联优先于过期的 Surface 内容引用', () => {
     const rows = buildCoursewareScoreView(kernelContainer.db, {
       classId,
@@ -232,7 +313,12 @@ describe('unified courseware score view (Issue IKYP8P)', () => {
   it('courseware_attempt 被 limit 截断时，显式关联仍按 attemptId 归到正确课件', () => {
     // limit=2 时 linkedAttempt（started_at 更早）不在 courseware_attempt 列表里；
     // 补查后 Surface 行仍应归到 linkedCoursewareUuid，而不是回退到过期引用 staleUuid。
-    const rows = buildCoursewareScoreView(kernelContainer.db, { classId, limit: 2 });
+    // 限定 studentId：避免本测试之外新增的同课件 Surface 行挤占 limit=2 配额
+    const rows = buildCoursewareScoreView(kernelContainer.db, {
+      classId,
+      limit: 2,
+      studentId: stuA,
+    });
     expect(rows.some((row) => row.coursewareUuid === staleUuid)).toBe(false);
     const linked = rows.find((row) => row.coursewareUuid === linkedCoursewareUuid);
     expect(linked).toBeDefined();
@@ -244,7 +330,7 @@ describe('unified courseware score view (Issue IKYP8P)', () => {
   it('班级过滤生效：外班学生不出现', () => {
     const rows = buildCoursewareScoreView(kernelContainer.db, { classId, coursewareUuid });
     expect(rows.some((row) => row.studentId === stuOut)).toBe(false);
-    expect(rows.map((row) => row.studentId).sort()).toEqual([stuA, stuB].sort());
+    expect(rows.map((row) => row.studentId).sort()).toEqual([stuA, stuB, autoOnlyStudent, bothScoreStudent].sort());
   });
 
   it('按 studentId 过滤', () => {

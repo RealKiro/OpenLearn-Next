@@ -7,7 +7,8 @@
  *
  * 两条链路各有写入方，历史上有漂移风险。本模块提供一个**只读**统一视图：
  * - 以 `(coursewareUuid, studentId)` 为键合并；
- * - Surface 作答存在且带分时，以 Surface 为准（新模型优先）；
+ * - Surface 作答存在且带分时，以 Surface 为准（新模型优先）；Surface 的最终分取
+ *   `score ?? auto_score`：教师手动覆盖分优先，否则用渲染器自动上报分（Issue IL02ND）；
  * - 同时返回 `hasSurfaceAttempt`，让 UI 能显式看到「两条链路是否一致」；
  * - 不改变任何写入路径，避免在未确认数据归属前破坏现有成绩。
  */
@@ -55,7 +56,10 @@ type AttemptRow = {
 type SurfaceAttemptRow = {
   student_id: string;
   lesson_id: string;
+  /** 教师手动覆盖分，优先于自动分 */
   score: number | null;
+  /** 渲染器自动上报分（submit / progress 写入）；大多数课件作答只有这一列 */
+  auto_score: number | null;
   max_score: number | null;
   completion: number | null;
   status: string;
@@ -63,6 +67,11 @@ type SurfaceAttemptRow = {
   content_ref_json: string;
   courseware_attempt_id: string | null;
 };
+
+/** Surface 最终分：教师覆盖分优先，否则用自动分。与 courseware-service / learning-surface-summary 口径一致。 */
+function surfaceScoreOf(row: SurfaceAttemptRow): number | null {
+  return row.score ?? row.auto_score;
+}
 
 function parseCoursewareRef(contentRefJson: string | null): string | null {
   if (!contentRefJson) return null;
@@ -148,7 +157,7 @@ function loadSurfaceAttempts(
   try {
     const rows = db
       .prepare(
-        `SELECT sa.student_id, sa.lesson_id, sa.score, sa.max_score, sa.completion,
+        `SELECT sa.student_id, sa.lesson_id, sa.score, sa.auto_score, sa.max_score, sa.completion,
                 sa.status, sa.updated_at, sa.courseware_attempt_id, s.content_ref_json
            FROM learning_surface_attempts sa
            JOIN learning_surfaces s ON s.id = sa.surface_id
@@ -170,7 +179,7 @@ function loadSurfaceAttempts(
  * 构建统一成绩视图。
  *
  * 合并规则：先放 courseware_attempt，再用 Surface 作答覆盖同键行；
- * Surface 没有分数时保留 courseware 分数，但仍标记 hasSurfaceAttempt。
+ * Surface 没有分数（教师分与自动分都为空）时保留 courseware 分数，但仍标记 hasSurfaceAttempt。
  */
 export function buildCoursewareScoreView(
   db: Database.Database,
@@ -252,7 +261,8 @@ export function buildCoursewareScoreView(
     const effectiveUuid = linked?.coursewareUuid ?? coursewareUuid;
     if (options.coursewareUuid && effectiveUuid !== options.coursewareUuid) continue;
     const existing = merged.get(key);
-    const surfaceScore = row.score === null ? null : Number(row.score);
+    const rawScore = surfaceScoreOf(row);
+    const surfaceScore = rawScore === null ? null : Number(rawScore);
     const surfaceCompletion = row.completion === null ? null : normalizeCompletionForDisplay(row.completion);
     if (!existing) {
       // 只有 Surface 作答、没有 courseware_attempt 的学生也要出现在视图里
@@ -276,7 +286,7 @@ export function buildCoursewareScoreView(
     merged.set(key, {
       ...existing,
       lessonId: row.lesson_id || existing.lessonId,
-      // Surface 是新模型：有分时以它为准；无分时保留旧链路分数但显式标记双写
+      // Surface 是新模型：教师覆盖分优先、否则自动分；两者都无时保留旧链路分数
       score: surfaceScore !== null ? surfaceScore : existing.score,
       completion: surfaceCompletion !== null ? surfaceCompletion : existing.completion,
       maxScore: row.max_score === null ? existing.maxScore : Number(row.max_score),
