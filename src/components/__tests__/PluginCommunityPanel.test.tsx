@@ -1197,7 +1197,7 @@ describe('PluginCommunityPanel', () => {
 
     it('prompts Gitee login, opens Gitee repo in a new tab on 401 requiresGiteeAuth, and auto-refreshes stars on tab focus', async () => {
       const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
-      const { fetcher } = makeFetcher([
+      const { fetcher, calls } = makeFetcher([
         (url) =>
           url === '/api/plugins/community'
             ? json(
@@ -1255,11 +1255,22 @@ describe('PluginCommunityPanel', () => {
         'noopener,noreferrer',
       );
 
-      // 模拟用户在 Gitee 新标签页点星后切回 OpenLearn 标签页，自动刷新该插件 Star 数
+      // 模拟用户在 Gitee 新标签页点星后切回 OpenLearn 标签页，自动刷新该插件 Star 数。
+      //
+      // 断言拆两步（Issue IKZXDG）：这条链跨两次请求 + 两次提交，全量并行跑时 RTL
+      // `waitFor` 的默认 1000ms 会偶尔不够。先等「刷新请求确实发出」这条可观测事实——
+      // `calls.push` 在 fetcher 被调用的同步路径里，几乎立刻成立，且一旦监听没挂上或
+      // 逻辑早退，失败信息是「请求从未发出」而不是含糊的超时；再等 UI，给宽一点的余量。
       fireEvent.focus(window);
       await waitFor(() => {
-        expect(starBtn.textContent).toContain('13');
+        expect(calls.filter((call) => call.url.startsWith('/api/plugins/community/gitee-stars'))).toHaveLength(1);
       });
+      await waitFor(
+        () => {
+          expect(starBtn.textContent).toContain('13');
+        },
+        { timeout: 3000 },
+      );
     });
 
     it('binds a Gitee token and toggles Gitee +⭐ asynchronously without leaving the page', async () => {
