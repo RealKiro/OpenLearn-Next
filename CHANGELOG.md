@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixes
 
+- **课件策略列表超过 500 条不再静默截断（Issue IL0BHV / P0-2）**：`courseware.list` 默认仍返回裸数组，新增可选 `includeTotal`；`GET /api/courseware?include=total` 返回 `{ data, total, limit: 500, hasMore }`。管理页据此显示课件库总数与「仅加载最近 N 条、搜索/筛选仅覆盖已加载范围」的警示，空结果状态也保留该提示；恰好 500 条且 `hasMore=false` 时不误报，旧服务端无元数据时按达到 500 条保守提示。完整分页仍由父单 P1 跟踪。
+
 - **大屏展台 `stage.display.card` 槽位上下文补齐（Issue IL08EQ 后续）**：该槽位原先只收到 `{ lessonId, stage }`，插件无法按课题、实时课堂数据或语言渲染卡片；现与 `stage.display.overlay` 对齐，注入 `{ lessonId, lessonTitle, stage, data, isFullscreen, lang }`。新增 `StageDisplayCardSlotProps` 具名接口并重新生成 props 契约（92 → 93），槽位文档同步更新。
 
 - **插件命令命名空间不一致导致的 default-deny 误拒（Issue IL08EQ / 台账 F-0027）**：上课大屏自动签到派发的 `@ext/attendance-record.attendance.sync_present` 因 ActionDescriptor 注册键与派发键的命名空间形态不同而查不到，内核 default-deny 以 403 `COMMAND_NOT_REGISTERED` 拒绝，签到数据不落库。`ActionRegistry` 新增派发专用解析 `resolveActionForDispatch()`：精确匹配优先，未命中时对插件形态命名空间（`@scope/name.` / UUID v7）剥前缀后只接受插件自己登记的 `__raw_alias` 描述符，不回退到平台命令描述符（防止插件借权），default-deny 语义不变。内核拒绝文案补上裸名与注册方式提示；`/api/plugins/execute-command` 的 404 与 `sandbox-command` 统一为 `code: COMMAND_HANDLER_NOT_REGISTERED`（台账 F-0022 错误文案分裂）。回归测试见 `kernel-command-deny.test.ts` / `plugin-namespace.test.ts`。

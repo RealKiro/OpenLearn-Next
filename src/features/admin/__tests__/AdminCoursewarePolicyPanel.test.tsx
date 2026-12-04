@@ -35,10 +35,10 @@ const rows = [
   },
 ];
 
-function mockCoursewareList() {
+function mockCoursewareList(body: unknown = rows, expectedListUrl = '/api/courseware?include=total') {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url === '/api/courseware' && !init?.method) {
-      return { ok: true, json: async () => rows };
+    if (url === expectedListUrl && !init?.method) {
+      return { ok: true, json: async () => body };
     }
     return { ok: true, json: async () => ({ success: true }) };
   });
@@ -149,5 +149,52 @@ describe('AdminCoursewarePolicyPanel', () => {
       expect(patch).toBeTruthy();
       expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ autoSubmit: 'off', network: 'self' });
     });
+  });
+
+  it('hasMore=true 时显示精确总数与搜索范围警示，空结果中仍保留提示', async () => {
+    mockCoursewareList({ data: rows, total: 501, limit: 500, hasMore: true });
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+    await screen.findByText('数学闯关.html');
+
+    expect(screen.getByText('当前显示 3 / 已加载 3 条（课件库共 501 条）')).toBeTruthy();
+    const warning = screen.getByTestId('courseware-list-truncation-warning');
+    expect(warning.textContent).toContain('课件库共 501 条');
+    expect(warning.textContent).toContain('搜索和策略筛选也只覆盖这 3 条');
+
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索课件' }), {
+      target: { value: '不存在的课件' },
+    });
+    expect(screen.getByText('没有匹配的课件。请检查关键词或调整策略筛选。')).toBeTruthy();
+    const emptyState = screen.getByText('没有匹配的课件。请检查关键词或调整策略筛选。').parentElement;
+    expect(emptyState?.textContent).toContain('搜索和策略筛选也只覆盖这 3 条');
+  });
+
+  it('恰好 500 条且 hasMore=false 时不误报截断', async () => {
+    const manyRows = Array.from({ length: 500 }, (_, index) => ({
+      ...rows[0],
+      id: `res_${index}`,
+      uuid: `uuid_${index}`,
+      name: `课件 ${index}`,
+    }));
+    mockCoursewareList({ data: manyRows, total: 500, limit: 500, hasMore: false });
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+    await screen.findByText('课件 0');
+
+    expect(screen.queryByTestId('courseware-list-truncation-warning')).toBeNull();
+  });
+
+  it('旧服务端只返回裸数组且达到 500 条时，保守提示可能未加载', async () => {
+    const manyRows = Array.from({ length: 500 }, (_, index) => ({
+      ...rows[0],
+      id: `res_${index}`,
+      uuid: `uuid_${index}`,
+      name: `课件 ${index}`,
+    }));
+    mockCoursewareList(manyRows);
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+    await screen.findByText('课件 0');
+
+    const warning = await screen.findByTestId('courseware-list-truncation-warning');
+    expect(warning.textContent).toContain('较早课件可能未加载');
   });
 });

@@ -30,6 +30,12 @@ interface PolicyDraft {
   network: Network;
 }
 
+interface CoursewareListMeta {
+  total: number;
+  limit: number;
+  hasMore: boolean;
+}
+
 export type CoursewarePolicyFilter = 'all' | 'autoSubmitOn' | 'networkHttps' | 'nonDefault';
 
 export function filterCoursewareRows(
@@ -64,6 +70,7 @@ function toNetwork(value: unknown): Network {
 export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
   const zh = lang === 'zh';
   const [rows, setRows] = useState<CoursewareRow[]>([]);
+  const [listMeta, setListMeta] = useState<CoursewareListMeta | null>(null);
   const [drafts, setDrafts] = useState<Record<string, PolicyDraft>>({});
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -78,6 +85,16 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
   const resultListId = useId();
   const filteredRows = useMemo(() => filterCoursewareRows(rows, query, policyFilter), [rows, query, policyFilter]);
   const hasFilters = query.trim() !== '' || policyFilter !== 'all';
+  // 新服务端返回精确 hasMore；旧服务端没有元数据时，达到 500 只能保守提示「可能不完整」。
+  const listMayBeTruncated = listMeta?.hasMore ?? rows.length >= 500;
+  const totalCount = listMeta?.total ?? rows.length;
+  const truncationText = listMeta?.hasMore
+    ? zh
+      ? `课件库共 ${listMeta.total} 条，当前仅加载最近 ${rows.length} 条；搜索和策略筛选也只覆盖这 ${rows.length} 条。`
+      : `${listMeta.total} courseware items in total; only the latest ${rows.length} are loaded, and search/filters cover only those.`
+    : zh
+      ? `当前已加载 ${rows.length} 条（达到列表上限），较早课件可能未加载；搜索和策略筛选仅覆盖已加载内容。`
+      : `Loaded ${rows.length} items (the list limit); older courseware may be missing. Search and filters cover loaded items only.`;
 
   const clearFilters = () => {
     setQuery('');
@@ -88,11 +105,20 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/courseware');
+      const res = await fetch('/api/courseware?include=total');
       const body = res.ok ? await res.json() : null;
       if (!res.ok) throw new Error(zh ? '课件列表加载失败' : 'Failed to load courseware');
       const list = listFromEnvelope<CoursewareRow>(body);
       setRows(list);
+      setListMeta(
+        body && !Array.isArray(body) && Number.isFinite(Number(body.total))
+          ? {
+              total: Number(body.total),
+              limit: Number(body.limit ?? 500),
+              hasMore: body.hasMore === true,
+            }
+          : null,
+      );
       setDrafts(
         Object.fromEntries(
           list.map((row) => [
@@ -256,8 +282,12 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p id={resultCountId} className="text-xs text-gray-500" aria-live="off">
                 {zh
-                  ? `当前显示 ${filteredRows.length} / 已加载 ${rows.length} 条`
-                  : `Showing ${filteredRows.length} of ${rows.length} loaded`}
+                  ? `当前显示 ${filteredRows.length} / 已加载 ${rows.length} 条${
+                      listMeta?.hasMore ? `（课件库共 ${totalCount} 条）` : ''
+                    }`
+                  : `Showing ${filteredRows.length} of ${rows.length} loaded${
+                      listMeta?.hasMore ? ` (${totalCount} total)` : ''
+                    }`}
               </p>
               {hasFilters && (
                 <button
@@ -272,6 +302,16 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
             <p role="status" aria-live="polite" className="sr-only">
               {resultAnnouncement}
             </p>
+            {listMayBeTruncated && (
+              <p
+                role="status"
+                data-testid="courseware-list-truncation-warning"
+                className="flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800"
+              >
+                <AlertTriangle size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
+                <span>{truncationText}</span>
+              </p>
+            )}
           </search>
         )}
 
@@ -286,11 +326,14 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
             id={resultListId}
             className="rounded-lg border border-dashed border-gray-200 px-4 py-8 text-center space-y-3"
           >
-            <p className="text-xs text-gray-500">
-              {zh
-                ? '没有匹配的课件。请检查关键词或调整策略筛选。'
-                : 'No matching courseware. Try a different keyword or policy filter.'}
-            </p>
+            <div className="space-y-2">
+              <p className="text-xs text-gray-500">
+                {zh
+                  ? '没有匹配的课件。请检查关键词或调整策略筛选。'
+                  : 'No matching courseware. Try a different keyword or policy filter.'}
+              </p>
+              {listMayBeTruncated && <p className="text-xs leading-relaxed text-amber-800">{truncationText}</p>}
+            </div>
             <button
               type="button"
               onClick={clearFilters}

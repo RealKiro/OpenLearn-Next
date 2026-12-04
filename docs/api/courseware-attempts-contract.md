@@ -642,7 +642,9 @@ socket.on('courseware-attempt-updated', async (payload) => {
 
 ### 11.3 `GET /api/courseware` — 课件列表
 
-**角色**：任意登录（`requireAuth()`，命令侧要求 `lesson:read`）。**无 query 参数**。响应是 `courseware` 表按 `created_at DESC` 的**裸数组**（未接分页信封，与 §4 不同）。
+**角色**：任意登录（`requireAuth()`，命令侧要求 `lesson:read`）。默认**无 query 参数**，响应是 `courseware` 表按 `created_at DESC` 的**裸数组**（最多最近 500 条，未接分页信封，与 §4 不同）。
+
+可选 `?include=total`（IL0BHV）仅供管理端识别截断：命令层 `courseware.list` 对应传入 `{ includeTotal: true }`，响应为 `{ data, total, limit: 500, hasMore }`；`data` 仍为最多 500 条的数组，`total` 为全表总数，`hasMore = total > data.length`。查询与元数据归一在 `packages/plugins/courseware-list.ts`，由 `packages/plugins/builtin.ts` 注册的 `courseware.list` handler 调用。该参数**不做分页**，`page` / `pageSize` 不在本端点支持；缺省及 `include` 为其他值时保持裸数组。
 
 ### 11.4 `DELETE /api/courseware/:id` — 删除课件
 

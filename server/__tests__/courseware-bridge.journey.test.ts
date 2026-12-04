@@ -355,6 +355,22 @@ describe('Golden Journey 4: Courseware Sandbox & Bridge SDK Lifecycle', () => {
       const found = list.find((item) => item.uuid === createdCoursewareUuid);
       expect(found).toBeDefined();
       expect(found.name).toBe('牛顿第二定律虚拟探究课件');
+
+      // IL0BHV：默认保持裸数组；显式 include=total 才返回截断元数据。
+      const metaRes = await fetch(`${baseUrl}/api/courseware?include=total`, {
+        headers: teacherCookie,
+      });
+      expect(metaRes.status).toBe(200);
+      const meta = (await metaRes.json()) as {
+        data: any[];
+        total: number;
+        limit: number;
+        hasMore: boolean;
+      };
+      expect(Array.isArray(meta.data)).toBe(true);
+      expect(meta.total).toBeGreaterThan(0);
+      expect(meta.limit).toBe(500);
+      expect(meta.hasMore).toBe(meta.total > meta.data.length);
     });
   });
 

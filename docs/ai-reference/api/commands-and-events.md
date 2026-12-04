@@ -125,7 +125,7 @@ kernel 的 interceptor 是 default-deny（`packages/core/kernel/index.ts` L372-4
 | -------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 能力前缀                   | 复用 `management:read` / `management:write`，不新造 `resource:*` | `CapabilityGuard` 的角色回退只认既有词汇表（`packages/core/capability/guard/capability-guard.ts` L84-97）。teacher 持 `management:*`、`agent-system-0` 持 `management:read+write`；新造前缀会让教师与 AI 助教**双双被拒** |
 | `resource.delete` 是否高危 | `isHighRisk: true`                                               | 同时删 `system_resources` 行与 `storage/courseware` 磁盘缓存，不可回滚。与 `lesson.delete`、`user.delete`、`plugin.uninstall` 同档：非管理员调用进 `pending_commands` 等人工审批                                          |
-| 无参命令的 schema          | `{ type: 'OBJECT', properties: {} }`（同 `courseware.list`）     | `validateJsonSchema` 见到 `type: 'OBJECT'` 就要求 payload 是对象。**调用方必须传 `{}`**，省略 payload 会被拒为 `Expected object, got undefined`                                                                           |
+| 无参命令的 schema          | `{ type: 'OBJECT', properties: {} }`（如 `resource.list`）       | `validateJsonSchema` 见到 `type: 'OBJECT'` 就要求 payload 是对象。**调用方必须传 `{}`**，省略 payload 会被拒为 `Expected object, got undefined`。`courseware.list` 现有可选 `includeTotal`，但缺省仍按无参语义返回裸数组  |
 
 回归测试：`server/__tests__/resource-commands.test.ts`（7 例）—— 描述符存在性、能力标注、
 教师派发放行、学生 403、`undefined` payload 被拒、create→get 往返、delete 触发审批。

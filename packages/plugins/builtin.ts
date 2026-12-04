@@ -49,6 +49,7 @@ import { recordSecurityAudit } from '../core/observability/audit-log.js';
 import { hashPassword } from '../core/db/index.js';
 // IL00IP：课件元数据统一写入口（原始文件名 / 大小 / 上传者快照）。
 import { actorUserId, insertCoursewareRow, resolveUploaderName } from '../core/db/courseware-meta.js';
+import { listCoursewareRows } from './courseware-list.js';
 
 /** 平台原生课件运行时脚本注册表的引用（供 deactivate 声明式回收） */
 let nativeRuntimeScriptRegistry: any = null;
@@ -2459,29 +2460,18 @@ export const BuiltinPlugin = {
       capabilityRequired: 'lesson:read',
       inputSchema: {
         type: 'OBJECT',
-        properties: {},
+        properties: {
+          includeTotal: {
+            type: 'BOOLEAN',
+            description: '返回 total/limit/hasMore 元数据；默认 false，保持裸数组响应',
+          },
+        },
       },
     });
 
     await commandBus.registerHandler(listCoursewareCmdType, {
-      async execute() {
-        const rows = db
-          .prepare(
-            `SELECT id, uuid, name, type, entry, created_at, auto_submit_policy, network_policy,
-                    original_name, size_bytes, mime, uploader_id, uploader_name
-             FROM courseware ORDER BY created_at DESC LIMIT 500`,
-          )
-          .all() as any[];
-        const dataDir = resolveDataDir();
-        return rows.map((row) => {
-          let protocol: string;
-          try {
-            protocol = resolveProtocolForStorageDir(path.resolve(dataDir, 'storage', 'courseware', row.uuid));
-          } catch {
-            protocol = 'html';
-          }
-          return { ...row, protocol };
-        });
+      async execute(command) {
+        return listCoursewareRows(db, command.payload);
       },
     });
 

@@ -107,7 +107,9 @@ export function registerCoursewareRoutes(ctx: ServerContext) {
   app.get('/api/courseware', requireScopedAuth('authenticated'), async (req, res) => {
     try {
       const actorId = getActorId(req) || 'system';
-      const cmd = kernelContainer.commandBus.createCommand('courseware.list', {}, actorId, { silent: true });
+      // IL0BHV：仅显式 include=total 时返回截断元数据；缺省保持裸数组契约。
+      const payload = { includeTotal: req.query.include === 'total' };
+      const cmd = kernelContainer.commandBus.createCommand('courseware.list', payload, actorId, { silent: true });
       const result = await kernelContainer.commandBus.execute(cmd);
       res.json(result);
     } catch (e: any) {
