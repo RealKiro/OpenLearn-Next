@@ -25,7 +25,7 @@ export interface SlotPropsContract {
 export const SLOT_TOTAL = 189;
 
 /** 有 props 契约的槽位数。 */
-export const SLOT_WITH_PROPS_CONTRACT = 92;
+export const SLOT_WITH_PROPS_CONTRACT = 93;
 
 export const SLOT_PROPS_CONTRACTS: Readonly<Record<string, SlotPropsContract>> = {
   'admin.dashboard.card': {
@@ -845,6 +845,17 @@ export const SLOT_PROPS_CONTRACTS: Readonly<Record<string, SlotPropsContract>> =
       { name: 'onToggleFullscreen', type: '() => void', optional: true },
       { name: 'onOpenPeerReview', type: '() => void', optional: true },
       { name: 'dispatcher', type: 'IHostActionDispatcher', optional: true },
+    ],
+  },
+  'stage.display.card': {
+    propsType: 'StageDisplayCardSlotProps',
+    fields: [
+      { name: 'lessonId', type: 'string', optional: false },
+      { name: 'lessonTitle', type: 'string', optional: true },
+      { name: 'stage', type: 'string', optional: true },
+      { name: 'data', type: 'any', optional: true },
+      { name: 'isFullscreen', type: 'boolean', optional: true },
+      { name: 'lang', type: "'zh' | 'en'", optional: true },
     ],
   },
   'stage.display.overlay': {

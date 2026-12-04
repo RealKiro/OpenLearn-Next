@@ -713,6 +713,16 @@ export interface FrontendPluginContext {
   registerToolbarButton?(config: any): void;
 }
 
+/** Props passed to stage.display.card extensions */
+export interface StageDisplayCardSlotProps {
+  lessonId: string;
+  lessonTitle?: string;
+  stage?: string;
+  data?: any;
+  isFullscreen?: boolean;
+  lang?: 'zh' | 'en';
+}
+
 /** Props passed to stage.display.overlay extensions */
 export interface StageDisplayOverlaySlotProps {
   lessonId: string;

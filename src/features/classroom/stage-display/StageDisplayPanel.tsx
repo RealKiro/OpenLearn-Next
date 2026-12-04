@@ -360,7 +360,11 @@ export function StageDisplayPanel({
             slot="stage.display.card"
             slotProps={{
               lessonId,
+              lessonTitle,
               stage: data.stage,
+              data,
+              isFullscreen,
+              lang,
             }}
           />
         </section>

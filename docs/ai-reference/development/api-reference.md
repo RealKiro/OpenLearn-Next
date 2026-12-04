@@ -501,6 +501,7 @@ interface ExtensionPointConfig {
 
 | 接口                                                                                                                                                                                         | 槽位                                                  |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `StageDisplayCardSlotProps`                                                                                                                                                                  | `stage.display.card`                                  |
 | `StageDisplayOverlaySlotProps`                                                                                                                                                               | `stage.display.overlay`                               |
 | `StageDisplayActionSlotProps`                                                                                                                                                                | `stage.display.action`                                |
 | `AssignmentSubmissionPreviewSlotProps`                                                                                                                                                       | `assignment.submission.preview`                       |
