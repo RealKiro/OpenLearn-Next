@@ -18,5 +18,10 @@
  * - 单测不会误触发副作用 —— 导入 `runtime-check.ts` 不会退出进程。
  */
 import { assertRuntimeEnvironment } from './runtime-check.js';
+import { warnIfStaleBuild } from './build-freshness.js';
 
 assertRuntimeEnvironment();
+
+// 构建产物新鲜度：只在从 dist/server.cjs 启动且能读到 .git 时生效。
+// 旧 dist 会让新提交的路由/接口凭空「消失」（Issue IL06ZQ 的 404 即此），先给出明确告警。
+warnIfStaleBuild();

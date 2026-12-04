@@ -25,6 +25,7 @@
   "files": [
     "dist/index.html",
     "dist/server.cjs",
+    "dist/build-stamp.json",
     "dist/env-validation.cjs",
     "dist/assets/",
     "dist/plugins/",
@@ -58,7 +59,7 @@
     "build:interactive-lab": "node scripts/build-interactive-lab.mjs",
     "prepare": "node scripts/build-plugin-sdk.mjs",
     "prepublishOnly": "node scripts/assert-publishable.mjs",
-    "build": "node scripts/build-plugin-sdk.mjs && node scripts/build-bridge-sdk.mjs && vite build && node scripts/build-plugins.mjs && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs && esbuild server/security/env-validation.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/env-validation.cjs && esbuild packages/core/db/migrator.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/cli-migrator.cjs && cp packages/core/worker-runtime/plugin-net-preload.cjs dist/plugin-net-preload.cjs",
+    "build": "node scripts/build-plugin-sdk.mjs && node scripts/build-bridge-sdk.mjs && vite build && node scripts/build-plugins.mjs && node scripts/write-build-stamp.mjs && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs && esbuild server/security/env-validation.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/env-validation.cjs && esbuild packages/core/db/migrator.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/cli-migrator.cjs && cp packages/core/worker-runtime/plugin-net-preload.cjs dist/plugin-net-preload.cjs",
     "start": "node dist/server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js .vite-cache",
