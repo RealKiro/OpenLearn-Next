@@ -22,7 +22,7 @@ function installInterceptor(bus: CommandBus, actionRegistry: ActionRegistry, opt
   const { isAdmin = false } = opts;
   bus.setInterceptor(async (command) => {
     /* eslint-disable @typescript-eslint/no-explicit-any */
-    const action = actionRegistry.getActionByCommandType(command.type);
+    const action = actionRegistry.resolveActionForDispatch(command.type);
     if (action) {
       if (action.inputSchema) {
         // 生产实现此处还会跑 validateJsonSchema；本测试不校验 payload 形态
@@ -125,5 +125,79 @@ describe('commandBus interceptor — default-deny（G-1）', () => {
     // 但确实不在 agent 工具箱里
     const [first] = actionRegistry.getAgentTools() as Array<{ functionDeclarations?: Array<{ name: string }> }>;
     expect(first?.functionDeclarations ?? []).toEqual([]);
+  });
+});
+
+// ── IL08EQ：插件命名空间与描述符注册键不一致 ────────────────────────────
+describe('commandBus interceptor — 插件描述符命名空间归一化（IL08EQ）', () => {
+  const alias = (id: string, commandType: string) => ({
+    id: `${id}__raw_alias`,
+    commandType,
+    description: 'raw alias',
+    inputSchema: { type: 'OBJECT', properties: {} },
+    capabilityRequired: 'lesson:read',
+    exposeToAgent: false,
+  });
+
+  it('全限定名派发命中插件的裸名别名（签到场景）', async () => {
+    const bus = newBus();
+    const actionRegistry = new ActionRegistry();
+    installInterceptor(bus, actionRegistry);
+
+    // 旧插件/旧宿主只把描述符登记在裸名下（宿主会生成 __raw_alias）
+    actionRegistry.register(alias('attendance-sync-present', 'attendance.sync_present'));
+    bus.registerHandler('@ext/attendance-record.attendance.sync_present', {
+      execute: async () => 'synced',
+    });
+
+    await expect(dispatch(bus, '@ext/attendance-record.attendance.sync_present', 'user:t1:teacher')).resolves.toBe(
+      'synced',
+    );
+  });
+
+  it('精确匹配优先于裸名别名', () => {
+    const actionRegistry = new ActionRegistry();
+    const exact = {
+      id: 'exact',
+      commandType: '@ext/attendance-record.attendance.sync_present',
+      description: 'exact',
+      inputSchema: { type: 'OBJECT', properties: {} },
+      capabilityRequired: 'lesson:write',
+    };
+    actionRegistry.register(exact);
+    actionRegistry.register(alias('attendance-sync-present', 'attendance.sync_present'));
+
+    expect(actionRegistry.resolveActionForDispatch('@ext/attendance-record.attendance.sync_present')?.id).toBe('exact');
+  });
+
+  it('不借用平台命令的描述符，防止插件通过前缀越权', async () => {
+    const bus = newBus();
+    const actionRegistry = new ActionRegistry();
+    installInterceptor(bus, actionRegistry);
+
+    // 平台命令 lesson.create 有描述符，但没有 __raw_alias
+    actionRegistry.register({
+      id: 'core-lesson-create',
+      commandType: 'lesson.create',
+      description: 'create lesson',
+      inputSchema: { type: 'OBJECT', properties: {} },
+      capabilityRequired: 'lesson:write',
+    });
+    bus.registerHandler('@evil/plugin.lesson.create', { execute: async () => 'pwned' });
+
+    await expect(dispatch(bus, '@evil/plugin.lesson.create', 'user:t1:teacher')).rejects.toThrow(
+      /no registered action descriptor/,
+    );
+  });
+
+  it('完全无描述符时仍然 default-deny', async () => {
+    const bus = newBus();
+    const actionRegistry = new ActionRegistry();
+    installInterceptor(bus, actionRegistry);
+
+    bus.registerHandler('@ext/attendance-record.attendance.sync_present', { execute: async () => 'ran' });
+    await expect(dispatch(bus, '@ext/attendance-record.attendance.sync_present')).rejects.toThrow(
+      /no registered action descriptor/,
+    );
   });
 });

@@ -27,7 +27,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { resolvePluginCommandType } from '../plugin-namespace.js';
+import { resolvePluginCommandType, stripPluginNamespaceForLookup } from '../plugin-namespace.js';
 
 interface Case {
   name: string;
@@ -80,5 +80,28 @@ describe('plugin-namespace', () => {
     expect(a).toBe('@scope-a/plugin.createItem');
     expect(b).toBe('@scope-b/plugin.createItem');
     expect(a).not.toBe(b);
+  });
+});
+
+describe('stripPluginNamespaceForLookup (IL08EQ)', () => {
+  it('strips a scoped manifest id prefix', () => {
+    expect(stripPluginNamespaceForLookup('@ext/attendance-record.attendance.sync_present')).toBe(
+      'attendance.sync_present',
+    );
+  });
+
+  it('strips a UUID v7 plugin prefix', () => {
+    expect(stripPluginNamespaceForLookup('019f6029-884d-71dd-a4f1-31f815fa9698.attendance.sync_present')).toBe(
+      'attendance.sync_present',
+    );
+  });
+
+  it('leaves platform domain commands untouched', () => {
+    expect(stripPluginNamespaceForLookup('lesson.create')).toBeUndefined();
+    expect(stripPluginNamespaceForLookup('attendance.sync_present')).toBeUndefined();
+  });
+
+  it('handles undotted commands without throwing', () => {
+    expect(stripPluginNamespaceForLookup('doThing')).toBeUndefined();
   });
 });

@@ -2058,8 +2058,11 @@ export function registerPluginsRoutes(ctx: ServerContext) {
       // CommandBus 一重构预检就静默失效（`?.has?.()` 落空 ⇒ 永远 404）。
       if (!bus.hasHandler?.(resolvedType)) {
         pluginLog.warn({ commandType: resolvedType }, '[execute-command] no handler for command type');
+        // F-0022 / IL08EQ: 与 sandbox-command 使用同一 code + 文案结构，
+        // 前端可按 code 分支处理，不再出现两种「命令派发失败」措辞。
         return res.status(404).json({
           success: false,
+          code: 'COMMAND_HANDLER_NOT_REGISTERED',
           error:
             `No handler registered for command type "${resolvedType}". ` +
             `Callers must send the fully-namespaced commandType (see plugin-namespace.ts).`,

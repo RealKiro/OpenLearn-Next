@@ -27,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixes
 
+- **插件命令命名空间不一致导致的 default-deny 误拒（Issue IL08EQ / 台账 F-0027）**：上课大屏自动签到派发的 `@ext/attendance-record.attendance.sync_present` 因 ActionDescriptor 注册键与派发键的命名空间形态不同而查不到，内核 default-deny 以 403 `COMMAND_NOT_REGISTERED` 拒绝，签到数据不落库。`ActionRegistry` 新增派发专用解析 `resolveActionForDispatch()`：精确匹配优先，未命中时对插件形态命名空间（`@scope/name.` / UUID v7）剥前缀后只接受插件自己登记的 `__raw_alias` 描述符，不回退到平台命令描述符（防止插件借权），default-deny 语义不变。内核拒绝文案补上裸名与注册方式提示；`/api/plugins/execute-command` 的 404 与 `sandbox-command` 统一为 `code: COMMAND_HANDLER_NOT_REGISTERED`（台账 F-0022 错误文案分裂）。回归测试见 `kernel-command-deny.test.ts` / `plugin-namespace.test.ts`。
+
 - **课件运行时脚本此前从未被注入（Issue IL07DM 附带修复）**：`server/routes/shared.ts` 的 `collectCoursewareRuntimeScripts` 同步调用了 `ServiceRegistry.resolve()`，而该方法是 `async` 签名 —— 拿到的 Promise 上 `list` 不存在，函数恒定早退返回空。后果是「课件运行时脚本扩展点」自上线起就没有生效过（平台自带的分数变量监视器也没真正跑起来）。改为走注册表的同步内省 API `list()` 按 token 名查实例，并补 `server/__tests__/courseware-runtime-script-arbitration.test.ts` 回归守卫。
 
 - **题库导入支持题干/选项图片与 Markdown（Issue IL01UJ）**：题干与选项可用 `![alt](url)` 写多张图片并支持 http/https 外链，教师端编辑器与逐题新建表单同步提供 Markdown 编辑/预览与图片插入；XLSX 嵌入图片在确认导入时按锚点行提取并写为题目私有资产（预览只给数量，不写库）。新增迁移 `090_question_image_import.sql`：`site_settings.question_import_max_file_mb`（默认 10MB、范围 1–20，管理后台可配）与 `question_asset_links`；`file_assets` 新增 `question` 访问域，图片按题主私有，仅题主、管理员、school 题目教师及被布置该题的班级学生可读。图片引用保留在题干/选项字符串里，组卷快照自动继承；CSP `img-src` 放开 http/https（外链图片存在追踪像素/隐私泄漏风险）。

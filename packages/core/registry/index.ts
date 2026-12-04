@@ -1,3 +1,5 @@
+import { stripPluginNamespaceForLookup } from '../plugin-host/plugin-namespace.js';
+
 export interface ActionDescriptor {
   readonly id: string;
   readonly commandType: string;
@@ -81,6 +83,34 @@ export class ActionRegistry {
 
   public getActionByCommandType(commandType: string): ActionDescriptor | undefined {
     return Array.from(this.actions.values()).find((a) => a.commandType === commandType);
+  }
+
+  /**
+   * Descriptor lookup used by the kernel's command dispatch gate.
+   *
+   * Exact match wins. When the dispatched command type carries a plugin
+   * namespace (`@scope/plugin.foo.bar` / `<uuid-v7>.foo.bar`) but no descriptor
+   * is registered under that full name, fall back to the plugin's explicitly
+   * registered **bare-name alias** (`foo.bar`, id ending in `__raw_alias`).
+   *
+   * Issue IL08EQ: a third-party plugin's command is dispatched under the
+   * fully-qualified `<manifest.id>.<command>` while its ActionDescriptor may be
+   * declared under the bare `<command>`. The wrapped registration paths
+   * (`wrapActionRegistry` / `ServiceHost`) already auto-register the bare alias;
+   * this resolves it at dispatch time without weakening default-deny.
+   *
+   * Security: the fallback only accepts descriptors whose id ends in
+   * `__raw_alias` — i.e. aliases a plugin declared itself. It never falls back
+   * to a platform command descriptor, so a plugin cannot borrow another
+   * command's capability by prefixing its own handler with that name.
+   */
+  public resolveActionForDispatch(commandType: string): ActionDescriptor | undefined {
+    const exact = this.getActionByCommandType(commandType);
+    if (exact) return exact;
+
+    const bare = stripPluginNamespaceForLookup(commandType);
+    if (!bare) return undefined;
+    return Array.from(this.actions.values()).find((a) => a.id.endsWith('__raw_alias') && a.commandType === bare);
   }
 
   /** 已登记描述符覆盖的 commandType（去重、只读）。 */

@@ -82,3 +82,29 @@ export function stripPluginCommandPrefix(type: string, pluginId: string): string
   }
   return type;
 }
+
+/**
+ * Strip a leading **plugin-shaped** namespace from a command type, for
+ * descriptor fallback lookups where the plugin id is not known in advance.
+ *
+ * Only plugin-shaped heads are stripped:
+ *   - `@scope/name.attendance.sync_present` → `attendance.sync_present`
+ *   - `<uuid-v7>.attendance.sync_present`   → `attendance.sync_present`
+ *
+ * Domain namespaces such as `lesson.create` are left untouched (stripping them
+ * would turn a platform command into a meaningless bare name).
+ *
+ * Issue IL08EQ: a third-party plugin's command is dispatched under
+ * `<manifest.id>.<command>` while an older host / plugin may have registered the
+ * ActionDescriptor under the bare `<command>`. The kernel's default-deny gate
+ * needs both forms to resolve to the same descriptor.
+ */
+export function stripPluginNamespaceForLookup(type: string): string | undefined {
+  const dot = type.indexOf('.');
+  if (dot <= 0) return undefined;
+  const head = type.slice(0, dot);
+  if (head.startsWith('@') || UUID_V7_PREFIX.test(`${head}.`)) {
+    return type.slice(dot + 1);
+  }
+  return undefined;
+}
