@@ -7,8 +7,8 @@
  * 存量课件升级后一律落到收紧默认值，需要恢复旧行为请用
  * `node scripts/backfill-courseware-policies.mjs --apply --auto-submit on --network https`。
  */
-import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, BookOpen, Check, Loader2, RefreshCw } from 'lucide-react';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { AlertTriangle, BookOpen, Check, Loader2, RefreshCw, Search, X } from 'lucide-react';
 import { listFromEnvelope } from '../../utils/listEnvelope';
 
 type Lang = 'zh' | 'en';
@@ -30,6 +30,29 @@ interface PolicyDraft {
   network: Network;
 }
 
+export type CoursewarePolicyFilter = 'all' | 'autoSubmitOn' | 'networkHttps' | 'nonDefault';
+
+export function filterCoursewareRows(
+  rows: CoursewareRow[],
+  query: string,
+  filter: CoursewarePolicyFilter,
+): CoursewareRow[] {
+  const keyword = query.trim().toLowerCase();
+  return rows.filter((row) => {
+    if (keyword) {
+      const searchable = [row.name, row.id, row.uuid].join('\n').toLowerCase();
+      if (!searchable.includes(keyword)) return false;
+    }
+    // 始终按已保存策略筛选，避免管理员在筛选状态下修改草稿后整行突然消失。
+    const autoSubmit = toAutoSubmit(row.auto_submit_policy);
+    const network = toNetwork(row.network_policy);
+    if (filter === 'autoSubmitOn' && autoSubmit !== 'on') return false;
+    if (filter === 'networkHttps' && network !== 'https') return false;
+    if (filter === 'nonDefault' && autoSubmit !== 'on' && network !== 'https') return false;
+    return true;
+  });
+}
+
 function toAutoSubmit(value: unknown): AutoSubmit {
   return String(value ?? '').toLowerCase() === 'on' ? 'on' : 'off';
 }
@@ -46,6 +69,20 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [policyFilter, setPolicyFilter] = useState<CoursewarePolicyFilter>('all');
+  const [resultAnnouncement, setResultAnnouncement] = useState('');
+  const searchId = useId();
+  const filterId = useId();
+  const resultCountId = useId();
+  const resultListId = useId();
+  const filteredRows = useMemo(() => filterCoursewareRows(rows, query, policyFilter), [rows, query, policyFilter]);
+  const hasFilters = query.trim() !== '' || policyFilter !== 'all';
+
+  const clearFilters = () => {
+    setQuery('');
+    setPolicyFilter('all');
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -77,6 +114,20 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (loading) return;
+    const timer = window.setTimeout(() => {
+      setResultAnnouncement(
+        hasFilters
+          ? zh
+            ? `筛选结果 ${filteredRows.length} 个课件，共已加载 ${rows.length} 个`
+            : `${filteredRows.length} matching courseware items, ${rows.length} loaded in total`
+          : '',
+      );
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [filteredRows.length, rows.length, loading, zh, hasFilters]);
 
   const save = async (row: CoursewareRow) => {
     const draft = drafts[row.id];
@@ -144,15 +195,113 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
           </p>
         )}
 
+        {!loading && rows.length > 0 && (
+          <search className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(15rem,0.8fr)]">
+              <div className="text-xs font-semibold text-gray-600 space-y-1">
+                <label htmlFor={searchId}>{zh ? '搜索课件' : 'Search courseware'}</label>
+                <span className="relative block">
+                  <Search
+                    size={13}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400"
+                  />
+                  <input
+                    id={searchId}
+                    type="search"
+                    name="coursewareQuery"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder={zh ? '按名称、id 或 uuid 搜索' : 'Search by name, id, or uuid'}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    aria-controls={resultListId}
+                    aria-describedby={resultCountId}
+                    className="w-full rounded-lg border border-gray-200 bg-white py-1.5 pl-8 pr-8 text-xs font-normal text-gray-800 placeholder:text-gray-400 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={() => setQuery('')}
+                      aria-label={zh ? '清除搜索关键词' : 'Clear search query'}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600 cursor-pointer"
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                </span>
+              </div>
+
+              <label htmlFor={filterId} className="text-xs font-semibold text-gray-600 space-y-1">
+                <span>{zh ? '策略筛选' : 'Policy filter'}</span>
+                <select
+                  id={filterId}
+                  name="policyFilter"
+                  value={policyFilter}
+                  onChange={(event) => setPolicyFilter(event.target.value as CoursewarePolicyFilter)}
+                  aria-controls={resultListId}
+                  aria-describedby={resultCountId}
+                  className="w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs font-normal text-gray-800 cursor-pointer focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                >
+                  <option value="all">{zh ? '全部课件' : 'All courseware'}</option>
+                  <option value="autoSubmitOn">{zh ? '仅看自动提交开启' : 'Auto-submit on'}</option>
+                  <option value="networkHttps">{zh ? '仅看允许 https 外网' : 'External https allowed'}</option>
+                  <option value="nonDefault">{zh ? '仅看非默认策略' : 'Non-default policy'}</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p id={resultCountId} className="text-xs text-gray-500" aria-live="off">
+                {zh
+                  ? `当前显示 ${filteredRows.length} / 已加载 ${rows.length} 条`
+                  : `Showing ${filteredRows.length} of ${rows.length} loaded`}
+              </p>
+              {hasFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 cursor-pointer"
+                >
+                  {zh ? '清除筛选' : 'Clear filters'}
+                </button>
+              )}
+            </div>
+            <p role="status" aria-live="polite" className="sr-only">
+              {resultAnnouncement}
+            </p>
+          </search>
+        )}
+
         {loading ? (
           <p className="text-xs text-gray-400 flex items-center gap-1.5">
             <Loader2 size={12} className="animate-spin" /> {zh ? '加载中...' : 'Loading...'}
           </p>
         ) : rows.length === 0 ? (
           <p className="text-xs text-gray-400">{zh ? '暂无已登记的课件。' : 'No registered courseware yet.'}</p>
+        ) : filteredRows.length === 0 ? (
+          <div
+            id={resultListId}
+            className="rounded-lg border border-dashed border-gray-200 px-4 py-8 text-center space-y-3"
+          >
+            <p className="text-xs text-gray-500">
+              {zh
+                ? '没有匹配的课件。请检查关键词或调整策略筛选。'
+                : 'No matching courseware. Try a different keyword or policy filter.'}
+            </p>
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 cursor-pointer"
+            >
+              {zh ? '清除搜索与筛选' : 'Clear search and filters'}
+            </button>
+          </div>
         ) : (
-          <ul className="space-y-3">
-            {rows.map((row) => {
+          <ul id={resultListId} className="space-y-3">
+            {filteredRows.map((row) => {
               const draft = drafts[row.id] ?? { autoSubmit: 'off' as AutoSubmit, network: 'self' as Network };
               const dirty =
                 draft.autoSubmit !== toAutoSubmit(row.auto_submit_policy) ||

@@ -1,0 +1,153 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  AdminCoursewarePolicyPanel,
+  filterCoursewareRows,
+  type CoursewarePolicyFilter,
+} from '../AdminCoursewarePolicyPanel';
+
+const rows = [
+  {
+    id: 'res_math_1',
+    uuid: 'uuid-math-1',
+    name: '数学闯关.html',
+    type: 'html',
+    auto_submit_policy: 'on',
+    network_policy: 'self',
+  },
+  {
+    id: 'res_typing_2',
+    uuid: 'uuid-typing-2',
+    name: '打字版金山画王.html',
+    type: 'html',
+    auto_submit_policy: 'off',
+    network_policy: 'https',
+  },
+  {
+    id: 'res_typing_3',
+    uuid: 'uuid-typing-3',
+    name: '打字版金山画王.html',
+    type: 'html',
+    auto_submit_policy: 'off',
+    network_policy: 'self',
+  },
+];
+
+function mockCoursewareList() {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/courseware' && !init?.method) {
+      return { ok: true, json: async () => rows };
+    }
+    return { ok: true, json: async () => ({ success: true }) };
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe('filterCoursewareRows', () => {
+  it('按名称、id、uuid 过滤且忽略首尾空格与大小写', () => {
+    expect(filterCoursewareRows(rows, '  MATH ', 'all').map((row) => row.id)).toEqual(['res_math_1']);
+    expect(filterCoursewareRows(rows, 'TYPING_2', 'all').map((row) => row.id)).toEqual(['res_typing_2']);
+    expect(filterCoursewareRows(rows, 'uuid-typing-3', 'all').map((row) => row.id)).toEqual(['res_typing_3']);
+  });
+
+  it('按已保存策略筛选，非默认策略为自动提交开启或允许 https', () => {
+    const cases: Array<[CoursewarePolicyFilter, string[]]> = [
+      ['autoSubmitOn', ['res_math_1']],
+      ['networkHttps', ['res_typing_2']],
+      ['nonDefault', ['res_math_1', 'res_typing_2']],
+      ['all', ['res_math_1', 'res_typing_2', 'res_typing_3']],
+    ];
+    for (const [filter, expected] of cases) {
+      expect(filterCoursewareRows(rows, '', filter).map((row) => row.id)).toEqual(expected);
+    }
+  });
+
+  it('关键词与策略筛选可叠加', () => {
+    expect(filterCoursewareRows(rows, '打字版', 'networkHttps').map((row) => row.id)).toEqual(['res_typing_2']);
+    expect(filterCoursewareRows(rows, '不存在', 'all')).toEqual([]);
+  });
+});
+
+describe('AdminCoursewarePolicyPanel', () => {
+  it('搜索、组合筛选、计数与清除筛选正常工作', async () => {
+    mockCoursewareList();
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+    expect(await screen.findByText('数学闯关.html')).toBeTruthy();
+
+    const search = screen.getByRole('searchbox', { name: '搜索课件' });
+    fireEvent.change(search, { target: { value: 'uuid-typing-2' } });
+    expect(screen.queryByText('数学闯关.html')).toBeNull();
+    expect(screen.getAllByText('打字版金山画王.html')).toHaveLength(1);
+    expect(screen.getByText('当前显示 1 / 已加载 3 条')).toBeTruthy();
+
+    fireEvent.change(search, { target: { value: '' } });
+    fireEvent.change(screen.getByRole('combobox', { name: '策略筛选' }), {
+      target: { value: 'nonDefault' },
+    });
+    expect(screen.getByText('数学闯关.html')).toBeTruthy();
+    expect(screen.getByText('打字版金山画王.html')).toBeTruthy();
+    expect(screen.queryByText('res_typing_3')).toBeNull();
+    expect(screen.getByText('当前显示 2 / 已加载 3 条')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    expect(screen.getByRole('combobox', { name: '策略筛选' })).toHaveProperty('value', 'all');
+    expect(screen.getAllByText('打字版金山画王.html')).toHaveLength(2);
+  });
+
+  it('无结果时显示空状态并可一键清除搜索与筛选', async () => {
+    mockCoursewareList();
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+    await screen.findByText('数学闯关.html');
+
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索课件' }), {
+      target: { value: '不存在的课件' },
+    });
+    expect(screen.getByText('没有匹配的课件。请检查关键词或调整策略筛选。')).toBeTruthy();
+    expect(screen.getByText('当前显示 0 / 已加载 3 条')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '清除搜索与筛选' }));
+    expect(screen.getByRole('searchbox', { name: '搜索课件' })).toHaveProperty('value', '');
+    expect(screen.getByText('数学闯关.html')).toBeTruthy();
+  });
+
+  it('筛选不丢失未保存的策略草稿，保存后仍可正常提交', async () => {
+    const fetchMock = mockCoursewareList();
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+    await screen.findByText('数学闯关.html');
+
+    const mathRow = screen.getByText('数学闯关.html').closest('li') as HTMLElement;
+    const autoSubmitSelect = within(mathRow).getByRole('combobox', { name: '自动提交' });
+    fireEvent.change(autoSubmitSelect, { target: { value: 'off' } });
+
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索课件' }), {
+      target: { value: 'typing' },
+    });
+    expect(screen.queryByText('数学闯关.html')).toBeNull();
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索课件' }), {
+      target: { value: '数学' },
+    });
+
+    const visibleMathRow = screen.getByText('数学闯关.html').closest('li') as HTMLElement;
+    expect(within(visibleMathRow).getByRole('combobox', { name: '自动提交' })).toHaveProperty('value', 'off');
+    const saveButton = within(visibleMathRow).getByRole('button', { name: '保存' }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(false);
+    fireEvent.click(saveButton);
+
+    await waitFor(() => {
+      const patch = fetchMock.mock.calls.find(
+        ([url, init]) => url === '/api/courseware/res_math_1/policy' && init?.method === 'PATCH',
+      );
+      expect(patch).toBeTruthy();
+      expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ autoSubmit: 'off', network: 'self' });
+    });
+  });
+});

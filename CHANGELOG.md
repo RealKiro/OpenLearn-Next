@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Features
 
+- **课件策略页支持搜索与策略筛选（Issue IL0BHU / P0-1）**：管理员可按课件名称、`id`、`uuid` 搜索，并筛选自动提交开启、允许 https 外网或非默认策略；页面显示当前结果数与已加载总数，无匹配时提供空状态与一键清除筛选。筛选只作用于已保存策略，未保存的逐行草稿在切换关键词后保留；本次不改列表接口与默认策略，500 条截断提示、元数据补充和分页分别由 IL0BHV / IL0BHW / 父单 P1 跟踪。
+
 - **课前广播与课后作业通知接通学生端实时推送（Issue IL02M5）**：教师端两处入口共用 `teacher-broadcast-notice` → `classroom:notice_broadcast` 单向通道，服务端校验任课教师/管理员与班级归属、写入 `classroom_feed` 后按「课节 + 班级」房间投递；教师端动态流改读真实落库事件（不再本地伪造），toast 显示服务端按在场 socket 统计的实际送达人数；学生端收到非阻断通知 toast，重进课节时按当前活动会话补发最近一条。本期只做单向文本通知，不做富媒体与已读回执。
 
 - **互动课件逐题作答明细采集（Issue IL07DM）**：新增平台原生探针 `packages/plugins/answer-detail-probe.ts`，在课件 iframe 内采集**逐题作答明细**（每题选择值 / 文本 / 改答次数 / 耗时 / 能否判定对错），以 `window.LMS.log('answer_detail', …)` 上报，载荷契约为 `openlearn.answer_detail.v1`，键名刻意避开 `score` / `points` / `text` / `completion` 等成绩抽取词表。`data-lms-correct="true"` 标在选项上表示「该选项是正确答案」，探针据此比对；课件未标注时 `isCorrect` 恒为 `null`（平台不猜判分）。探针默认让位于 SCORM / xAPI / H5P 适配器，可用 `window.__LMS_ANSWER_PROBE_DISABLED__` 或 `__LMS_ANSWER_PROBE_HANDLES__[i].stop()` 退出。
