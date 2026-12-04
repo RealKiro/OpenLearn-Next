@@ -15,11 +15,18 @@ import {
 import type { PluginContext } from '@openlearn/plugin-sdk';
 import { hasDataSubmission, hasScoreDisplay, injectScoreSubmissionUsingAI } from './ai-submit-injector.js';
 import { SCORE_MONITOR_SCRIPT, SCORE_MONITOR_SCRIPT_ID, SCORE_MONITOR_SCRIPT_OWNER } from './score-monitor-script.js';
+import {
+  ANSWER_DETAIL_PROBE_ID,
+  ANSWER_DETAIL_PROBE_OWNER,
+  ANSWER_DETAIL_PROBE_SCRIPT,
+  ANSWER_DETAIL_SCHEMA,
+} from './answer-detail-probe.js';
 import { normalizeCompletionRatio } from '../courseware-adapters/completion.js';
 import { resolveProtocolForStorageDir, writeProtocolSidecar } from '../courseware-adapters/node.js';
 import { toSubmissionProtocolSource } from '../courseware-adapters/protocol.js';
 import { resolveDataDir } from '../core/db/backup-paths.js';
 import { resolveCourseDeliveryMode } from '../core/plugin-host/course-delivery-mode.js';
+import { resolvePluginCommandType } from '../core/plugin-host/plugin-namespace.js';
 import {
   aggregateAttemptScore,
   describeAggregation,
@@ -29,6 +36,12 @@ import {
   saveScoreConfig,
   type ScoreAggregation,
 } from './courseware-score.js';
+import {
+  applyQuestionGrades,
+  normalizeGradePayload,
+  readAnswerDetails,
+  splitCollector,
+} from './courseware-answer-details.js';
 // R-4：命令 handler 的 base64 Buffer → 临时 ZIP 文件（安装链路只持路径）
 import { removeTempZip, writeBufferToTempZip } from '../core/esm-loader/install-utils.js';
 import { recordSecurityAudit } from '../core/observability/audit-log.js';
@@ -83,11 +96,12 @@ export const BuiltinPlugin = {
     const lifecycleManager = await ctx.resolve(IPluginLifecycleManagerToken);
     const distributionManager = await ctx.resolve(IPluginDistributionManagerToken);
 
-    // 0. 平台原生「课件运行时脚本」：分数变量监视器（阶段 B）
+    // 0. 平台原生「课件运行时脚本」：分数变量监视器（阶段 B）+ 逐题作答明细探针（IL07DM）
     // 注册点归平台所有（内置插件 critical，永不因第三方插件停用而失效）。
     // 课件 iframe 是 opaque origin，父窗口无法观测其内部变量，注入脚本是唯一通道；
-    // 脚本采集到分数变化后以 `LMS.saveProgress({ score, watch })` 上报，
-    // 由 packages/plugins/courseware-score.ts 按 score_policy 聚合为官方成绩。
+    // 分数监视器采集到分数变化后以 `LMS.saveProgress({ score, watch })` 上报，
+    // 由 packages/plugins/courseware-score.ts 按 score_policy 聚合为官方成绩；
+    // 逐题探针则以 `LMS.log('answer_detail', …)` 上报逐题作答明细（不参与成绩聚合）。
     try {
       const runtimeScriptRegistry: any = await ctx.resolve(ICoursewareRuntimeScriptRegistryToken);
       if (runtimeScriptRegistry && typeof runtimeScriptRegistry.register === 'function') {
@@ -98,10 +112,19 @@ export const BuiltinPlugin = {
           position: 'body-end',
           priority: 200,
         });
+        runtimeScriptRegistry.register(ANSWER_DETAIL_PROBE_OWNER, {
+          id: ANSWER_DETAIL_PROBE_ID,
+          description: '平台原生逐题作答明细探针：采集每题的选择值/文本/耗时并上报 answer_detail 事件',
+          source: ANSWER_DETAIL_PROBE_SCRIPT,
+          position: 'body-end',
+          priority: 210,
+          kind: 'answer-probe',
+          probe: { schema: ANSWER_DETAIL_SCHEMA },
+        });
         nativeRuntimeScriptRegistry = runtimeScriptRegistry;
       }
     } catch (err) {
-      console.warn('[builtin] 注册原生分数变量监视器失败（已忽略）:', (err as Error).message);
+      console.warn('[builtin] 注册原生课件运行时脚本失败（已忽略）:', (err as Error).message);
     }
 
     // 1. LESSON HANDLER
@@ -2297,6 +2320,136 @@ export const BuiltinPlugin = {
       },
     });
 
+    // --- COURSEWARE GET ANSWER DETAILS HANDLER（IL07DM · P1）---
+    // 逐题作答明细的结构化读取（教师复盘 / AI 诊断）。
+    // 能力沿用 `lesson:read`（与上一行的 raw 读取同一口径，不新增能力串）。
+    const getAnswerDetailsCmdType = 'courseware.get_attempt_answer_details';
+    await actionRegistry.register({
+      id: 'core-courseware-get-attempt-answer-details',
+      commandType: getAnswerDetailsCmdType,
+      description:
+        'Get per-question answer details for a courseware attempt ' +
+        '(question id, response, correctness when the courseware declares it, elapsed time)',
+      capabilityRequired: 'lesson:read',
+      inputSchema: {
+        type: 'OBJECT',
+        properties: {
+          attemptId: { type: 'STRING', description: 'ID of the attempt to query' },
+        },
+        required: ['attemptId'],
+      },
+    });
+
+    await commandBus.registerHandler(getAnswerDetailsCmdType, {
+      async execute(command) {
+        const payload = command.payload as { attemptId: string };
+        const { attemptId } = payload;
+        const summary = readAnswerDetails(db, attemptId);
+        return applyPluginGrades(summary, command.actorId);
+      },
+    });
+
+    /**
+     * 插件侧判分合并（IL07DM · P2）。
+     *
+     * 探针只采集「学生选了什么」；对错往往需要课件自己的答案键或判分逻辑，
+     * 那属于插件领域。插件在探针规格里声明 `probe.graderCommand` 后，宿主在这里
+     * 按 `collector` 回查探针、调用 `<owner>.<graderCommand>` 把判定合并进结果。
+     *
+     * 三条不变量：
+     *   1. 失败隔离：单个插件报错/超时不影响读取，保持原判断（多半是 null）；
+     *   2. 只读不写：判分不落库，读时重算（插件升级后重新读即纠正）；
+     *   3. 不猜：插件没给 `isCorrect` 就保持 null，绝不兜底成 false。
+     */
+    async function applyPluginGrades(
+      summary: ReturnType<typeof readAnswerDetails>,
+      actorId: string,
+    ): Promise<ReturnType<typeof readAnswerDetails> & { gradedBy?: Record<string, string> }> {
+      const collectors = new Set(
+        summary.questions
+          .map((question) => question.source)
+          .filter((source): source is string => typeof source === 'string' && source.startsWith('probe:')),
+      );
+      if (collectors.size === 0) return summary;
+
+      let registry: {
+        get?: (owner: string, id: string) => { probe?: { graderCommand?: string } } | null;
+      } | null = null;
+      try {
+        registry = await ctx.resolve(ICoursewareRuntimeScriptRegistryToken);
+      } catch {
+        return summary;
+      }
+      if (!registry || typeof registry.get !== 'function') return summary;
+
+      // 平台自身发布的探针不需要（也不应该）由插件判分。
+      const graderOwners = new Map<string, { owner: string; graderCommand: string; collector: string }>();
+      for (const collector of collectors) {
+        const parsed = splitCollector(collector.slice('probe:'.length));
+        if (!parsed) continue;
+        const script = registry.get(parsed.owner, parsed.id);
+        const graderCommand = script?.probe?.graderCommand;
+        if (typeof graderCommand !== 'string' || !graderCommand.trim()) continue;
+        // 判分按 owner 聚合：一个插件一次调用处理它采集的全部题目。
+        graderOwners.set(`${collector.slice('probe:'.length)}`, {
+          owner: parsed.owner,
+          graderCommand: graderCommand.trim(),
+          collector: collector.slice('probe:'.length),
+        });
+      }
+      if (graderOwners.size === 0) return summary;
+
+      const byOwner = new Map<string, { graderCommand: string; qids: Set<string> }>();
+      for (const entry of graderOwners.values()) {
+        const existing = byOwner.get(entry.owner);
+        if (existing) {
+          for (const qid of summary.questions
+            .filter((q) => q.source === `probe:${entry.collector}`)
+            .map((q) => q.qid)) {
+            existing.qids.add(qid);
+          }
+        } else {
+          byOwner.set(entry.owner, {
+            graderCommand: entry.graderCommand,
+            qids: new Set(summary.questions.filter((q) => q.source === `probe:${entry.collector}`).map((q) => q.qid)),
+          });
+        }
+      }
+
+      let merged = summary as ReturnType<typeof readAnswerDetails> & { gradedBy?: Record<string, string> };
+      for (const [owner, { graderCommand, qids }] of byOwner) {
+        const items = summary.questions
+          .filter((question) => qids.has(question.qid))
+          .map((question) => ({
+            qid: question.qid,
+            kind: question.kind,
+            stem: question.stem,
+            response: question.response,
+            itemId: question.itemId,
+            elapsedMs: question.elapsedMs,
+          }));
+        if (items.length === 0) continue;
+        try {
+          const commandType = resolvePluginCommandType(graderCommand, owner);
+          const gradeCommand = await commandBus.createCommand(
+            commandType,
+            { attemptId: summary.attemptId, items },
+            actorId,
+          );
+          const result = await commandBus.execute(gradeCommand);
+          const grades = normalizeGradePayload(result);
+          if (grades.length > 0) merged = applyQuestionGrades(merged, grades, owner);
+        } catch (err) {
+          // 插件判分是「增强」而不是「前置条件」：失败就保持原判断。
+          console.warn(
+            `[courseware.get_attempt_answer_details] plugin grader "${owner}.${graderCommand}" failed (ignored):`,
+            (err as Error)?.message ?? err,
+          );
+        }
+      }
+      return merged;
+    }
+
     // --- COURSEWARE LIST HANDLER ---
     const listCoursewareCmdType = 'courseware.list';
     await actionRegistry.register({
@@ -2374,13 +2527,14 @@ export const BuiltinPlugin = {
   },
   deactivate: async () => {
     // 回收平台原生运行时脚本（内置插件为 critical，实际不会被停用；此处仅作声明式清理）
+    // 分数监视器与逐题探针同属 '@openlearn/plugin-builtin'，一次 clear 即可覆盖两者。
     try {
       if (nativeRuntimeScriptRegistry && typeof nativeRuntimeScriptRegistry.clear === 'function') {
         nativeRuntimeScriptRegistry.clear(SCORE_MONITOR_SCRIPT_OWNER);
         nativeRuntimeScriptRegistry = null;
       }
     } catch (err) {
-      console.warn('[builtin] 回收原生分数变量监视器失败（已忽略）:', (err as Error).message);
+      console.warn('[builtin] 回收原生课件运行时脚本失败（已忽略）:', (err as Error).message);
     }
     // Cleanups automatically handled by ResourceTracker
   },

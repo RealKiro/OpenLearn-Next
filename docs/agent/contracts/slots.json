@@ -99,6 +99,7 @@
     "course.card.badge",
     "course.list.toolbar.action",
     "course.wizard.quick_apply",
+    "courseware.attempt.answer_details",
     "courseware.card.action",
     "courseware.host",
     "courseware.hub.toolbar",
@@ -201,5 +202,5 @@
     "anchor:whiteboard-toolbar:presentation",
     "anchor:whiteboard-toolbar:rollcall"
   ],
-  "total": 188
+  "total": 189
 }

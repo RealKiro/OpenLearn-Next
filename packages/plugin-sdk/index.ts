@@ -276,6 +276,9 @@ export type {
   CoursewareRuntimeScript,
   IRegisteredCoursewareRuntimeScript,
   ICoursewareRuntimeScriptRegistry,
+  CoursewareAdapterContribution,
+  IRegisteredCoursewareAdapter,
+  ICoursewareAdapterRegistry,
   CommandHandler,
   CommandMetadata,
   EventSubscriber,
@@ -308,6 +311,7 @@ export {
   ICapabilityRegistryToken,
   IAuthSessionBridgeToken,
   ICoursewareRuntimeScriptRegistryToken,
+  ICoursewareAdapterRegistryToken,
   IStageGuardServiceToken,
 } from '../core/di/interfaces.js';
 

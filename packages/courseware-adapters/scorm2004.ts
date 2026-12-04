@@ -37,6 +37,12 @@ export const SCORM2004_ADAPTER_SCRIPT = String.raw`(function () {
   var lastError = '0';
   var timer = null;
 
+  // 逐题交互（cmi.interactions.N.*）：SCORM 2004 的标准作答明细来源。
+  // 平台把它翻译成 answer_detail 事件，与平台原生探针同一契约，
+  // 这样「协议课件」与「普通 HTML 课件」的逐题数据落到同一张表。
+  var interactions = {};
+  var lastInteractionSignature = '';
+
   function text(value) {
     if (value === null || typeof value === 'undefined') return '';
     return String(value);
@@ -75,6 +81,60 @@ export const SCORM2004_ADAPTER_SCRIPT = String.raw`(function () {
     return completion === 'completed' || success === 'passed' || success === 'failed';
   }
 
+  function interactionIndex(name) {
+    var prefix = 'cmi.interactions.';
+    if (name.indexOf(prefix) !== 0) return null;
+    var rest = name.slice(prefix.length);
+    var dot = rest.indexOf('.');
+    if (dot <= 0 || dot === rest.length - 1) return null;
+    return { index: rest.slice(0, dot), field: rest.slice(dot + 1) };
+  }
+
+  function recordInteraction(name, value) {
+    var parsed = interactionIndex(name);
+    if (!parsed) return;
+    if (!interactions[parsed.index]) interactions[parsed.index] = {};
+    interactions[parsed.index][parsed.field] = text(value);
+  }
+
+  /** 对错只认 SCORM 的 result：correct / incorrect 之外一律 null（平台不猜）。 */
+  function interactionItems() {
+    var items = [];
+    var indexes = Object.keys(interactions);
+    for (var i = 0; i < indexes.length; i++) {
+      var index = indexes[i];
+      var entry = interactions[index] || {};
+      var result = text(entry.result).toLowerCase();
+      var item = {
+        qid: entry.id ? text(entry.id) : 'interaction-' + index,
+        kind: entry.type ? text(entry.type) : 'interaction',
+        response: entry.learner_response ? text(entry.learner_response) : '',
+        isCorrect: result === 'correct' ? true : result === 'incorrect' ? false : null
+      };
+      if (entry.description) item.stem = text(entry.description);
+      items.push(item);
+    }
+    return items;
+  }
+
+  function reportInteractions() {
+    if (!window.LMS || typeof window.LMS.log !== 'function') return;
+    var items = interactionItems();
+    if (!items.length) return;
+    var signature = JSON.stringify(items);
+    if (signature === lastInteractionSignature) return;
+    lastInteractionSignature = signature;
+    try {
+      window.LMS.log('answer_detail', {
+        schema: 'openlearn.answer_detail.v1',
+        collector: 'protocol:scorm-2004',
+        items: items
+      });
+    } catch (err) {
+      /* 明细上报失败不影响成绩链路 */
+    }
+  }
+
   function buildPayload() {
     var payload = {
       protocol: 'scorm-2004',
@@ -91,6 +151,7 @@ export const SCORM2004_ADAPTER_SCRIPT = String.raw`(function () {
 
   function send(complete) {
     if (!window.LMS) return;
+    reportInteractions();
     var payload = buildPayload();
     if (complete) {
       payload.completion = 1;
@@ -136,6 +197,12 @@ export const SCORM2004_ADAPTER_SCRIPT = String.raw`(function () {
       return 'false';
     }
     values[name] = text(value);
+    if (name.indexOf('cmi.interactions.') === 0) {
+      recordInteraction(name, value);
+      // 交互明细独立上报：不等成绩终态，作答一发生就让教师端看得到。
+      reportInteractions();
+      return 'true';
+    }
     if (
       name === 'cmi.score.raw' ||
       name === 'cmi.score.scaled' ||

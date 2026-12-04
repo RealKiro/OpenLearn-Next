@@ -10,7 +10,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { Worker } from 'node:worker_threads';
 import { parentPort } from 'node:worker_threads';
 import { ServiceHost } from '../service-host.js';
-import { BASE_WORKER_SERVICE_TOKENS } from '../worker-manager.js';
+import { ALL_SERVICE_TOKENS, BASE_WORKER_SERVICE_TOKENS } from '../worker-manager.js';
 // L-2 阶段 1：遮蔽段的测试入口跟着代码搬到了 bootstrap 模块 ——
 // 它原本住在 worker-manager.ts 里，对着一整段 881 行的模板做字符串手术。
 import { extractProcessMaskingBlock } from '../bootstrap/index.js';
@@ -96,8 +96,17 @@ describe('白名单收敛', () => {
   });
 
   it('IPluginHost 在全量白名单常量中仍保留（供需要它的插件走条件授予）', () => {
-    // ALL_SERVICE_TOKENS 是兼容性超集，不改它以免破坏外部引用
-    expect(BASE_WORKER_SERVICE_TOKENS.length).toBe(10);
+    // 原先此处硬编码 `toBe(10)` —— 新增白名单条目必然打红，而红的时候没人知道
+    // 该改数字还是真的有安全问题（与 openlearn-dts-parity 里硬编码 33 的旧坑同构）。
+    // 改为断言「安全不变量」：
+    //   1. 特权服务 IPluginHost 不得进基础白名单（否则沙箱插件可互相安装/激活）；
+    //   2. ALL_SERVICE_TOKENS 必须完整包含 BASE（兼容性超集不能漏条目）；
+    //   3. 基础白名单无重复。
+    expect(BASE_WORKER_SERVICE_TOKENS).not.toContain('@openlearn/core:IPluginHost');
+    for (const token of BASE_WORKER_SERVICE_TOKENS) {
+      expect(ALL_SERVICE_TOKENS).toContain(token);
+    }
+    expect(new Set(BASE_WORKER_SERVICE_TOKENS).size).toBe(BASE_WORKER_SERVICE_TOKENS.length);
   });
 });
 

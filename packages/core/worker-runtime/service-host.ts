@@ -533,6 +533,23 @@ export class ServiceHost {
       this.registeredPersonaIds.clear();
     }
 
+    // Clean up worker-registered courseware runtime scripts
+    // （owner 注入在 handleInvoke 拦截处完成；此处按 owner 批量回收）
+    try {
+      const ownerId = this.pluginId || this.pluginActorId.replace(/^plugin:/, '');
+      const registry = (await this.resolveService('@openlearn/core:ICoursewareRuntimeScriptRegistry')) as {
+        clear?: (owner?: string) => void;
+      } | null;
+      registry?.clear?.(ownerId);
+
+      const adapterRegistry = (await this.resolveService('@openlearn/core:ICoursewareAdapterRegistry')) as {
+        clear?: (owner?: string) => void;
+      } | null;
+      adapterRegistry?.clear?.(ownerId);
+    } catch (err) {
+      console.error(`[ServiceHost] Failed to clear courseware runtime scripts on dispose:`, err);
+    }
+
     // Clean up pending HTTP requests (reject with termination error)
     if (this.pendingHttpRequests.size > 0) {
       for (const [, pending] of this.pendingHttpRequests) {
@@ -1083,6 +1100,88 @@ export class ServiceHost {
             this.registeredPersonaIds.delete(personaId);
           }
           transport.postMessage({ type: 'result', invokeId: msg.invokeId, value: undefined });
+          return;
+        }
+      }
+
+      // ── Intercept ICoursewareRuntimeScriptRegistry（owner 注入 & 归属清理）──
+      //
+      // 注册表 key 是 `${owner}::${id}` 且 `register` 直接覆盖：worker 插件若能自报
+      // owner，就能覆盖平台自己的监视器脚本（会跑在每个学生的课件 iframe 里），
+      // 或用 `clear()` 把全平台的脚本清空。这里一律以插件身份注入 owner（IL07DM）。
+      if (msg.token === '@openlearn/core:ICoursewareRuntimeScriptRegistry') {
+        const registry = service as {
+          register?: (owner: string, script: unknown) => void;
+          unregister?: (owner: string, id: string) => void;
+          clear?: (owner?: string) => void;
+          get?: (owner: string, id: string) => unknown;
+        };
+        const ownerId = this.pluginId || this.pluginActorId.replace(/^plugin:/, '');
+        if (msg.method === 'register') {
+          const [, script] = effectiveArgs as [string, unknown];
+          registry?.register?.(ownerId, script);
+          transport.postMessage({ type: 'result', invokeId: msg.invokeId, value: undefined });
+          return;
+        }
+        if (msg.method === 'unregister') {
+          const [, id] = effectiveArgs as [string, string];
+          registry?.unregister?.(ownerId, id);
+          transport.postMessage({ type: 'result', invokeId: msg.invokeId, value: undefined });
+          return;
+        }
+        if (msg.method === 'clear') {
+          // 只允许清理自己的脚本：省略 owner 会清空全平台（含平台自己的探针）。
+          registry?.clear?.(ownerId);
+          transport.postMessage({ type: 'result', invokeId: msg.invokeId, value: undefined });
+          return;
+        }
+        if (msg.method === 'get') {
+          // 同样只允许查自己名下的脚本，避免插件枚举平台注入内容。
+          const [, id] = effectiveArgs as [string, string];
+          transport.postMessage({
+            type: 'result',
+            invokeId: msg.invokeId,
+            value: registry?.get?.(ownerId, id) ?? null,
+          });
+          return;
+        }
+      }
+
+      // ── Intercept ICoursewareAdapterRegistry（owner 注入）──────────────
+      //
+      // 协议适配器会**替代**平台内置适配器注入课件 iframe（成绩与完成态都经由它上报），
+      // 因此与运行时脚本注册表同款处理：owner 一律取插件身份，插件不可冒用（IL07DM · P3）。
+      if (msg.token === '@openlearn/core:ICoursewareAdapterRegistry') {
+        const registry = service as {
+          register?: (owner: string, adapter: unknown) => void;
+          unregister?: (owner: string, id: string) => boolean;
+          clear?: (owner?: string) => void;
+          get?: (owner: string, id: string) => unknown;
+        };
+        const ownerId = this.pluginId || this.pluginActorId.replace(/^plugin:/, '');
+        if (msg.method === 'register') {
+          const [, adapter] = effectiveArgs as [string, unknown];
+          registry?.register?.(ownerId, adapter);
+          transport.postMessage({ type: 'result', invokeId: msg.invokeId, value: undefined });
+          return;
+        }
+        if (msg.method === 'unregister') {
+          const [, id] = effectiveArgs as [string, string];
+          transport.postMessage({ type: 'result', invokeId: msg.invokeId, value: registry?.unregister?.(ownerId, id) });
+          return;
+        }
+        if (msg.method === 'clear') {
+          registry?.clear?.(ownerId);
+          transport.postMessage({ type: 'result', invokeId: msg.invokeId, value: undefined });
+          return;
+        }
+        if (msg.method === 'get') {
+          const [, id] = effectiveArgs as [string, string];
+          transport.postMessage({
+            type: 'result',
+            invokeId: msg.invokeId,
+            value: registry?.get?.(ownerId, id) ?? null,
+          });
           return;
         }
       }

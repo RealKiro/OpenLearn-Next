@@ -111,6 +111,154 @@ Content-Type: application/json
 6. `publishAttemptUpdated(attemptId, 'log')` → 内核事件 `courseware.attempt_updated` → socket `courseware-attempt-updated`
 7. `kernelContainer.eventBus.publish({ type: 'courseware.event_logged', source: 'builtin.courseware', payload: { attemptId, eventType, payload } })`
 
+### 非分数事件：`answer_detail`（逐题作答明细）
+
+`eventType` 以 `answer_detail` 开头的事件是**逐题作答明细**，由平台原生探针 `packages/plugins/answer-detail-probe.ts` 在课件 iframe 内采集后经 `window.LMS.log('answer_detail', …)` 上报。它与普通 log 的关键差别是**不参与成绩管道**：
+
+- 跳过 `extractScoreCommentCompletion()`；
+- 跳过 `aggregateAttemptScore()` 的样本池（`packages/plugins/courseware-score.ts` 的 `samplesFromRows` 按 `isNonScoringEventType` 排除）；
+- **不 UPSERT `submission_result`**（上述副作用第 2~4 条对这类事件均不生效）；
+- 仍会写入 `submission_raw`（及已关联 Surface 的 `learning_surface_events`），并照常发布 `courseware.event_logged`、触发 `courseware.attempt_updated`。
+
+这条排除是硬约束：明细载荷天然会带 `points` / `correct` / `text` 等词，若不排除，`LATEST` 策略下明细里的数字会直接改写官方成绩、明细文本会被写成评语。
+
+#### 载荷契约 `openlearn.answer_detail.v1`
+
+```json
+{
+  "eventType": "answer_detail",
+  "payload": {
+    "schema": "openlearn.answer_detail.v1",
+    "collector": "@openlearn/plugin-builtin:answer-detail-probe",
+    "items": [
+      {
+        "qid": "q1",
+        "kind": "single",
+        "response": "B",
+        "label": "10",
+        "stem": "二进制 1010 等于十进制多少？",
+        "isCorrect": true,
+        "elapsedMs": 4200,
+        "seq": 3,
+        "changes": 1
+      }
+    ]
+  }
+}
+```
+
+| 字段        | 类型                                | 说明                                                                                            |
+| ----------- | ----------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `qid`       | string                              | 题号，取 `data-lms-qid` → 控件 `name` → 控件 `id`                                               |
+| `kind`      | `single`/`multiple`/`select`/`text` | 由控件类型推导                                                                                  |
+| `response`  | string \| string[]                  | 当前作答；多选为按 DOM 顺序排列的数组                                                           |
+| `stem`      | string?                             | 题干，截断 200 字；取不到则缺省                                                                 |
+| `isCorrect` | boolean \| null                     | **只在课件标注时才有值**：`data-lms-correct="true"` 标在选项上表示该选项为正确答案；否则 `null` |
+| `elapsedMs` | number                              | 首次作答到本次上报的毫秒数                                                                      |
+| `changes`   | number                              | 该题改答次数（首次为 1）                                                                        |
+| `seq`       | number                              | 会话内单调序号                                                                                  |
+
+**载荷键名纪律**：明细载荷**禁用** `score` / `grade` / `result` / `point` / `points` / `mark` / `marks` / `comment` / `feedback` / `msg` / `message` / `text` / `note` / `memo` / `completion` / `progress` / `done` / `finished` / `completed` / `percentage` —— 它们同时命中上述两张抽取词表。
+
+#### 第三方插件接管
+
+`CoursewareRuntimeScript` 支持 `kind: 'answer-probe'` + `probe.schema`，插件可注册自己的探针并按 `protocols`（如 `['scorm-2004']`）或精确 `coursewareId` 限定作用域；宿主按「作用域具体度」仲裁（精确课件 > 协议 > 全局，同层按 `priority` 升序，首个 `exclusive !== false` 者生效）。`owner` 由宿主注入为插件身份，插件无法覆盖平台自带的探针。见 `docs/architecture/whiteboard-subsystems.md` §课件运行时脚本扩展点与成绩采集。
+
+---
+
+## 2b. `GET /api/courseware/attempts/:attemptId/answers` — 逐题作答明细
+
+### 用途
+
+教师复盘 / AI 诊断用的**结构化**逐题视图。来源是 `courseware_answer_details` 表（迁移
+`091_courseware_answer_details.sql`），由 `answer_detail` 事件归一而来
+（`packages/plugins/courseware-answer-details.ts` 的 `normalizeAnswerDetailPayload`）。
+
+归属校验与 `/raw` **逐字一致**（学生本人 / 任课教师 / 管理员），实现共用
+`server/routes/courseware.ts` 的 `canReadAttempt()`。
+
+### 请求
+
+```
+GET /api/courseware/attempts/:attemptId/answers
+```
+
+### 响应
+
+```json
+{
+  "attemptId": "atk_...",
+  "questions": [
+    {
+      "qid": "q1",
+      "itemId": null,
+      "kind": "single",
+      "stem": "二进制 1010 等于十进制多少？",
+      "response": "B",
+      "label": "10",
+      "isCorrect": true,
+      "score": null,
+      "maxScore": null,
+      "elapsedMs": 4200,
+      "changes": 1,
+      "source": "probe:@openlearn/plugin-builtin:answer-detail-probe",
+      "firstAt": 1730000000000,
+      "lastAt": 1730000004200
+    }
+  ],
+  "total": 3,
+  "judged": 2,
+  "correct": 1,
+  "unknown": 1,
+  "answered": 3
+}
+```
+
+- `judged` / `unknown`：**三态**统计 —— `isCorrect === null` 表示课件没标注、插件也没判分，
+  计入 `unknown` 而不是「错误」。
+- `questions` 按 `firstAt` 升序（作答顺序），便于按学生实际作答轨迹复盘。
+- 表不存在时（旧库未跑迁移 091）返回空 `questions`，不报错。
+- 命令层等价入口：`courseware.get_attempt_answer_details`（`capabilityRequired: 'lesson:read'`，
+  与 `/raw` 同一口径，未新增能力串），AI Agent 可直接调用。
+
+### 插件判分（P2）
+
+明细里的 `isCorrect` 有两种来源：
+
+1. **课件自己标注**（`data-lms-correct` / SCORM 的 `cmi.interactions.N.result`）；
+2. **插件判分命令** —— 探针规格声明 `probe.graderCommand` 后，宿主在读取时调用
+   `<pluginId>.<graderCommand>`（入参 `{ attemptId, items }`，返回
+   `{ items: [{ qid, isCorrect?, score?, maxScore? }] }`），把判定合并进响应并在
+   `gradedBy` 里标注每题是谁判的。失败/超时保持原判断，绝不影响读取本身。
+
+### 错误
+
+- `401` / `403` / `404` — 与 `/raw` 相同（未登录 / 越权 / attempt 不存在）
+
+---
+
+## 2c. 协议适配器注册表（P3，插件面）
+
+`packages/core/di/courseware-adapter-registry.ts` 的 `ICoursewareAdapterRegistry`
+（Token `@openlearn/core:ICoursewareAdapterRegistry`）让插件接管某个课件协议的翻译层：
+
+```ts
+const registry = await ctx.resolve(ICoursewareAdapterRegistryToken);
+registry.register(ctx.pluginId, {
+  id: 'lti-1p3',
+  protocol: 'xapi', // html | scorm-12 | scorm-2004 | xapi | h5p
+  position: 'head',
+  source: `<script 内容>`,
+});
+```
+
+- 插件一旦接管某协议，**内置适配器不再注入**（两套 `window.API` 同时挂会互相覆盖，
+  行为取决于注入顺序）。
+- `owner` 由宿主注入为插件身份，插件无法覆盖平台或其他插件的适配器；停用时按 owner 回收。
+- `source` 是纯字符串脚本，worker / process 隔离模式的插件同样可注册。
+- SCORM 2004 适配器已把 `cmi.interactions.N.*` 翻译成 `answer_detail` 事件（`collector: 'protocol:scorm-2004'`），
+  对错只认 `result` 的 `correct` / `incorrect`，其余为 `null`。
+
 ---
 
 ## 3. `POST /api/courseware/attempts/:attemptId/submit` — 最终提交

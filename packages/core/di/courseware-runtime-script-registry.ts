@@ -24,6 +24,7 @@ import type {
   ICoursewareRuntimeScriptRegistry,
   IRegisteredCoursewareRuntimeScript,
 } from './interfaces.js';
+import type { CoursewareProtocol } from '../../courseware-adapters/types.js';
 
 /** 默认执行顺序（数字越小越先执行） */
 const DEFAULT_PRIORITY = 100;
@@ -53,6 +54,7 @@ export class CoursewareRuntimeScriptRegistry implements ICoursewareRuntimeScript
     this.scripts.set(CoursewareRuntimeScriptRegistry.key(owner, script.id), {
       ...script,
       owner,
+      kind: script.kind === 'answer-probe' ? 'answer-probe' : 'generic',
       priority: typeof script.priority === 'number' ? script.priority : DEFAULT_PRIORITY,
       position: script.position === 'head' ? 'head' : DEFAULT_POSITION,
     });
@@ -61,6 +63,12 @@ export class CoursewareRuntimeScriptRegistry implements ICoursewareRuntimeScript
   /** 注销某个 owner 下的单个脚本 */
   unregister(owner: string, id: string): void {
     this.scripts.delete(CoursewareRuntimeScriptRegistry.key(owner, id));
+  }
+
+  /** 按 owner + id 精确取一条脚本（不论作用域），供明细读取回查探针规格。 */
+  get(owner: string, id: string): IRegisteredCoursewareRuntimeScript | null {
+    if (!owner || !id) return null;
+    return this.scripts.get(CoursewareRuntimeScriptRegistry.key(owner, id)) ?? null;
   }
 
   /**
@@ -82,9 +90,14 @@ export class CoursewareRuntimeScriptRegistry implements ICoursewareRuntimeScript
   /**
    * 列出对目标课件生效的脚本（已按 priority 升序排序）。
    *
-   * @param courseware - 目标课件的 `id` / `uuid`；省略时只返回「全局脚本」（两者均未限定者）
+   * @param courseware - 目标课件的 `id` / `uuid` / `protocol`；省略时只返回「全局脚本」
+   *   （三者均未限定者）
    */
-  list(courseware?: { id?: string; uuid?: string }): IRegisteredCoursewareRuntimeScript[] {
+  list(courseware?: {
+    id?: string;
+    uuid?: string;
+    protocol?: CoursewareProtocol;
+  }): IRegisteredCoursewareRuntimeScript[] {
     const matched: IRegisteredCoursewareRuntimeScript[] = [];
     for (const entry of this.scripts.values()) {
       if (this.matches(entry, courseware)) matched.push(entry);
@@ -103,16 +116,36 @@ export class CoursewareRuntimeScriptRegistry implements ICoursewareRuntimeScript
   /**
    * 判定脚本是否对目标课件生效。
    *
-   * - 未限定 `coursewareId` 也未限定 `coursewareUuid` → 全局脚本，对所有课件生效；
-   * - 限定了任一者 → 需要与传入的 `courseware` 对应字段精确相等（两者都命中任一即算命中）。
+   * - 未限定 `coursewareId` / `coursewareUuid` / `protocols` → 全局脚本，对所有课件生效；
+   * - 限定了任一者 → 需要与传入的 `courseware` 对应字段精确相等（命中任一即算命中）。
+   *
+   * `protocols` 作用域是「命中任一即生效」：宿主在渲染期才知道课件协议
+   * （`server/routes/shared.ts` 的 `injectLmsSdk`），协议未知时（白板 srcDoc 等
+   * 无协议上下文的路径）传入 undefined，此时带 `protocols` 的脚本不命中。
    */
-  private matches(entry: IRegisteredCoursewareRuntimeScript, courseware?: { id?: string; uuid?: string }): boolean {
+  private matches(
+    entry: IRegisteredCoursewareRuntimeScript,
+    courseware?: { id?: string; uuid?: string; protocol?: CoursewareProtocol },
+  ): boolean {
     const scopedById = typeof entry.coursewareId === 'string' && entry.coursewareId.length > 0;
     const scopedByUuid = typeof entry.coursewareUuid === 'string' && entry.coursewareUuid.length > 0;
-    if (!scopedById && !scopedByUuid) return true;
+    const scopedByProtocol = Array.isArray(entry.protocols) && entry.protocols.length > 0;
+    if (!scopedById && !scopedByUuid && !scopedByProtocol) return true;
     if (!courseware) return false;
     if (scopedById && courseware.id && entry.coursewareId === courseware.id) return true;
     if (scopedByUuid && courseware.uuid && entry.coursewareUuid === courseware.uuid) return true;
+    if (scopedByProtocol && courseware.protocol && entry.protocols?.includes(courseware.protocol)) return true;
     return false;
+  }
+
+  /**
+   * 采集器（`kind === 'answer-probe'`）的作用域具体度：越大越具体。
+   * 精确课件（id / uuid）> 协议 > 全局。
+   */
+  static probeSpecificity(entry: IRegisteredCoursewareRuntimeScript): number {
+    if (typeof entry.coursewareId === 'string' && entry.coursewareId.length > 0) return 3;
+    if (typeof entry.coursewareUuid === 'string' && entry.coursewareUuid.length > 0) return 3;
+    if (Array.isArray(entry.protocols) && entry.protocols.length > 0) return 2;
+    return 1;
   }
 }

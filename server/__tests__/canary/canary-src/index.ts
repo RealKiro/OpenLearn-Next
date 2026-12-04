@@ -211,6 +211,9 @@ export default {
       '@openlearn/core:IAIService',
       '@openlearn/core:IDatabase',
       '@openlearn/core:ILessonOutlineService',
+      // IL07DM：课件运行时脚本 / 协议适配器注册表已进 BASE（插件可注册探针与协议适配器）
+      '@openlearn/core:ICoursewareRuntimeScriptRegistry',
+      '@openlearn/core:ICoursewareAdapterRegistry',
       // 2026-10-04：IPluginHost 已移出 worker 基础白名单（沙箱插件不应能安装/
       // 激活其他插件）。内置插件仍可用 —— 它们默认 inline，不经过此白名单。
     ]);

@@ -51,6 +51,7 @@
     "classroom.post_class.widget",
     "courseware.viewer.toolbar",
     "courseware.viewer.overlay",
+    "courseware.attempt.answer_details",
     "courseware.host",
     "classroom.portal.telemetry",
     "classroom.portal.course_badge",
@@ -205,7 +206,7 @@
     "courseware.hub.toolbar",
     "courseware.card.action"
   ],
-  "a_total": 90,
+  "a_total": 91,
   "b_total": 110,
   "a_not_in_extension_slot": [
     "ai.persona.provider",

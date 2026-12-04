@@ -1431,6 +1431,33 @@ declare class PluginRuntimeComposition {
 // 插件注册后、在互动课件 iframe（opaque origin）内部执行的脚本扩展点。
 // 服务端渲染课件 HTML 时是唯一投递位置（injectLmsSdk），故 list() 为同步。
 
+/** 课件运行时脚本的语义类别。 */
+type CoursewareScriptKind = 'generic' | 'answer-probe';
+
+/**
+ * 逐题作答明细探针的契约声明（纯数据，跨隔离模式可用）。
+ * 平台不猜判分：`isCorrect` 只在课件自己标注（`data-lms-correct`）时才有值。
+ */
+interface CoursewareAnswerProbeSpec {
+  schema: 'openlearn.answer_detail.v1';
+  fields?: {
+    qid?: string;
+    stem?: string;
+    response?: string;
+    isCorrect?: string;
+    elapsedMs?: string;
+    seq?: string;
+  };
+  itemMap?: Record<string, string>;
+  /**
+   * 插件侧判分命令（可选）。宿主在**读取明细时**调用 `<pluginId>.<graderCommand>`，
+   * 入参 `{ attemptId, items }`，期望返回 `{ items: [{ qid, isCorrect?, score?, maxScore? }] }`。
+   * 失败/超时保持原判断（多半是 null），不影响读取本身。命令需自带 ActionDescriptor。
+   */
+  graderCommand?: string;
+  exclusive?: boolean;
+}
+
 interface CoursewareRuntimeScript {
   /** 脚本标识，同一 owner 内唯一；重复注册同一 id 视为覆盖 */
   id: string;
@@ -1440,6 +1467,12 @@ interface CoursewareRuntimeScript {
   coursewareId?: string;
   /** 仅对指定课件生效（对应 `courseware.uuid`） */
   coursewareUuid?: string;
+  /** 仅对指定课件协议生效（如 ['scorm-2004']）；命中任一作用域即生效 */
+  protocols?: Array<'html' | 'scorm-12' | 'scorm-2004' | 'xapi' | 'h5p'>;
+  /** 语义类别；缺省为 'generic'（宿主只注入不解释） */
+  kind?: CoursewareScriptKind;
+  /** `kind === 'answer-probe'` 时的采集契约声明 */
+  probe?: CoursewareAnswerProbeSpec;
   /** 注入位置，默认 'body-end'（Bridge SDK 之后，DOM 已可访问） */
   position?: 'head' | 'body-end';
   /** 执行顺序，升序；默认 100 */
@@ -1453,11 +1486,50 @@ interface IRegisteredCoursewareRuntimeScript extends CoursewareRuntimeScript {
   priority: number;
 }
 
+interface CoursewareAdapterContribution {
+  id: string;
+  protocol: 'html' | 'scorm-12' | 'scorm-2004' | 'xapi' | 'h5p';
+  position?: 'head' | 'body-end';
+  source: string;
+  priority?: number;
+}
+
+interface IRegisteredCoursewareAdapter {
+  id: string;
+  protocol: 'html' | 'scorm-12' | 'scorm-2004' | 'xapi' | 'h5p';
+  position: 'head' | 'body-end';
+  priority: number;
+  source: string;
+  owner: string;
+}
+
+/**
+ * 课件协议适配器注册表（IL07DM · P3）。
+ *
+ * 与「课件运行时脚本扩展点」的边界：运行时脚本是**叠加**的通用探针；协议适配器是
+ * **替代**内置适配器来翻译某个协议。`source` 是纯字符串脚本，worker 模式同样可注册。
+ */
+interface ICoursewareAdapterRegistry {
+  register(owner: string, adapter: CoursewareAdapterContribution): void;
+  unregister(owner: string, id: string): boolean;
+  clear(owner?: string): void;
+  get(owner: string, id: string): IRegisteredCoursewareAdapter | null;
+  list(protocol?: 'html' | 'scorm-12' | 'scorm-2004' | 'xapi' | 'h5p'): IRegisteredCoursewareAdapter[];
+  hasProtocol(protocol: 'html' | 'scorm-12' | 'scorm-2004' | 'xapi' | 'h5p'): boolean;
+  listOwners(): string[];
+}
+
 interface ICoursewareRuntimeScriptRegistry {
   register(owner: string, script: CoursewareRuntimeScript): void;
   unregister(owner: string, id: string): void;
   clear(owner?: string): void;
-  list(courseware?: { id?: string; uuid?: string }): IRegisteredCoursewareRuntimeScript[];
+  list(courseware?: {
+    id?: string;
+    uuid?: string;
+    protocol?: 'html' | 'scorm-12' | 'scorm-2004' | 'xapi' | 'h5p';
+  }): IRegisteredCoursewareRuntimeScript[];
+  /** 按 owner + id 精确取一条脚本（不论作用域），用于按 collector 回查探针规格。 */
+  get(owner: string, id: string): IRegisteredCoursewareRuntimeScript | null;
   listOwners(): string[];
 }
 
@@ -1740,6 +1812,7 @@ declare const IExtensionCatalogToken: Token<IExtensionCatalog>;
 declare const IPluginCapabilityGatewayToken: Token<IPluginCapabilityGateway>;
 declare const IPluginDistributionManagerToken: Token<IPluginDistributionManager>;
 declare const ICoursewareRuntimeScriptRegistryToken: Token<ICoursewareRuntimeScriptRegistry>;
+declare const ICoursewareAdapterRegistryToken: Token<ICoursewareAdapterRegistry>;
 declare const IClassroomLifecycleServiceToken: Token<IClassroomLifecycleService>;
 declare const IClassroomActivityCatalogToken: Token<IClassroomActivityCatalog>;
 declare const IInteractionRuntimeServiceToken: Token<IInteractionRuntimeService>;
@@ -2136,6 +2209,9 @@ export type {
   CoursewareRuntimeScript,
   IRegisteredCoursewareRuntimeScript,
   ICoursewareRuntimeScriptRegistry,
+  ICoursewareAdapterRegistry,
+  IRegisteredCoursewareAdapter,
+  CoursewareAdapterContribution,
   ClassroomLifecycleStage,
   StageGuardResult,
   ClassroomStageGuard,
@@ -2255,6 +2331,7 @@ export {
   IExtensionCatalogToken,
   IPluginDistributionManagerToken,
   ICoursewareRuntimeScriptRegistryToken,
+  ICoursewareAdapterRegistryToken,
   IClassroomLifecycleServiceToken,
   IClassroomActivityCatalogToken,
   IInteractionRuntimeServiceToken,

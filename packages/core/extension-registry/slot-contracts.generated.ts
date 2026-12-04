@@ -22,10 +22,10 @@ export interface SlotPropsContract {
 }
 
 /** 槽位总数（`ExtensionSlot` 联合类型成员数，用于目录 API 的自描述）。 */
-export const SLOT_TOTAL = 188;
+export const SLOT_TOTAL = 189;
 
 /** 有 props 契约的槽位数。 */
-export const SLOT_WITH_PROPS_CONTRACT = 91;
+export const SLOT_WITH_PROPS_CONTRACT = 92;
 
 export const SLOT_PROPS_CONTRACTS: Readonly<Record<string, SlotPropsContract>> = {
   'admin.dashboard.card': {
@@ -696,6 +696,20 @@ export const SLOT_PROPS_CONTRACTS: Readonly<Record<string, SlotPropsContract>> =
       { name: 'courses', type: 'any[]', optional: true },
       { name: 'lang', type: 'string', optional: true },
       { name: 'onRefresh', type: '() => void', optional: true },
+      { name: 'dispatcher', type: 'IHostActionDispatcher', optional: true },
+    ],
+  },
+  'courseware.attempt.answer_details': {
+    propsType: 'CoursewareAnswerDetailSlotProps',
+    fields: [
+      { name: 'attemptId', type: 'string', optional: false },
+      { name: 'coursewareId', type: 'string | null', optional: true },
+      {
+        name: 'question',
+        type: '{\n    qid: string;\n    kind: string | null;\n    stem: string | null;\n    response: unknown;\n    label: string | null;\n    isCorrect: boolean | null;\n    score: number | null;\n    maxScore: number | null;\n    elapsedMs: number | null;\n    changes: number;\n    source: string | null;\n  }',
+        optional: false,
+      },
+      { name: 'lang', type: "'zh' | 'en'", optional: true },
       { name: 'dispatcher', type: 'IHostActionDispatcher', optional: true },
     ],
   },

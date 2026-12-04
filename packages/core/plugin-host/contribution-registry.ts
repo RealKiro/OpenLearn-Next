@@ -447,6 +447,13 @@ export interface CoursewareViewerOverlayConfig {
   icon?: string;
 }
 
+/** A contribution to the courseware.attempt.answer_details slot（逐题作答明细的题级附加区）。 */
+export interface CoursewareAnswerDetailConfig {
+  id: string;
+  title: string;
+  icon?: string;
+}
+
 /**
  * A contribution to the `courseware.host` slot。
  *
@@ -1141,6 +1148,7 @@ export type ContributionConfig =
   | PostClassWidgetConfig
   | CoursewareViewerToolbarConfig
   | CoursewareViewerOverlayConfig
+  | CoursewareAnswerDetailConfig
   | CoursewareHostConfig
   | PortalTelemetryConfig
   | PortalCourseBadgeConfig

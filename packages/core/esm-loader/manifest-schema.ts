@@ -1178,6 +1178,7 @@ const contributesSchema = z
     'classroom.post_class.widget': z.array(postClassWidgetSchema).optional(),
     'courseware.viewer.toolbar': z.array(coursewareViewerToolbarSchema).optional(),
     'courseware.viewer.overlay': z.array(coursewareViewerOverlaySchema).optional(),
+    'courseware.attempt.answer_details': z.array(frontendSlotEntrySchema).optional(),
     'courseware.host': z.array(coursewareHostSchema).optional(),
     'classroom.portal.telemetry': z.array(portalTelemetrySchema).optional(),
     'classroom.portal.course_badge': z.array(portalCourseBadgeSchema).optional(),

@@ -12,6 +12,7 @@ import {
   readAttemptRawEvents,
   getNested,
   isKnownScorePolicy,
+  isNonScoringEventType,
   listScoreConfigs,
   normalizeScorePolicy,
   parseScoreFields,
@@ -289,6 +290,32 @@ describe('courseware-score helpers', () => {
       const samples = collectScoreSamples(db as any, 'att-4');
       expect(samples.map((s) => s.value)).toEqual([55, 91]);
       expect(aggregateAttemptScore(db as any, 'att-4').finalScore).toBe(91);
+    });
+
+    it('逐题明细事件不参与成绩采样（即使载荷含 points/correct）', () => {
+      seedAttempt('att-detail', 'cw-detail');
+      saveScoreConfig(db, { coursewareId: 'cw-detail', scorePolicy: 'MAX' });
+      seedSample('att-detail', { score: 60 }, 1000);
+      // 逐题明细：载荷里刻意带 points / correct（会命中通用分数词表）
+      seedSample(
+        'att-detail',
+        { schema: 'openlearn.answer_detail.v1', items: [{ qid: 'q1', points: 100, correct: 1 }] },
+        2000,
+        'answer_detail',
+      );
+
+      const samples = collectScoreSamples(db, 'att-detail');
+      expect(samples.map((s) => s.value)).toEqual([60]);
+      expect(aggregateAttemptScore(db, 'att-detail').finalScore).toBe(60);
+    });
+
+    it('isNonScoringEventType 识别明细前缀（含大小写与首尾空白）', () => {
+      expect(isNonScoringEventType('answer_detail')).toBe(true);
+      expect(isNonScoringEventType('  ANSWER_DETAIL  ')).toBe(true);
+      expect(isNonScoringEventType('answer_detail:q1')).toBe(true);
+      expect(isNonScoringEventType('progress')).toBe(false);
+      expect(isNonScoringEventType('submit_lms')).toBe(false);
+      expect(isNonScoringEventType(undefined)).toBe(false);
     });
 
     it('配置的 score_fields 优先于通用键名', () => {

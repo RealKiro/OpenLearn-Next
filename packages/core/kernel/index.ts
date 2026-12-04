@@ -62,6 +62,7 @@ import {
   IAuthSessionBridgeToken,
   ICoursewareRuntimeScriptRegistryToken,
   IFileStorageExtensionRegistryToken,
+  ICoursewareAdapterRegistryToken,
   ICreditAwardServiceToken,
   IRewardCatalogServiceToken,
   ICreditRedemptionServiceToken,
@@ -98,6 +99,7 @@ import { DbSideEffectEnqueuer } from '../di/pending-side-effect-enqueuer.js';
 import { AuthSessionBridgeService } from '../di/auth-session-bridge-service.js';
 import { CoursewareRuntimeScriptRegistry } from '../di/courseware-runtime-script-registry.js';
 import { FileStorageExtensionRegistry } from '../di/file-storage-extension-registry.js';
+import { CoursewareAdapterRegistry } from '../di/courseware-adapter-registry.js';
 import { PluginHost } from '../plugin-host/index.js';
 import { setPluginNamespaceResolver } from '../observability/plugin-metrics.js';
 import { WorkerManager } from '../worker-runtime/worker-manager.js';
@@ -371,6 +373,8 @@ export class Kernel {
     // （iframe 为 credentialless + 无 allow-same-origin，父窗口无法注入，只能由服务端渲染时拼接）
     this.serviceRegistry.register(ICoursewareRuntimeScriptRegistryToken, new CoursewareRuntimeScriptRegistry());
     this.serviceRegistry.register(IFileStorageExtensionRegistryToken, new FileStorageExtensionRegistry());
+    // 课件协议适配器注册表（IL07DM · P3）：插件可接管某个课件协议的翻译层
+    this.serviceRegistry.register(ICoursewareAdapterRegistryToken, new CoursewareAdapterRegistry());
 
     // 教学环节流转门禁（插件可注册守卫，如「随堂测验达标」「前置实验已提交」）。
     // 必须注册**单例** `defaultStageGuardPipeline`：LessonRuntime 在未显式注入时

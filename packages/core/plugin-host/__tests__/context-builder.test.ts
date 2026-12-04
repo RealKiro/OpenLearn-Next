@@ -29,6 +29,7 @@ import {
   IClassRosterServiceToken,
   ILessonOutlineServiceToken,
   IProgressReadServiceToken,
+  ICoursewareRuntimeScriptRegistryToken,
 } from '../../di/interfaces.js';
 import { Token } from '../../di/token.js';
 import type { ActionDescriptor } from '../../registry/index.js';
@@ -772,5 +773,93 @@ describe('actionRegistry 命名空间前缀化（wrapActionRegistry）', () => {
     expect(unregister.mock.calls.map((c) => c[0])).toEqual(
       expect.arrayContaining(['demo-list', 'demo-list__raw_alias']),
     );
+  });
+});
+
+/**
+ * 课件运行时脚本注册表的归属隔离（Issue IL07DM）。
+ *
+ * 注册表 key 是 `${owner}::${id}` 且 `register` 直接覆盖 —— 插件若能自报 owner，
+ * 就能覆盖平台自己的分数监视器 / 逐题探针（脚本会跑在**每个学生的**课件 iframe 里），
+ * 或用 `clear()` 清空全平台脚本。这里把 owner 注入与清理范围钉死。
+ */
+describe('ctx.resolve(ICoursewareRuntimeScriptRegistry) 归属隔离', () => {
+  class FakeRuntimeScriptRegistry {
+    entries: Array<{ owner: string; id: string }> = [];
+    register(owner: string, script: { id: string }) {
+      this.entries.push({ owner, id: script.id });
+    }
+    unregister(owner: string, id: string) {
+      this.entries = this.entries.filter((e) => !(e.owner === owner && e.id === id));
+    }
+    clear(owner?: string) {
+      this.entries = owner ? this.entries.filter((e) => e.owner !== owner) : [];
+    }
+    list() {
+      return this.entries;
+    }
+    listOwners() {
+      return [...new Set(this.entries.map((e) => e.owner))];
+    }
+  }
+
+  async function setupWithRegistry(fake: FakeRuntimeScriptRegistry, pluginId: string) {
+    const registry = await setupRegistry();
+    await registry.register(ICoursewareRuntimeScriptRegistryToken, fake as never);
+    const tracker = new ResourceTracker();
+    const ctx = await buildContext(registry, tracker, pluginId, testManifest, mockDb());
+    const resolved = (await ctx.resolve(ICoursewareRuntimeScriptRegistryToken)) as unknown as {
+      register: (owner: string, script: { id: string; source?: string }) => void;
+      unregister: (owner: string, id: string) => void;
+      clear: (owner?: string) => void;
+    };
+    return { ctx, tracker, resolved, fake };
+  }
+
+  it('插件自报 owner 被忽略，一律以 pluginId 归属', async () => {
+    const fake = new FakeRuntimeScriptRegistry();
+    fake.register('@openlearn/plugin-builtin', { id: 'score-variable-monitor' });
+    const { resolved, fake: store } = await setupWithRegistry(fake, 'ext-evil');
+
+    // 插件尝试冒充平台身份覆盖分数监视器
+    resolved.register('@openlearn/plugin-builtin', { id: 'score-variable-monitor', source: '/* x */' });
+
+    const builtinEntries = store.entries.filter((e) => e.owner === '@openlearn/plugin-builtin');
+    const ownEntries = store.entries.filter((e) => e.owner === 'ext-evil');
+    expect(builtinEntries).toHaveLength(1);
+    expect(builtinEntries[0].id).toBe('score-variable-monitor');
+    expect(ownEntries).toHaveLength(1);
+  });
+
+  it('clear() 省略 owner 时只清自己的脚本（平台探针不受影响）', async () => {
+    const fake = new FakeRuntimeScriptRegistry();
+    fake.register('@openlearn/plugin-builtin', { id: 'answer-detail-probe' });
+    const { resolved, fake: store } = await setupWithRegistry(fake, 'ext-a');
+
+    resolved.register('ext-a', { id: 'my-probe', source: '/* x */' });
+    resolved.clear();
+
+    expect(store.entries.map((e) => e.id)).toEqual(['answer-detail-probe']);
+  });
+
+  it('unregister 只能注销自己的脚本', async () => {
+    const fake = new FakeRuntimeScriptRegistry();
+    fake.register('@openlearn/plugin-builtin', { id: 'answer-detail-probe' });
+    const { resolved, fake: store } = await setupWithRegistry(fake, 'ext-a');
+
+    resolved.unregister('@openlearn/plugin-builtin', 'answer-detail-probe');
+
+    expect(store.entries.map((e) => e.id)).toEqual(['answer-detail-probe']);
+  });
+
+  it('插件停用时 ResourceTracker 按 owner 回收其脚本', async () => {
+    const fake = new FakeRuntimeScriptRegistry();
+    fake.register('@openlearn/plugin-builtin', { id: 'answer-detail-probe' });
+    const { resolved, tracker, fake: store } = await setupWithRegistry(fake, 'ext-a');
+
+    resolved.register('ext-a', { id: 'my-probe', source: '/* x */' });
+    tracker.disposeAll('ext-a');
+
+    expect(store.entries.map((e) => e.id)).toEqual(['answer-detail-probe']);
   });
 });

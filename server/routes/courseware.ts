@@ -2,6 +2,7 @@ import { kernelContainer } from '../../packages/core/kernel/index.js';
 import { insertCoursewareRow } from '../../packages/core/db/courseware-meta.js';
 import { getCookieToken, getValidSession, getActorId, requireAuth } from '../middleware/auth.js';
 import { requireScopedAuth } from '../middleware/data-scope.js';
+import type { Request, Response } from 'express';
 import type { ServerContext } from '../context.js';
 import { injectLmsSdk, setCoursewareDocumentCsp } from './shared.js';
 import { sendSafeError } from '../utils/error-handler.js';
@@ -16,7 +17,7 @@ import {
   recordCoursewareBridgeEvent,
 } from '../services/courseware-bridge-events.js';
 import { findActiveLessonForStudent } from '../utils/auto-record-score.js';
-import { accessibleClassIds } from '../services/class-access.js';
+import { accessibleClassIds, type AccessSession } from '../services/class-access.js';
 import { buildCoursewareScoreView } from '../services/courseware-score-view.js';
 import { parsePagination } from '../utils/pagination.js';
 import { resolveCoursewareHost } from '../services/courseware-host-catalog.js';
@@ -374,36 +375,74 @@ export function registerCoursewareRoutes(ctx: ServerContext) {
     }
   });
 
+  /**
+   * attempt 读取归属校验（`/raw` 与 `/answers` 共用）。
+   *
+   * 返回 `true` 表示可以继续；`false` 表示已写出 403/404，调用方直接 return。
+   * 抽成函数而不是复制两份：这两条路径都暴露学生作答内容，判定口径必须逐字一致，
+   * 复制粘贴最容易在后续改动里漂移出一条越权路径。
+   */
+  function canReadAttempt(req: Request, res: Response, attemptId: string): boolean {
+    const session = (req as { session?: AccessSession | null }).session;
+    const owner = kernelContainer.db
+      .prepare('SELECT student_id FROM courseware_attempt WHERE id = ?')
+      .get(attemptId) as { student_id: string } | undefined;
+
+    if (!owner) {
+      res.status(404).json({ error: 'Attempt not found' });
+      return false;
+    }
+
+    if (isAdministrator(session)) return true;
+
+    // 未登录会话：`requireScopedAuth` 已挡，这里兜底成 401 而不是当成学生。
+    if (!session) {
+      res.status(401).json({ error: 'Authentication required' });
+      return false;
+    }
+
+    if (isTeacher(session)) {
+      const uid = session.userId || '';
+      const username = session.username || '';
+      const isSelf = owner.student_id === uid || owner.student_id === username || owner.student_id === 'teacher';
+      if (isSelf || teacherCanSeeStudent(kernelContainer.db, session, owner.student_id)) return true;
+      res.status(403).json({ error: 'Forbidden: Cannot read attempt of a student outside your classes' });
+      return false;
+    }
+
+    const selfId = session.userId || session.studentId;
+    if (owner.student_id === selfId) return true;
+    res.status(403).json({ error: 'Forbidden: Cannot read another student attempt' });
+    return false;
+  }
+
   app.get('/api/courseware/attempts/:attemptId/raw', requireScopedAuth('self'), async (req, res) => {
     try {
       const { attemptId } = req.params;
-      const session = (req as any).session;
-      const owner = kernelContainer.db
-        .prepare('SELECT student_id FROM courseware_attempt WHERE id = ?')
-        .get(attemptId) as { student_id: string } | undefined;
-
-      if (!owner) {
-        return res.status(404).json({ error: 'Attempt not found' });
-      }
-
-      if (isAdministrator(session)) {
-        // 管理员放行
-      } else if (isTeacher(session)) {
-        const uid = session.userId || '';
-        const username = session.username || '';
-        const isSelf = owner.student_id === uid || owner.student_id === username || owner.student_id === 'teacher';
-        if (!isSelf && !teacherCanSeeStudent(kernelContainer.db, session, owner.student_id)) {
-          return res.status(403).json({ error: 'Forbidden: Cannot read attempt of a student outside your classes' });
-        }
-      } else {
-        const selfId = session.userId || session.studentId;
-        if (owner.student_id !== selfId) {
-          return res.status(403).json({ error: 'Forbidden: Cannot read another student attempt' });
-        }
-      }
+      if (!canReadAttempt(req, res, attemptId)) return;
 
       const cmd = kernelContainer.commandBus.createCommand(
         'courseware.get_attempt_raw_data',
+        { attemptId },
+        getActorId(req),
+      );
+      const result = await kernelContainer.commandBus.execute(cmd);
+      res.json(result);
+    } catch (e: any) {
+      sendSafeError(res, e);
+    }
+  });
+
+  // 逐题作答明细（IL07DM · P1）：教师复盘 / AI 诊断用的结构化视图。
+  // 与 `/raw` 同一归属口径；明细由 `answer_detail` 事件归一而来，
+  // 不参与成绩聚合（见 docs/api/courseware-attempts-contract.md §2）。
+  app.get('/api/courseware/attempts/:attemptId/answers', requireScopedAuth('self'), async (req, res) => {
+    try {
+      const { attemptId } = req.params;
+      if (!canReadAttempt(req, res, attemptId)) return;
+
+      const cmd = kernelContainer.commandBus.createCommand(
+        'courseware.get_attempt_answer_details',
         { attemptId },
         getActorId(req),
       );

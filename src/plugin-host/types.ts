@@ -190,6 +190,7 @@ export type ExtensionSlot =
   | 'courseware.viewer.toolbar' // 课件播放器工具栏扩展（草稿本/批注/字幕/随堂笔记等）
   | 'courseware.viewer.overlay' // 课件浮层 HUD 扩展（弹幕/防作弊水印/抢答悬浮球等）
   | 'courseware.host' // 课件宿主接管（替换内置 CoursewareHost，需 replaces: 'builtin'）
+  | 'courseware.attempt.answer_details' // 逐题作答明细的题级附加区（AI 错因分析 / 知识点标注 / 同题对比）
   // ── 课表中心扩展槽位 ──
   | 'timetable.tab' // 课表中心扩展 Tab（如：智能排课排班 / 考勤日历同步 / 考务监考编排）
   // ── 管理后台扩展槽位 ──
@@ -1046,6 +1047,33 @@ export interface AssessmentStatsCardSlotProps {
   assignmentId: string;
   stats: Record<string, unknown>;
   lang?: string;
+  dispatcher?: IHostActionDispatcher;
+}
+
+/**
+ * Props passed to courseware.attempt.answer_details extensions
+ *
+ * 逐题作答明细面板里**每题一行**的附加区：插件可在这里渲染错因分析、知识点标注、
+ * 同题历史对比等。`question` 是白名单投影（题号 / 作答 / 对错 / 耗时），
+ * 不含课件 HTML 正文，也不含其他学生的数据。
+ */
+export interface CoursewareAnswerDetailSlotProps {
+  attemptId: string;
+  coursewareId?: string | null;
+  question: {
+    qid: string;
+    kind: string | null;
+    stem: string | null;
+    response: unknown;
+    label: string | null;
+    isCorrect: boolean | null;
+    score: number | null;
+    maxScore: number | null;
+    elapsedMs: number | null;
+    changes: number;
+    source: string | null;
+  };
+  lang?: 'zh' | 'en';
   dispatcher?: IHostActionDispatcher;
 }
 

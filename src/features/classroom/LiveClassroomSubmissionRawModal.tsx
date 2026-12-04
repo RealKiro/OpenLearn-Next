@@ -1,5 +1,6 @@
 import React from 'react';
 import { FileText, XCircle, RefreshCw, Activity, Award } from 'lucide-react';
+import { CoursewareAnswerDetailsPanel } from '../courseware/CoursewareAnswerDetailsPanel';
 
 export function LiveClassroomSubmissionRawModal({
   lang,
@@ -64,6 +65,15 @@ export function LiveClassroomSubmissionRawModal({
               </div>
             </div>
           </div>
+
+          {/* Per-question answers (IL07DM · P4)：优先于 raw JSON 的教师可读视图 */}
+          {selectedAttempt?.attemptId && (
+            <CoursewareAnswerDetailsPanel
+              attemptId={selectedAttempt.attemptId}
+              coursewareId={selectedAttempt.coursewareId ?? null}
+              lang={lang}
+            />
+          )}
 
           {/* Event Logs Timeline */}
           <div className="space-y-3">

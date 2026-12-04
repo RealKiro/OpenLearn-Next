@@ -64,6 +64,8 @@ import {
   ILessonReportServiceToken,
   IClassroomSelfMessageServiceToken,
   ISubmissionRegistryToken,
+  ICoursewareRuntimeScriptRegistryToken,
+  ICoursewareAdapterRegistryToken,
   PLUGIN_RESOLVABLE_TOKEN_NAMES,
 } from '../di/interfaces.js';
 import type {
@@ -758,6 +760,73 @@ function wrapSubmissionRegistry(
   };
 }
 
+/**
+ * 包装 CoursewareRuntimeScriptRegistry：owner 一律由宿主注入为 pluginId（插件不可冒用），
+ * 并在 dispose 时按 owner 批量注销该插件注册的脚本。
+ *
+ * 为什么必须包（Issue IL07DM）：注册表的 key 是 `${owner}::${id}`，且 `register` 直接
+ * `set` 覆盖 —— 插件若能自报 owner，就能用 `owner='@openlearn/plugin-builtin'` 覆盖
+ * 平台自己的分数监视器脚本（脚本会跑在**每个学生的**课件 iframe 里）。
+ * 同时 `clear()` 省略 owner 会清空全部脚本（含别的插件的），一并收紧。
+ */
+function wrapCoursewareRuntimeScriptRegistry(
+  registry: {
+    register: (owner: string, script: unknown) => void;
+    unregister: (owner: string, id: string) => void;
+    clear: (owner?: string) => void;
+    list: (courseware?: unknown) => ReadonlyArray<unknown>;
+    get?: (owner: string, id: string) => unknown;
+    listOwners?: () => ReadonlyArray<string>;
+  },
+  tracker: ResourceTracker,
+  pluginId: string,
+) {
+  return {
+    register: createSafeFunction((_owner: string, script: unknown) => {
+      registry.register(pluginId, script);
+      tracker.track(pluginId, { dispose: () => registry.clear(pluginId) });
+    }),
+    unregister: createSafeFunction((_owner: string, id: string) => registry.unregister(pluginId, id)),
+    // 只允许清理自己的脚本：省略 owner 会清空全平台（含平台自己的探针）。
+    clear: createSafeFunction((_owner?: string) => registry.clear(pluginId)),
+    list: createSafeFunction((courseware?: unknown) => registry.list(courseware)),
+    get: createSafeFunction((_owner: string, id: string) => registry.get?.(pluginId, id) ?? null),
+    listOwners: createSafeFunction(() => registry.listOwners?.() ?? []),
+  };
+}
+
+/**
+ * 包装 CoursewareAdapterRegistry：owner 一律由宿主注入为 pluginId（插件不可冒用）。
+ *
+ * 为什么必须包（IL07DM · P3）：协议适配器会**替代**平台内置适配器注入课件 iframe，
+ * 且 `register` 直接按 (owner, id) 覆盖 —— 插件若能自报 owner，就能替换 SCORM / xAPI
+ * 的翻译层（成绩、完成态全部经由它上报）。
+ */
+function wrapCoursewareAdapterRegistry(
+  registry: {
+    register: (owner: string, adapter: unknown) => void;
+    unregister: (owner: string, id: string) => boolean;
+    clear: (owner?: string) => void;
+    get?: (owner: string, id: string) => unknown;
+    list: (protocol?: unknown) => ReadonlyArray<unknown>;
+    listOwners?: () => ReadonlyArray<string>;
+  },
+  tracker: ResourceTracker,
+  pluginId: string,
+) {
+  return {
+    register: createSafeFunction((_owner: string, adapter: unknown) => {
+      registry.register(pluginId, adapter);
+      tracker.track(pluginId, { dispose: () => registry.clear(pluginId) });
+    }),
+    unregister: createSafeFunction((_owner: string, id: string) => registry.unregister(pluginId, id)),
+    clear: createSafeFunction((_owner?: string) => registry.clear(pluginId)),
+    get: createSafeFunction((_owner: string, id: string) => registry.get?.(pluginId, id) ?? null),
+    list: createSafeFunction((protocol?: unknown) => registry.list(protocol)),
+    listOwners: createSafeFunction(() => registry.listOwners?.() ?? []),
+  };
+}
+
 function wrapClassroomMessageService(
   service: IClassroomMessageService,
   tracker: ResourceTracker,
@@ -824,6 +893,12 @@ function wrapPluginRuntimeService<T>(
   }
   if (tokenName === ISubmissionRegistryToken.name) {
     return wrapSubmissionRegistry(raw as never, tracker, pluginId) as T;
+  }
+  if (tokenName === ICoursewareRuntimeScriptRegistryToken.name) {
+    return wrapCoursewareRuntimeScriptRegistry(raw as never, tracker, pluginId) as T;
+  }
+  if (tokenName === ICoursewareAdapterRegistryToken.name) {
+    return wrapCoursewareAdapterRegistry(raw as never, tracker, pluginId) as T;
   }
   if (tokenName === IClassroomLifecycleServiceToken.name) {
     return wrapClassroomLifecycleService(raw as IClassroomLifecycleService, tracker, pluginId) as T;

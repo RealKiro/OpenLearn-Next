@@ -1,6 +1,9 @@
 import path from 'path';
 import { kernelContainer } from '../../packages/core/kernel/index.js';
-import { ICoursewareRuntimeScriptRegistryToken } from '../../packages/core/di/interfaces.js';
+import {
+  ICoursewareAdapterRegistryToken,
+  ICoursewareRuntimeScriptRegistryToken,
+} from '../../packages/core/di/interfaces.js';
 import { getCookieToken, getValidSession } from '../middleware/auth.js';
 import { BRIDGE_SDK_CODE } from '../utils/bridge-sdk.js';
 import { sanitizeExternalFontsInHtml } from '../../packages/core/security/font-sanitizer.js';
@@ -61,22 +64,127 @@ export function setCoursewareDocumentCsp(
 }
 
 /**
+ * 课件运行时脚本的宿主侧结构视图。
+ *
+ * 为什么不直接用 `IRegisteredCoursewareRuntimeScript`：这里只读四个字段，
+ * 而服务端渲染路径不应当依赖注册表的完整契约（插件可以带多余字段）。
+ */
+interface RuntimeScriptLike {
+  id: string;
+  source: string;
+  owner?: string;
+  position?: 'head' | 'body-end';
+  priority?: number;
+  kind?: string;
+  coursewareId?: string;
+  coursewareUuid?: string;
+  protocols?: string[];
+  probe?: { exclusive?: boolean };
+}
+
+/**
+ * 插件注册的协议适配器（IL07DM · P3）的宿主侧结构视图。
+ */
+interface AdapterRegistryLike {
+  list: (protocol?: CoursewareProtocol) => Array<{
+    id: string;
+    protocol: CoursewareProtocol;
+    position: 'head' | 'body-end';
+    priority: number;
+    source: string;
+    owner: string;
+  }>;
+}
+
+/**
+ * 收集某个协议要注入的适配器脚本。
+ *
+ * 优先级规则（P3）：**插件一旦接管某协议，内置适配器就不再注入** ——
+ * 两套适配器同时挂 `window.API` 会互相覆盖，行为取决于注入顺序，是最难排查的一类漂移。
+ * 插件之间按 `priority` 升序注入（多个插件同时接管同一协议属于插件作者的责任，
+ * 平台只保证顺序稳定并留日志）。
+ */
+export function collectCoursewareAdapterScripts(
+  protocol: CoursewareProtocol,
+): Array<{ id: string; protocol: CoursewareProtocol; position: 'head' | 'body-end'; source: string; owner?: string }> {
+  const registry = resolveKernelServiceSync<AdapterRegistryLike>(ICoursewareAdapterRegistryToken.name);
+  const pluginAdapters = registry?.list(protocol) ?? [];
+  if (pluginAdapters.length > 0) {
+    console.warn(
+      `[injectLmsSdk] 协议 "${protocol}" 已由插件接管（${pluginAdapters
+        .map((adapter) => adapter.owner)
+        .join(', ')}），内置适配器跳过注入`,
+    );
+    return pluginAdapters.map((adapter) => ({
+      id: adapter.id,
+      protocol: adapter.protocol,
+      position: adapter.position,
+      source: adapter.source,
+      owner: adapter.owner,
+    }));
+  }
+  return adapterScriptsForProtocol(protocol);
+}
+
+interface RuntimeScriptRegistryLike {
+  list: (courseware?: { id?: string; uuid?: string; protocol?: CoursewareProtocol }) => RuntimeScriptLike[];
+}
+
+/**
+ * 同步取一个已注册的内核服务实例。
+ *
+ * `ServiceRegistry.resolve()` 返回 Promise（异步签名），而课件 HTML 拼接是**同步**的
+ * 渲染路径（`injectLmsSdk` 直接被 `res.send` 消费），无法 await。这里走注册表的
+ * 同步内省 API `list()` 按 token 名查实例。
+ *
+ * 历史缺陷（本函数引入前）：此处直接同步调用 `resolve?.()` 拿到的是 Promise，
+ * `typeof registry.list !== 'function'` 恒真 → 早期返回空，导致**平台自带的分数
+ * 监视器脚本从未被注入**。改动前请先读 `courseware-runtime-script-arbitration` 测试。
+ */
+function resolveKernelServiceSync<T>(tokenName: string): T | null {
+  try {
+    const serviceRegistry = kernelContainer.serviceRegistry as unknown as {
+      list?: () => Array<{ name: string; instance: unknown }>;
+    };
+    if (typeof serviceRegistry?.list !== 'function') return null;
+    const entries = serviceRegistry.list() || [];
+    const hit = entries.find((entry) => entry?.name === tokenName);
+    return (hit?.instance as T) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * 收集插件通过「课件运行时脚本扩展点」注册的脚本。
  *
  * 课件 iframe 处于 `credentialless` + sandbox（无 allow-same-origin）的 opaque origin 中，
  * 父窗口读不到其内部状态，服务端拼接 HTML 是平台唯一能向课件内投递代码的位置。
  * 注册点缺失或未注册任何脚本时必须完全静默，保证既有渲染路径零影响。
+ *
+ * `kind === 'answer-probe'` 的采集器按「作用域具体度」仲裁（Issue IL07DM）：
+ * 精确课件 > 协议 > 全局；同层按 priority 升序，首个 `exclusive !== false` 的采集器
+ * 生效，其余同层采集器被跳过（避免同一份明细被重复上报）。
+ * `kind === 'generic'` 的通用脚本保持历史行为：全部注入。
  */
-export function collectCoursewareRuntimeScripts(cwInfo: { id: string; name: string; uuid: string }): {
+export function collectCoursewareRuntimeScripts(
+  cwInfo: { id: string; name: string; uuid: string },
+  protocol?: CoursewareProtocol,
+  options?: { includeProbes?: boolean },
+): {
   head: string;
   bodyEnd: string;
 } {
   const empty = { head: '', bodyEnd: '' };
   try {
-    const registry: any = (kernelContainer as any)?.serviceRegistry?.resolve?.(ICoursewareRuntimeScriptRegistryToken);
+    const registry = resolveKernelServiceSync<RuntimeScriptRegistryLike>(ICoursewareRuntimeScriptRegistryToken.name);
     if (!registry || typeof registry.list !== 'function') return empty;
-    const scripts: any[] = registry.list({ id: cwInfo.id, uuid: cwInfo.uuid }) || [];
-    if (!scripts.length) return empty;
+    const matched = registry.list({ id: cwInfo.id, uuid: cwInfo.uuid, protocol }) || [];
+    if (!matched.length) return empty;
+    const scripts =
+      options?.includeProbes === false
+        ? matched.filter((script) => script?.kind !== 'answer-probe')
+        : selectRuntimeScripts(matched);
     let head = '';
     let bodyEnd = '';
     for (const script of scripts) {
@@ -90,6 +198,37 @@ export function collectCoursewareRuntimeScripts(cwInfo: { id: string; name: stri
     console.warn('[injectLmsSdk] 读取课件运行时脚本扩展点失败（已忽略）:', (err as Error).message);
     return empty;
   }
+}
+
+/**
+ * 采集器仲裁：按作用域具体度分层，同层只保留优先级最高的那一组，
+ * 并在其中选出首个独占者（`exclusive !== false`）注入。
+ */
+function selectRuntimeScripts(matched: RuntimeScriptLike[]): RuntimeScriptLike[] {
+  const generic = matched.filter((script) => script?.kind !== 'answer-probe');
+  const probes = matched.filter((script) => script?.kind === 'answer-probe');
+  if (!probes.length) return generic;
+
+  const specificityOf = (script: RuntimeScriptLike): number => {
+    if (typeof script?.coursewareId === 'string' && script.coursewareId.length > 0) return 3;
+    if (typeof script?.coursewareUuid === 'string' && script.coursewareUuid.length > 0) return 3;
+    if (Array.isArray(script?.protocols) && script.protocols.length > 0) return 2;
+    return 1;
+  };
+
+  const top = Math.max(...probes.map(specificityOf));
+  const layer = probes
+    .filter((script) => specificityOf(script) === top)
+    .sort((a, b) => (a?.priority ?? 100) - (b?.priority ?? 100));
+
+  // 按 priority 依次收：某个采集器一旦声明独占（`exclusive !== false`，默认 true），
+  // 它就屏蔽同层后续的所有采集器。`exclusive: false` 表示「我不独占，可与后续共存」。
+  const selected: RuntimeScriptLike[] = [];
+  for (const script of layer) {
+    selected.push(script);
+    if (script?.probe?.exclusive !== false) break;
+  }
+  return [...generic, ...selected];
 }
 
 /**
@@ -170,7 +309,7 @@ export function injectLmsSdk(
 
   const protocol =
     options.protocol ?? resolveCoursewareProtocol({ id: cwInfo.id, uuid: cwInfo.uuid, name: cwInfo.name });
-  const adapterScripts = adapterScriptsForProtocol(protocol);
+  const adapterScripts = collectCoursewareAdapterScripts(protocol);
   const adapterManaged = adapterScripts.length > 0;
   const renderAdapter = (script: (typeof adapterScripts)[number]) =>
     `\n<!-- Courseware Adapter (${script.protocol}/${script.id}) -->\n<script>${script.source}</script>`;
@@ -183,7 +322,7 @@ export function injectLmsSdk(
     .map(renderAdapter)
     .join('');
 
-  const runtimeScripts = collectCoursewareRuntimeScripts(cwInfo);
+  const runtimeScripts = collectCoursewareRuntimeScripts(cwInfo, protocol);
 
   // P4 修复：向课件注入宿主 origin，供桥接 SDK 入站校验（防同页恶意 iframe 伪造命令/进度）
   const hostOrigin = resolveRequestHostOrigin(req);

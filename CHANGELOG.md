@@ -12,6 +12,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Features
 
+- **互动课件逐题作答明细采集（Issue IL07DM）**：新增平台原生探针 `packages/plugins/answer-detail-probe.ts`，在课件 iframe 内采集**逐题作答明细**（每题选择值 / 文本 / 改答次数 / 耗时 / 能否判定对错），以 `window.LMS.log('answer_detail', …)` 上报，载荷契约为 `openlearn.answer_detail.v1`，键名刻意避开 `score` / `points` / `text` / `completion` 等成绩抽取词表。`data-lms-correct="true"` 标在选项上表示「该选项是正确答案」，探针据此比对；课件未标注时 `isCorrect` 恒为 `null`（平台不猜判分）。探针默认让位于 SCORM / xAPI / H5P 适配器，可用 `window.__LMS_ANSWER_PROBE_DISABLED__` 或 `__LMS_ANSWER_PROBE_HANDLES__[i].stop()` 退出。
+
+  同时把「课件运行时脚本扩展点」开放给第三方：`CoursewareRuntimeScript` 新增 `protocols`（按课件协议作用域）、`kind`（`generic` / `answer-probe`）与 `probe`（纯数据采集契约），宿主按「作用域具体度」仲裁（精确课件 > 协议 > 全局，同层按 `priority` 升序、首个 `exclusive !== false` 的采集器生效），避免同一份明细被重复上报。探针注册表的 `owner` 改为**宿主注入**（`context-builder` / `service-host` 两处），插件无法再用 `owner='@openlearn/plugin-builtin'` 覆盖平台自己的监视器脚本，`clear()` 也只能清自己的；插件停用经 `ResourceTracker` / `ServiceHost.dispose` 按 owner 回收；`BASE_WORKER_SERVICE_TOKENS` 补入该 token，worker 模式插件同样可注册探针。
+
+  隔离修复（缺一则明细会污染官方成绩）：`src/services/lms-bridge.ts` 此前把 `LMS.log(event, data)` 的**事件名丢掉**（`eventType` 恒为 `'LMS_LOG'`），且 payload 含 `score` / `grade` / `result` / `points` 时会被**劫持成 `LMS_SUBMIT`**；`packages/plugins/courseware-score.ts` 的 `samplesFromRows` 对每一行都试 `pickScoreFromPayload`（离线递归 4 层），`server/services/courseware-service.ts` 的 `logAttemptEvent` 无条件跑 `extractScoreCommentCompletion` 并 upsert `submission_result` —— 三处均已加上 `answer_detail` 排除，明细只落 `submission_raw`（及已关联的 `learning_surface_events`），不改写官方成绩与评语。
+
+- **逐题作答明细的存储、读取与插件扩展面（Issue IL07DM · P1–P4）**：
+
+  - **P1 存储与读取**：新增迁移 `091_courseware_answer_details.sql`（`courseware_answer_details`，同构 `assessment_answers`：一次 attempt × 一题一行、`UNIQUE(attempt_id, qid)`）；`answer_detail` 事件经 `packages/plugins/courseware-answer-details.ts` 归一后落库（每题取最新态，完整改答轨迹仍在 `submission_raw` / `learning_surface_events`）。新增 `courseware.get_attempt_answer_details` 命令（`capabilityRequired: 'lesson:read'`，与 `/raw` 同口径，未新增能力串）与 `GET /api/courseware/attempts/:attemptId/answers`；`/raw` 与 `/answers` 共用抽出的 `canReadAttempt()`，避免两条越权判定各自漂移。返回三态统计 `judged` / `correct` / `unknown` —— `isCorrect === null` 计入「未判定」而不是「错误」。
+  - **P2 插件判分**：`CoursewareAnswerProbeSpec` 增 `graderCommand`。探针只采集原始作答，对错可由插件提供：宿主在**读取时**调用 `<pluginId>.<graderCommand>`（入参 `{ attemptId, items }`），把判定合并进响应并在 `gradedBy` 标注每题判分方。失败 / 超时 / 返回残缺时保持原判断，绝不影响读取；判分不落库（插件升级后重新读即纠正）。注册表增 `get(owner, id)` 供宿主按 `collector` 回查探针规格。
+  - **P3 协议适配器注册表**：新增 `ICoursewareAdapterRegistry`（Token `@openlearn/core:ICoursewareAdapterRegistry`，进 `PLUGIN_RESOLVABLE_TOKENS` 与 `BASE_WORKER_SERVICE_TOKENS`），插件可接管某个课件协议的翻译层（`html` / `scorm-12` / `scorm-2004` / `xapi` / `h5p`），`source` 为纯字符串脚本、跨隔离模式可用。插件一旦接管某协议，内置适配器**不再注入**（两套 `window.API` 同时挂会互相覆盖）；`owner` 由宿主注入，插件不可覆盖他人适配器。SCORM 2004 适配器补齐 `cmi.interactions.N.*` → `answer_detail`（`collector: 'protocol:scorm-2004'`，对错只认 `result` 的 `correct` / `incorrect`），使协议课件与普通 HTML 课件的逐题数据落到同一张表。
+  - **P4 教师端面板**：新增 `courseware.attempt.answer_details` 槽位（题级附加区，`{ attemptId, coursewareId, question, lang }`）与 `CoursewareAnswerDetailsPanel`，接入「互动提交轨迹详情」弹窗；对错为三态（正确 / 错误 / 未判定），未判定不显示为错误。`ExtensionSlot` 188 → 189、`CONTRIBUTES_SLOT_KEYS` 200 → 201、props 契约 91 → 92。
+
+### Fixes
+
+- **课件运行时脚本此前从未被注入（Issue IL07DM 附带修复）**：`server/routes/shared.ts` 的 `collectCoursewareRuntimeScripts` 同步调用了 `ServiceRegistry.resolve()`，而该方法是 `async` 签名 —— 拿到的 Promise 上 `list` 不存在，函数恒定早退返回空。后果是「课件运行时脚本扩展点」自上线起就没有生效过（平台自带的分数变量监视器也没真正跑起来）。改为走注册表的同步内省 API `list()` 按 token 名查实例，并补 `server/__tests__/courseware-runtime-script-arbitration.test.ts` 回归守卫。
+
 - **题库导入支持题干/选项图片与 Markdown（Issue IL01UJ）**：题干与选项可用 `![alt](url)` 写多张图片并支持 http/https 外链，教师端编辑器与逐题新建表单同步提供 Markdown 编辑/预览与图片插入；XLSX 嵌入图片在确认导入时按锚点行提取并写为题目私有资产（预览只给数量，不写库）。新增迁移 `090_question_image_import.sql`：`site_settings.question_import_max_file_mb`（默认 10MB、范围 1–20，管理后台可配）与 `question_asset_links`；`file_assets` 新增 `question` 访问域，图片按题主私有，仅题主、管理员、school 题目教师及被布置该题的班级学生可读。图片引用保留在题干/选项字符串里，组卷快照自动继承；CSP `img-src` 放开 http/https（外链图片存在追踪像素/隐私泄漏风险）。
 
 - **学案活动编辑弹窗新增两个插件扩展槽（IL00IP 后续）**：`xuean.activity.editor.section` 把编辑弹窗的 6 个分组（`basic` / `config` / `schedule` / `flags` / `grading` / `surface`）开放为可插槽区域，按 `sectionId` 分发、`activityType` 可选（不声明即全类型通用），插件可往指定分组追加字段而不替换宿主字段；`xuean.courseware.card.action` 给「已选课件卡」加动作区（紧邻更换/解绑，`commandPayload` 带 `coursewareUuid` / `activityId` / `lessonId`，声明式 `{ id, label, commandType }` 即可渲染成按钮，适合 AI 分析课件、换封面等）。两者均进 manifest 白名单与 `ExtensionSlot` 联合类型，`CONTRIBUTES_SLOT_KEYS` 198 → 200、槽位 186 → 188、props 契约 89 → 91，文档见 `docs/reference/plugin-ui-extension-slots.md` §12.15。

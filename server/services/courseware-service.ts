@@ -12,8 +12,14 @@ import { CLASSROOM_EVENTS, publishClassroomEvent } from '../classroom-events.js'
 import {
   aggregateAttemptScore,
   describeAggregation,
+  isNonScoringEventType,
   resolveScoreConfig,
 } from '../../packages/plugins/courseware-score.js';
+import {
+  isAnswerDetailEvent,
+  normalizeAnswerDetailPayload,
+  upsertAnswerDetails,
+} from '../../packages/plugins/courseware-answer-details.js';
 import {
   normalizeCompletionForDisplay,
   normalizeCompletionRatio,
@@ -287,7 +293,30 @@ export class CoursewareService {
     // 必须在成绩归集之前写入，本次归集才能读到这条样本。
     appendCoursewareLinkedEvent(this.db, attemptId, eventType, payload);
 
-    const extracted = extractScoreCommentCompletion(payload);
+    // 明细 / 轨迹类事件（如 `answer_detail`）：只落原始流水，**不碰** `submission_result`。
+    // `extractScoreCommentCompletion` 会把载荷里的 score / points / text / completion 等键
+    // 当成成绩与评语；逐题明细载荷一旦撞上这些键，就会改写官方成绩与评语（IL07DM）。
+    const isDetailEvent = isNonScoringEventType(eventType);
+
+    // P1：明细事件额外归一到 `courseware_answer_details`（每题一行、取最新态）。
+    // 与 `submission_raw` 的分工：raw 是完整改答轨迹，明细表是「每题现在是什么」。
+    if (isAnswerDetailEvent(eventType)) {
+      const details = normalizeAnswerDetailPayload(payload);
+      if (details.length > 0) {
+        const collector =
+          payload && typeof payload === 'object' && !Array.isArray(payload)
+            ? (payload as Record<string, unknown>).collector
+            : undefined;
+        upsertAnswerDetails(this.db, attemptId, details, {
+          source:
+            typeof collector === 'string' && collector.trim() ? `probe:${collector.trim()}` : `event:${eventType}`,
+        });
+      }
+    }
+
+    const extracted = isDetailEvent
+      ? { score: undefined, comment: undefined, completion: undefined }
+      : extractScoreCommentCompletion(payload);
     const comment = extracted.comment;
     // 完成度统一收敛为 0~1 比率；历史数据里的 85 在读取侧再由 normalizeCompletionForDisplay 兜底
     const completion = normalizeCompletionRatio(extracted.completion);
@@ -308,7 +337,7 @@ export class CoursewareService {
       console.warn('[courseware.log] score aggregation failed, fallback to latest score:', aggErr);
     }
 
-    if (aggregatedScore !== null || comment !== undefined || completion !== undefined) {
+    if (!isDetailEvent && (aggregatedScore !== null || comment !== undefined || completion !== undefined)) {
       let parsedScore: number | null = null;
       if (extracted.score !== undefined && extracted.score !== null) {
         const num = parseFloat(extracted.score);

@@ -52,6 +52,7 @@ import {
   IPluginDistributionManagerToken,
   IPluginRuntimeCompositionToken,
   ICoursewareRuntimeScriptRegistryToken,
+  ICoursewareAdapterRegistryToken,
   IClassroomLifecycleServiceToken,
   IClassroomActivityCatalogToken,
   IInteractionRuntimeServiceToken,
@@ -75,6 +76,7 @@ import {
   IDataSyncAdapterRegistryToken,
 } from '../../../packages/core/di/interfaces.js';
 import { FileStorageExtensionRegistry } from '../../../packages/core/di/file-storage-extension-registry.js';
+import { CoursewareAdapterRegistry } from '../../../packages/core/di/courseware-adapter-registry.js';
 import { IActivityRegistryToken } from '../../../packages/activity-ecosystem/index.js';
 import {
   ISubmissionRegistryToken,
@@ -347,6 +349,8 @@ describe('金丝雀第 2 步：探针报告与 Token/require 扫描', () => {
       [IPluginDistributionManagerToken, extra.pluginDistributionManager],
       [IPluginRuntimeCompositionToken, extra.pluginRuntimeComposition],
       [ICoursewareRuntimeScriptRegistryToken, extra.coursewareRuntimeScriptRegistry],
+      // 课件协议适配器注册表（IL07DM · P3）：与生产 kernel 启动一致
+      [ICoursewareAdapterRegistryToken, new CoursewareAdapterRegistry()],
       [IClassroomLifecycleServiceToken, extra.classroomLifecycle],
       [IClassroomActivityCatalogToken, extra.interactionRuntime],
       [IInteractionRuntimeServiceToken, extra.interactionRuntime],

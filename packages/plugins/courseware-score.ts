@@ -271,6 +271,25 @@ const COMMON_SCORE_KEYS = [
 
 const COMMON_SCORE_CONTAINERS = ['data', 'body', 'payload', 'detail', 'summary', 'progress'];
 
+/**
+ * 非分数事件类型前缀（Issue IL07DM）。
+ *
+ * 这些事件只作轨迹/明细，**绝不参与成绩采样**：`samplesFromRows` 会对每一行都试
+ * `pickScoreFromPayload`，而该函数的 `scanForScore` 会递归 4 层找 `points` / `correct`
+ * 等键 —— 逐题明细里只要出现这些键，就会被当成「分数样本」，
+ * 在 `LATEST` 策略下直接改写官方成绩。明细载荷另存一张表，走独立的聚合口径。
+ */
+export const NON_SCORING_EVENT_TYPE_PREFIXES: readonly string[] = ['answer_detail'];
+
+/** 该事件类型是否为「非分数」事件（明细 / 轨迹类）。 */
+export function isNonScoringEventType(eventType: unknown): boolean {
+  const value = String(eventType ?? '')
+    .trim()
+    .toLowerCase();
+  if (!value) return false;
+  return NON_SCORING_EVENT_TYPE_PREFIXES.some((prefix) => value.startsWith(prefix));
+}
+
 const SCAN_MAX_DEPTH = 4;
 const SCAN_MAX_NODES = 300;
 
@@ -656,6 +675,8 @@ type RawEventRow = Record<string, unknown>;
 function samplesFromRows(rows: RawEventRow[], fields?: unknown): ScoreSample[] {
   const samples: ScoreSample[] = [];
   for (const row of rows) {
+    // 明细 / 轨迹类事件不参与成绩采样（见 NON_SCORING_EVENT_TYPE_PREFIXES 注释）。
+    if (isNonScoringEventType(row?.event_type)) continue;
     let payload: unknown;
     try {
       payload = JSON.parse(typeof row.payload_json === 'string' ? row.payload_json : 'null');

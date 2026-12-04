@@ -9,7 +9,7 @@
 
 ## 1. 完整扩展槽位清单
 
-### 前端 `ExtensionSlot` 联合类型（`src/plugin-host/types.ts` 的 `ExtensionSlot`，共 **188** 个字符串字面量成员，2026-12-03 复核；`anchor:*` 是**另一套**开放命名空间，见 `AnchorSlot`。本节代码块与 `types.ts` 逐条对齐）
+### 前端 `ExtensionSlot` 联合类型（`src/plugin-host/types.ts` 的 `ExtensionSlot`，共 **189** 个字符串字面量成员，2026-12-03 复核；`anchor:*` 是**另一套**开放命名空间，见 `AnchorSlot`。本节代码块与 `types.ts` 逐条对齐）
 
 > 计数口径（可复跑）：取 `export type ExtensionSlot =` 到其结尾 `;` 之间的所有 `  | '...'` 行去重计数。**不要**用 `grep -c "^  | '" src/plugin-host/types.ts` —— 该文件里还有别的联合类型用了同样的缩进，会把数字虚高。
 >
@@ -119,6 +119,7 @@ export type ExtensionSlot =
   // ── 课件播放器扩展槽位（P1）──
   | 'courseware.viewer.toolbar'
   | 'courseware.viewer.overlay'
+  | 'courseware.attempt.answer_details'
   | 'courseware.host'
   // ── 课表中心与管理后台扩展（双渲染态）──
   | 'timetable.tab'
@@ -263,7 +264,7 @@ export type AnyExtensionSlot = ExtensionSlot | AnchorSlot | (string & {});
 
 ### 后端 manifest `contributes` 键（`packages/core/plugin-host/contribution-registry.ts`，镜像 `packages/plugin-sdk/openlearn.d.ts`）
 
-> **一致性不变量（Issue IKZWW7）**：`CONTRIBUTES_SLOT_KEYS` 现为 **200** 个键 —— 其中 **188** 个是与上文 `ExtensionSlot` 同名的槽位键（A 组严格 79 + B 组宽松 109，两组不相交），另有 **12** 个非槽位声明键：`locales`、`timeline.segments`、`palette.items`、`teacher.cockpit.widget`、`workspace.view`、`assessment.question_type`、`learning.surface`、`mode.pack`、`ai.persona.provider`、`schedules`、`automations`、`ai_tools`。
+> **一致性不变量（Issue IKZWW7）**：`CONTRIBUTES_SLOT_KEYS` 现为 **201** 个键 —— 其中 **189** 个是与上文 `ExtensionSlot` 同名的槽位键（A 组严格 79 + B 组宽松 109，两组不相交），另有 **12** 个非槽位声明键：`locales`、`timeline.segments`、`palette.items`、`teacher.cockpit.widget`、`workspace.view`、`assessment.question_type`、`learning.surface`、`mode.pack`、`ai.persona.provider`、`schedules`、`automations`、`ai_tools`。
 > 此前有 31 个槽位只存在于联合类型、未进 manifest 白名单：第三方声明后安装期不校验，且注册链在 `assertSlotExists` 中判为未知 slot（`OPENLEARN_EXTENSION_STRICT_SLOTS=strict` 下直接抛错）。现已全部补齐，并由 `scripts/__tests__/extension-points-parity.test.ts` 直接解析 `types.ts` 联合类型与 `CONTRIBUTES_SLOT_KEYS` 比对，漂移即红。分组明细见 `docs/agent/contracts/contributes-groups.json`。
 
 - `classroom.tool` → `ClassroomToolConfig`
@@ -317,7 +318,7 @@ export type AnyExtensionSlot = ExtensionSlot | AnchorSlot | (string & {});
 
 实测口径：遍历 `src/**/*.tsx`（排除 `__tests__`），解析 `<ExtensionPointRenderer ... slot="…">`。
 
-- 生产调用点上的**固定名槽位值随版本增长**（当前联合类型 188 个成员，以 `docs/agent/contracts/slots.json` 为准；`command_palette.item` / `quick_insert.item` / `ai.prompt.template` / `ai.skill.provider` 等是**数据型或服务端消费**槽位，不经过渲染器，契约见 §12.7。消费率口径见文末统计节，复核命令见下）；
+- 生产调用点上的**固定名槽位值随版本增长**（当前联合类型 189 个成员，以 `docs/agent/contracts/slots.json` 为准；`command_palette.item` / `quick_insert.item` / `ai.prompt.template` / `ai.skill.provider` 等是**数据型或服务端消费**槽位，不经过渲染器，契约见 §12.7。消费率口径见文末统计节，复核命令见下）；
 - 另有 **8 个** `anchor:*` 锚点槽位（见 §1.1 附注）。
 
 | 槽位                                    | 渲染调用点（`src/` 下）                                                                                                                 | 调用点传入的 `slotProps`                                                                                                                                                                                                                                  |
@@ -1885,7 +1886,7 @@ inline 插件则拿到下表列出的上下文。
 | 已挂载的 `anchor:*` 锚点槽位                                   | **8**                                                                                                                                                                                                     |
 | 无渲染器的 `ExtensionSlot` 成员（数据型 / 服务端消费）         | **9**（`ai.prompt.template`、`ai.skill.provider`、`command_palette.item`、`quick_insert.item`、`computer_lab.seating.save_hook`、`courseware.host`、`global.setting`、`nav.item`、`xuean.activity.type`） |
 | `ExtensionPointRenderer` 唯一槽位值总数（固定名 + 锚点）       | 随版本增长（含 8 个 `anchor:*` 锚点）                                                                                                                                                                     |
-| 在本页有使用说明的槽位（含 props 表 / 专项小节 / 代码示例）    | **188 / 188**                                                                                                                                                                                             |
+| 在本页有使用说明的槽位（含 props 表 / 专项小节 / 代码示例）    | **189 / 189**                                                                                                                                                                                             |
 
 > 复核命令：`python3 audit-tools/extract_slots.py --repo .`（槽位清单真值）与 `python3 audit-tools/slots_coverage.py --repo .`（文档覆盖分级）。两者均已接入 `bash audit-tools/run.sh`：**L0（文档中完全不存在）计为 drift 并阻断门禁**，L1/L2 仅作提示输出。
 >
@@ -1907,4 +1908,5 @@ inline 插件则拿到下表列出的上下文。
 > 2026-12-03 更新（Issue IKZWW7）：**不新增槽位**，把 31 个「联合类型已有、manifest 白名单未登记」的槽位补进 `frontendSlotsShape`（`assignment.grade.*`、`classroom.active_segment.*`、`classroom.outline.*`、`classroom.prep*`、互动课堂顶栏 8 项、备课端 4 项、学生端 3 项、课表与向导 3 项、`header.async_task.item`、`xuean.activity.teacher`、`peer_review.work.preview`）。manifest 的槽位键与 `ExtensionSlot` **178** 项现已一一对应（另有 9 个非槽位声明键），并新增 `scripts/__tests__/extension-points-parity.test.ts` 防漂移护栏。
 > 2026-12-03 更新（IKZWW7 · P0-2）：新增 5 个业务闭环槽位 —— `gradebook.toolbar.action`、`gradebook.column.addon`、`notification.item`、`assignment.list.toolbar.action`、`assignment.card.action`，`ExtensionSlot` 成员数增至 **183**，manifest 槽位键同步对齐为 183（当时合计 192 个 contributes 键），契约见 §12.12。
 > 2026-12-03 更新（IKZWW7 · P1/P2）：P1 新增 3 个非槽位声明键（`schedules` / `automations` / `ai_tools`）；P2 新增 `plugin.center.tab`，`ExtensionSlot` 成员数增至 **184**，contributes 键合计 **198**；同批新增课件库 `courseware.hub.toolbar` / `courseware.card.action`，成员数 **186**，契约见 §12.13 / §12.14。
+> 2026-12-03 更新（IL07DM 课件逐题作答明细）：新增 `courseware.attempt.answer_details` —— 逐题作答明细面板里**每题一行**的附加区（`{ attemptId, coursewareId, question, lang }`），插件可挂 AI 错因分析、知识点标注、同题历史对比。`ExtensionSlot` 成员数增至 **189**，contributes 键合计 **201**，props 契约 **92** 个。数据来源 `GET /api/courseware/attempts/:attemptId/answers`，契约见 `docs/api/courseware-attempts-contract.md` §2b。
 > 2026-12-03 更新（IL00IP 后续）：新增 `xuean.activity.editor.section`（编辑弹窗按 `sectionId` 分组分发，`activityType` 可选）与 `xuean.courseware.card.action`（已选课件卡操作区），`ExtensionSlot` 成员数增至 **188**，contributes 键合计 **200**，props 契约 **91** 个，契约见 §12.15。

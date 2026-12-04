@@ -721,13 +721,25 @@ export async function processLmsMessage(event: MessageEvent): Promise<LmsProcess
   }
 
   // Identify if this is a submission, progress save, or general telemetry log
+  //
+  // 事件名保真：`LMS.log(event, data)` 在 SDK 里发的是 `{type:'LMS_LOG', event, payload}`，
+  // 宿主此前把 `data.event` 丢了（`eventType: type` → 永远是 'LMS_LOG'），
+  // 导致 `answer_detail` 这类语义事件无法与普通日志区分（IL07DM）。
+  //
+  // 同时：通用遥测通道（type === 'LMS_LOG'）**不得**再被 payload 启发式当成提交 ——
+  // 否则逐题明细载荷里出现 `points` / `result` 等键就会被劫持成 LMS_SUBMIT，
+  // 把「遥测」变成「提交」，进而写进官方成绩。
+  const isLogChannel = type === 'LMS_LOG';
+  const explicitEvent = isLogChannel && typeof data.event === 'string' ? data.event.trim() : '';
+
   const isSubmit =
     type === 'LMS_SUBMIT' ||
     type === 'LMS_FINISH' ||
     type === 'submit' ||
     type === 'finish' ||
     type === 'completed' ||
-    (payload &&
+    (!isLogChannel &&
+      payload &&
       typeof payload === 'object' &&
       (payload.score !== undefined ||
         payload.grade !== undefined ||
@@ -833,7 +845,8 @@ export async function processLmsMessage(event: MessageEvent): Promise<LmsProcess
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        eventType: type || 'log',
+        // 事件名保真：通用遥测通道带 `event` 时用它（否则回退到消息类型）。
+        eventType: explicitEvent || type || 'log',
         // 保留非对象 payload 的原始值，同时附加 messageId 供服务端幂等。
         payload: messageId
           ? { ...(payload && typeof payload === 'object' ? payload : { value: payload }), messageId }

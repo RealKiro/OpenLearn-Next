@@ -83,6 +83,12 @@ export const BASE_WORKER_SERVICE_TOKENS: readonly string[] = Object.freeze([
   '@openlearn/core:IAIService',
   '@openlearn/core:IDatabase',
   '@openlearn/core:INetworkProxyService',
+  // 课件运行时脚本注册表（IL07DM）。插件可注册自己跑在课件 iframe 内的脚本（如逐题作答探针）。
+  // 归集是纯数据（脚本源码 + 描述符），跨进程可序列化；owner 由 ServiceHost 拦截处注入为
+  // 插件身份，插件无法冒用他人 owner（否则可覆盖平台自己的监视器脚本）。
+  '@openlearn/core:ICoursewareRuntimeScriptRegistry',
+  // 课件协议适配器注册表（IL07DM · P3）：插件可接管某个协议的翻译层（纯字符串脚本）。
+  '@openlearn/core:ICoursewareAdapterRegistry',
   // 课节标题只读。句柄默认可解析；真正的门禁在服务内部（lesson:read + canSeeLesson），
   // 与 IDatabase 靠语句守卫收窄范围是同一思路。不把 lessons 放进 SQL 白名单。
   '@openlearn/core:ILessonOutlineService',

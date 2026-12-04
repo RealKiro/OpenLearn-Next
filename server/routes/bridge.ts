@@ -55,7 +55,11 @@ export function registerBridgeRoutes(ctx: ServerContext) {
     const cwName = typeof req.query.name === 'string' ? req.query.name : '';
     let runtimeScripts: string;
     try {
-      const scripts = collectCoursewareRuntimeScripts({ id: cw, name: cwName, uuid: cw });
+      // 白板 srcDoc 等路径不是「一次作答」，不注入逐题探针（includeProbes: false）——
+      // 探针需要 attempt 上下文，没有也只会空转，但在白板里挂监听器没有意义。
+      const scripts = collectCoursewareRuntimeScripts({ id: cw, name: cwName, uuid: cw }, undefined, {
+        includeProbes: false,
+      });
       runtimeScripts = scripts.head + scripts.bodyEnd;
     } catch {
       runtimeScripts = '';

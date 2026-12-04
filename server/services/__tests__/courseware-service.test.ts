@@ -200,5 +200,81 @@ describe('CoursewareService 领域服务单元测试 (E3 深化)', () => {
       db.prepare('DELETE FROM learning_surface_events WHERE attempt_id = ?').run(surfaceAttemptId);
       db.prepare('DELETE FROM learning_surface_attempts WHERE id = ?').run(surfaceAttemptId);
     });
+
+    it('逐题明细事件只落流水，不改写 submission_result（IL07DM）', async () => {
+      const db = kernelContainer.db;
+      db.prepare('DELETE FROM submission_raw WHERE attempt_id = ?').run(aliceAttemptId);
+      db.prepare('DELETE FROM submission_result WHERE attempt_id = ?').run(aliceAttemptId);
+
+      // 明细载荷刻意带 score / points / text / completion —— 它们会命中
+      // extractScoreCommentCompletion 的抽取词表；若不做隔离，会把官方成绩/评语改掉。
+      await service.logAttemptEvent(
+        aliceAttemptId,
+        { role: 'student', userId: stuAlice, studentId: stuAlice, username: 'cw_alice' },
+        'answer_detail',
+        {
+          schema: 'openlearn.answer_detail.v1',
+          score: 99,
+          completion: 1,
+          text: '被当成评语就错了',
+          items: [{ qid: 'q1', response: 'B', points: 5 }],
+        },
+      );
+
+      const raw = db
+        .prepare('SELECT event_type FROM submission_raw WHERE attempt_id = ?')
+        .all(aliceAttemptId) as Array<{ event_type: string }>;
+      expect(raw.map((r) => r.event_type)).toContain('answer_detail');
+
+      const result = db.prepare('SELECT * FROM submission_result WHERE attempt_id = ?').get(aliceAttemptId) as
+        { score: number | null; comment: string | null; completion: number | null } | undefined;
+      expect(result).toBeUndefined();
+
+      db.prepare('DELETE FROM submission_raw WHERE attempt_id = ?').run(aliceAttemptId);
+    });
+
+    it('逐题明细事件归一到 courseware_answer_details（每题一行、取最新态）', async () => {
+      const db = kernelContainer.db;
+      db.prepare('DELETE FROM courseware_answer_details WHERE attempt_id = ?').run(aliceAttemptId);
+
+      const session = { role: 'student', userId: stuAlice, studentId: stuAlice, username: 'cw_alice' };
+      const emit = (items: unknown[], collector = 'test:probe') =>
+        service.logAttemptEvent(aliceAttemptId, session, 'answer_detail', {
+          schema: 'openlearn.answer_detail.v1',
+          collector,
+          items,
+        });
+
+      await emit([
+        { qid: 'q1', kind: 'single', response: 'A', isCorrect: true, elapsedMs: 900, changes: 1 },
+        { qid: 'q2', kind: 'text', response: '初稿' },
+      ]);
+      // 同一题再答一次：只更新，不新增
+      await emit([{ qid: 'q1', kind: 'single', response: 'B', isCorrect: false, elapsedMs: 1500, changes: 2 }]);
+
+      const rows = db
+        .prepare(
+          'SELECT qid, response_json, is_correct, elapsed_ms, changes, source FROM courseware_answer_details WHERE attempt_id = ? ORDER BY qid',
+        )
+        .all(aliceAttemptId) as Array<{
+        qid: string;
+        response_json: string;
+        is_correct: number | null;
+        elapsed_ms: number | null;
+        changes: number;
+        source: string;
+      }>;
+
+      expect(rows.map((r) => r.qid)).toEqual(['q1', 'q2']);
+      expect(JSON.parse(rows[0].response_json)).toBe('B');
+      expect(rows[0].is_correct).toBe(0);
+      expect(rows[0].changes).toBe(2);
+      expect(rows[0].source).toBe('probe:test:probe');
+      // 未标注对错 → NULL，不是 0
+      expect(rows[1].is_correct).toBeNull();
+
+      db.prepare('DELETE FROM courseware_answer_details WHERE attempt_id = ?').run(aliceAttemptId);
+      db.prepare('DELETE FROM submission_raw WHERE attempt_id = ?').run(aliceAttemptId);
+    });
   });
 });

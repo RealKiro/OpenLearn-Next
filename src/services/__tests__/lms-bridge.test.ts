@@ -515,3 +515,115 @@ describe('lms-bridge 协议 v2：握手 / 回执 / 重试 / 幂等', () => {
     );
   });
 });
+
+/**
+ * 逐题作答明细事件（Issue IL07DM）。
+ *
+ * 两条硬约束：
+ *   1. `LMS.log(event, data)` 的**事件名必须保真**到 `/log` 的 `eventType`，
+ *      否则宿主侧永远只写 `'LMS_LOG'`，明细与普通日志无法区分；
+ *   2. 通用遥测通道（`LMS_LOG`）**不得**被 payload 启发式当成提交 ——
+ *      明细载荷里若出现 `points` / `result` 等键，曾经的实现会劫持成 `LMS_SUBMIT`，
+ *      把「遥测」变成「提交」并写进官方成绩。
+ */
+describe('lms-bridge 逐题作答明细事件', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    clearManagedIframes();
+    document.body.innerHTML = '';
+  });
+
+  afterEach(() => {
+    clearManagedIframes();
+  });
+
+  it('LMS.log 的事件名保真到 /log 的 eventType，且不走 /submit', async () => {
+    const iframe = createManagedIframe();
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) => {
+      const target = String(url);
+      if (target.includes('/adopt')) {
+        return new Response(JSON.stringify({ attemptId: 'atk-detail' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await processLmsMessage(
+      makeEvent(
+        {
+          type: 'LMS_LOG',
+          attempt_id: 'atk-detail',
+          event: 'answer_detail',
+          payload: { schema: 'openlearn.answer_detail.v1', items: [{ qid: 'q1', response: 'B' }] },
+        },
+        iframe.contentWindow,
+      ),
+    );
+
+    const logCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('/api/courseware/attempts/atk-detail/log'));
+    expect(logCall, '明细事件应走 /log').toBeTruthy();
+    const body = JSON.parse(String((logCall![1] as RequestInit).body));
+    expect(body.eventType).toBe('answer_detail');
+    expect(body.payload.schema).toBe('openlearn.answer_detail.v1');
+
+    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(
+      urls.some((u) => u.includes('/submit')),
+      '明细事件不应被当作提交',
+    ).toBe(false);
+  });
+
+  it('明细载荷含 points/result 等键也不会被劫持成提交', async () => {
+    const iframe = createManagedIframe();
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) => {
+      const target = String(url);
+      if (target.includes('/adopt')) {
+        return new Response(JSON.stringify({ attemptId: 'atk-trap' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await processLmsMessage(
+      makeEvent(
+        {
+          type: 'LMS_LOG',
+          attempt_id: 'atk-trap',
+          event: 'answer_detail',
+          // 这些键曾同时命中「提交启发式」与「成绩抽取词表」
+          payload: { items: [{ qid: 'q1', points: 5, result: 'B', grade: 90 }] },
+        },
+        iframe.contentWindow,
+      ),
+    );
+
+    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(
+      urls.some((u) => u.includes('/submit')),
+      '不得把遥测劫持成提交',
+    ).toBe(false);
+    expect(urls.some((u) => u.includes('/log'))).toBe(true);
+  });
+
+  it('真正的 LMS_SUBMIT（显式消息类型）仍然正常提交', async () => {
+    const iframe = createManagedIframe();
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) => {
+      const target = String(url);
+      if (target.includes('/adopt')) {
+        return new Response(JSON.stringify({ attemptId: 'atk-submit' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await processLmsMessage(
+      makeEvent(
+        { type: 'LMS_SUBMIT', attempt_id: 'atk-submit', payload: { score: 88, completion: 1 } },
+        iframe.contentWindow,
+      ),
+    );
+
+    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(urls.some((u) => u.includes('/submit'))).toBe(true);
+  });
+});

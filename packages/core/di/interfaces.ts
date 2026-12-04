@@ -30,6 +30,7 @@
 
 import { Token } from './token.js';
 import type { SubmissionRegistry, SubmissionAggregator } from '../submission-adapter/registry.js';
+import type { CoursewareProtocol } from '../../courseware-adapters/types.js';
 import type { PlatformCommand, CommandHandler, CommandMetadata } from '../command-bus/index.js';
 import type { PlatformEvent, EventSubscriber } from '../event-bus/index.js';
 import type { ActionDescriptor } from '../registry/index.js';
@@ -1333,6 +1334,49 @@ export const IPlatformServiceRegistryToken = new Token<IPlatformServiceRegistryS
  * （`server/routes/shared.ts` 的 `injectLmsSdk()`）是平台唯一能向课件内投递代码的位置，
  * 本接口即该位置的扩展点。
  */
+/** 课件运行时脚本的语义类别。 */
+export type CoursewareScriptKind =
+  /** 通用脚本：宿主只负责注入，不解释其产出（分数监视器等归此类） */
+  | 'generic'
+  /** 逐题作答明细探针：产出 `answer_detail` 契约事件（Issue IL07DM） */
+  | 'answer-probe';
+
+/**
+ * 逐题作答明细探针的契约声明（纯数据，跨隔离模式可用）。
+ *
+ * 平台不猜判分：`isCorrect` 只在课件自己标注（`data-lms-correct`）时才有值，
+ * 否则为 null。第三方插件可注册自己的探针（`kind: 'answer-probe'`）并声明
+ * 载荷字段映射，使不同课件格式的明细都能归一到同一张表。
+ */
+export interface CoursewareAnswerProbeSpec {
+  /** 契约版本；宿主按此归一化，未知版本拒收 */
+  schema: 'openlearn.answer_detail.v1';
+  /** 探针原始形状 → 标准字段的点号路径映射；缺省即标准形状 */
+  fields?: {
+    qid?: string;
+    stem?: string;
+    response?: string;
+    isCorrect?: string;
+    elapsedMs?: string;
+    seq?: string;
+  };
+  /** 课件题号 → 题库 item_id（可选，为将来打通题库预留） */
+  itemMap?: Record<string, string>;
+  /**
+   * 插件侧判分命令（可选）。
+   *
+   * 探针只负责采集原始作答；对错往往需要课件自己的答案键或判分逻辑，而那属于插件领域。
+   * 插件声明 `graderCommand` 后，宿主在**读取明细时**调用 `<pluginId>.<graderCommand>`
+   * （CommandBus 自动加命名空间前缀），入参 `{ attemptId, items }`，期望返回
+   * `{ items: [{ qid, isCorrect?, score?, maxScore?, feedback? }] }`。
+   * 调用失败 / 超时 / 返回残缺时**保持原判断**（多半是 `null`），绝不影响读取本身。
+   * 命令必须自行注册 ActionDescriptor（命令总线默认拒绝未声明的命令）。
+   */
+  graderCommand?: string;
+  /** 独占：命中后屏蔽同层更低优先级的探针（默认 true） */
+  exclusive?: boolean;
+}
+
 export interface CoursewareRuntimeScript {
   /** 脚本标识，同一 owner 内唯一；重复注册同一 id 视为覆盖 */
   id: string;
@@ -1342,6 +1386,15 @@ export interface CoursewareRuntimeScript {
   coursewareId?: string;
   /** 仅对指定课件生效（对应 `courseware.uuid`） */
   coursewareUuid?: string;
+  /**
+   * 仅对指定课件协议生效（如 `['scorm-2004']`）。
+   * 与 coursewareId / coursewareUuid 是「命中任一即生效」的关系，全部缺省时为全局脚本。
+   */
+  protocols?: CoursewareProtocol[];
+  /** 语义类别；缺省为 'generic'（宿主只注入不解释） */
+  kind?: CoursewareScriptKind;
+  /** `kind === 'answer-probe'` 时的采集契约声明 */
+  probe?: CoursewareAnswerProbeSpec;
   /** 注入位置，默认 'body-end'（Bridge SDK 之后，DOM 已可访问） */
   position?: 'head' | 'body-end';
   /** 执行顺序，升序；默认 100 */
@@ -1370,7 +1423,18 @@ export interface ICoursewareRuntimeScriptRegistry {
   /** 清理某个 owner 的全部脚本（插件停用时调用）；省略 owner 则清空全部 */
   clear(owner?: string): void;
   /** 列出对目标课件生效的脚本，已按 priority 升序排序 */
-  list(courseware?: { id?: string; uuid?: string }): IRegisteredCoursewareRuntimeScript[];
+  list(courseware?: {
+    id?: string;
+    uuid?: string;
+    protocol?: CoursewareProtocol;
+  }): IRegisteredCoursewareRuntimeScript[];
+  /**
+   * 按 `owner` + `id` 精确取一条脚本（不论作用域）。
+   *
+   * 用途：读取逐题明细时需要根据上报里的 `collector`（`<owner>:<id>`）回查探针规格
+   * （如 `probe.graderCommand`），而 `list()` 只返回作用于某个课件的子集。
+   */
+  get(owner: string, id: string): IRegisteredCoursewareRuntimeScript | null;
   /** 列出当前所有注册方 */
   listOwners(): string[];
 }
@@ -1381,6 +1445,50 @@ export interface ICoursewareRuntimeScriptRegistry {
  */
 export const ICoursewareRuntimeScriptRegistryToken = new Token<ICoursewareRuntimeScriptRegistry>(
   '@openlearn/core:ICoursewareRuntimeScriptRegistry',
+);
+
+/** 已注册的协议适配器（补全了 owner / position / priority 的默认值）。 */
+export interface IRegisteredCoursewareAdapter {
+  id: string;
+  protocol: CoursewareProtocol;
+  position: 'head' | 'body-end';
+  priority: number;
+  source: string;
+  owner: string;
+}
+
+/**
+ * 课件协议适配器注册表（Issue IL07DM · P3）。
+ *
+ * 与「课件运行时脚本扩展点」的边界：运行时脚本是**叠加**的通用探针；协议适配器是
+ * **替代**内置适配器来翻译某个协议（SCORM / xAPI / H5P / LTI / 自有格式）。
+ * `source` 是纯字符串脚本，worker / process 隔离模式的插件同样可注册。
+ */
+export interface CoursewareAdapterContribution {
+  id: string;
+  protocol: CoursewareProtocol;
+  position?: 'head' | 'body-end';
+  source: string;
+  priority?: number;
+}
+
+export interface ICoursewareAdapterRegistry {
+  /** 注册（或覆盖）一条适配器；owner 通常由宿主注入为 pluginId */
+  register(owner: string, adapter: CoursewareAdapterContribution): void;
+  unregister(owner: string, id: string): boolean;
+  /** 清理某个 owner 的全部适配器；省略 owner 则清空全部 */
+  clear(owner?: string): void;
+  /** 按 owner + id 精确取一条 */
+  get(owner: string, id: string): IRegisteredCoursewareAdapter | null;
+  /** 列出某协议的适配器（priority 升序）；省略协议返回全部 */
+  list(protocol?: CoursewareProtocol): IRegisteredCoursewareAdapter[];
+  /** 该协议是否已有插件接管 */
+  hasProtocol(protocol: CoursewareProtocol): boolean;
+  listOwners(): string[];
+}
+
+export const ICoursewareAdapterRegistryToken = new Token<ICoursewareAdapterRegistry>(
+  '@openlearn/core:ICoursewareAdapterRegistry',
 );
 
 // ── Classroom Lifecycle & Interaction Engine Extensibility ─────────────────
@@ -1721,6 +1829,7 @@ export const PLUGIN_RESOLVABLE_TOKENS = [
   ICapabilityRegistryToken,
   IAuthSessionBridgeToken,
   ICoursewareRuntimeScriptRegistryToken,
+  ICoursewareAdapterRegistryToken,
   IStageGuardServiceToken,
   IClassroomLifecycleServiceToken,
   IClassroomActivityCatalogToken,

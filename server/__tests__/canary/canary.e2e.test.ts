@@ -52,6 +52,7 @@ import {
   IPluginDistributionManagerToken,
   IPluginRuntimeCompositionToken,
   ICoursewareRuntimeScriptRegistryToken,
+  ICoursewareAdapterRegistryToken,
   IClassroomLifecycleServiceToken,
   IClassroomActivityCatalogToken,
   IInteractionRuntimeServiceToken,
@@ -75,6 +76,7 @@ import {
   IDataSyncAdapterRegistryToken,
 } from '../../../packages/core/di/interfaces.js';
 import { FileStorageExtensionRegistry } from '../../../packages/core/di/file-storage-extension-registry.js';
+import { CoursewareAdapterRegistry } from '../../../packages/core/di/courseware-adapter-registry.js';
 import { IActivityRegistryToken } from '../../../packages/activity-ecosystem/index.js';
 import {
   ISubmissionRegistryToken,
@@ -355,6 +357,8 @@ describe('金丝雀插件双模式全链路测试（步骤 3）', () => {
       [IPluginDistributionManagerToken, extra.pluginDistributionManager],
       [IPluginRuntimeCompositionToken, extra.pluginRuntimeComposition],
       [ICoursewareRuntimeScriptRegistryToken, extra.coursewareRuntimeScriptRegistry],
+      // 课件协议适配器注册表（IL07DM · P3）：与生产 kernel 启动一致
+      [ICoursewareAdapterRegistryToken, new CoursewareAdapterRegistry()],
       [IClassroomLifecycleServiceToken, extra.classroomLifecycle],
       [IClassroomActivityCatalogToken, extra.interactionRuntime],
       [IInteractionRuntimeServiceToken, extra.interactionRuntime],
@@ -535,6 +539,9 @@ describe('金丝雀插件双模式全链路测试（步骤 3）', () => {
           'IAIServiceToken',
           'IDatabaseToken',
           'ILessonOutlineServiceToken',
+          // IL07DM：课件运行时脚本 / 协议适配器注册表已进 BASE_WORKER_SERVICE_TOKENS
+          'ICoursewareRuntimeScriptRegistryToken',
+          'ICoursewareAdapterRegistryToken',
         ];
         if (WORKER_ALLOWED.includes(tokenName)) {
           expect(p?.detail).toBe('resolved:true');
