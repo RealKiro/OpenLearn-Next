@@ -2,6 +2,10 @@ import { useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
 import { FrontendAPIService } from '../services/frontend-api';
 import { SocketService, setSocketInstance } from '../services/socket-service';
+import {
+  CLASSROOM_NOTICE_BROADCAST_EVENT,
+  type ClassroomNoticeBroadcastPayload,
+} from '../services/classroom-sync-channel';
 import { UIService } from '../services/ui-service';
 import { StorageService } from '../services/storage-service';
 import { whiteboardViewStore } from '../store/whiteboardViewStore';
@@ -13,6 +17,15 @@ import { EVALUATION_CONFIGS, type EvaluationRating } from '../features/whiteboar
 import type { Lesson, StudentType } from '../types/app';
 import type { StackDirection } from '../features/whiteboard/utils/auto-tiling';
 import type { TilingLayoutEntry } from '../features/whiteboard/core/tiling-protocol';
+
+/** 与 useSessionSlice 同口径：教师账号打开的学生演示 Tab 也算学生端 */
+function isStudentLiveTab(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    (new URLSearchParams(window.location.search).get('mode') === 'student_live' ||
+      window.location.hash.includes('student_live'))
+  );
+}
 
 export interface UseClassroomSocketOptions {
   session: any;
@@ -270,6 +283,23 @@ export function useClassroomSocket(options: UseClassroomSocketOptions) {
           ? '⚠️ 学习进度预警：老师注意到您的进度有些落后，请抓紧时间跟上！'
           : '⚠️ Progress Alert: The teacher noticed you are falling behind. Please keep up!');
       addToast(langRef.current === 'zh' ? '⚠️ 学习进度预警' : '⚠️ Progress Warning', msg, 'warning');
+    });
+
+    // IL02M5：教师→学生单向文本通知。服务端已按 lessonId/classId 限定房间，
+    // 客户端只再做一次角色过滤，避免教师自己的主控端也弹一遍。
+    socket.on(CLASSROOM_NOTICE_BROADCAST_EVENT, (data: ClassroomNoticeBroadcastPayload) => {
+      if (!data || typeof data.message !== 'string' || !data.message.trim()) return;
+      if (activeRoleRef.current !== 'student' && sessionRole !== 'student' && !isStudentLiveTab()) return;
+      const label =
+        data.noticeType === 'homework'
+          ? langRef.current === 'zh'
+            ? '📢 课后作业通知'
+            : '📢 Homework Notice'
+          : langRef.current === 'zh'
+            ? '📢 课前热身提示'
+            : '📢 Warm-up Notice';
+      const replaySuffix = data.replay ? (langRef.current === 'zh' ? '（重连补发）' : ' (replayed)') : '';
+      addToastRef.current(label, `${data.message}${replaySuffix}`, data.noticeType === 'homework' ? 'warning' : 'info');
     });
 
     socket.on('student-progress-updated', (data: any) => {

@@ -179,6 +179,42 @@ describe('课堂会话保存与恢复', () => {
     expect(data.activeCountdown?.endsAt).toBe(countdownEndsAt);
   });
 
+  it('IL02M5 教师通知落库后可回放，且重连补发取到最近一条', async () => {
+    await kernelContainer.eventBus.publish({
+      id: 'evt-notice-homework',
+      type: 'classroom.notice_broadcast',
+      source: 'server.classroom-notice',
+      payload: {
+        lessonId,
+        classId,
+        message: '📢 【课后作业通知】完成第 3 题',
+        noticeType: 'homework',
+        actorId: teacherId,
+        actorName: 'resume_teacher',
+      },
+      timestamp: Date.now(),
+    } as Parameters<typeof kernelContainer.eventBus.publish>[0]);
+
+    let notice = feedService.getLatestNotice(lessonId);
+    for (let i = 0; i < 10 && !notice; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      notice = feedService.getLatestNotice(lessonId);
+    }
+    expect(notice).toMatchObject({
+      lessonId,
+      classId,
+      noticeType: 'homework',
+      message: '📢 【课后作业通知】完成第 3 题',
+    });
+
+    const res = await fetch(`${baseUrl}/api/classroom/sessions/${lessonId}`, {
+      headers: { Cookie: `edu_os_token=${teacherToken}` },
+    });
+    const data = await res.json();
+    expect(data.feedReplay.some((f: any) => f.message?.includes('完成第 3 题'))).toBe(true);
+    expect(data.feedReplay.some((f: any) => f.actorId === teacherId)).toBe(true);
+  });
+
   it('view-state 校验：非法页码 400；无会话课时 404', async () => {
     const bad = await fetch(`${baseUrl}/api/classroom/sessions/${lessonId}/view-state`, {
       method: 'POST',

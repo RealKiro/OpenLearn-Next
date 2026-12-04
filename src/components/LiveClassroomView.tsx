@@ -20,6 +20,7 @@ import {
   shouldAutoSelectSegmentMain,
 } from '../features/classroom/mode-pack/initialMiddleTab';
 import { onSocketInstance } from '../services/socket-service';
+import { broadcastTeacherNotice, type ClassroomNoticeType } from '../services/classroom-sync-channel';
 import { buildShowcaseDiffCandidateWorks } from '../features/classroom/showcase-diff/build-diff-works';
 import { useErrorStore } from '../store/errorStore';
 import { ClassroomInteractiveCockpit } from '../features/classroom/ClassroomInteractiveCockpit';
@@ -123,6 +124,19 @@ export function LiveClassroomView({
       });
     }
   };
+
+  /**
+   * IL02M5：课前热身 / 课后作业共用同一条教师→学生通知通道。
+   * 落库与广播由服务端负责，教师端的动态流来自真实的 classroom:feed_appended，
+   * 这里不再本地伪造一条 feed。
+   */
+  const broadcastNotice = (msg: string, noticeType: ClassroomNoticeType) =>
+    broadcastTeacherNotice(socketRef?.current, {
+      lessonId: selectedLesson,
+      classId: liveClassSelectedClassId ?? null,
+      message: msg,
+      noticeType,
+    });
 
   const onOpenCoursewareHub = () => setShowCoursewareHub(true);
   const [isLeftSidebarCollapsed, setIsLeftSidebarCollapsed] = useState(false);
@@ -1239,17 +1253,7 @@ export function LiveClassroomView({
     onOpenStudentWindow: handleOpenStudentWindow,
     isStudentWindowOpen,
     addToast,
-    onBroadcastNotice: (msg: string) => {
-      setLiveClassFeed((prev) => [
-        {
-          id: `feed-notice-${Date.now()}`,
-          time: new Date().toLocaleTimeString(),
-          type: 'checkin',
-          message: msg,
-        },
-        ...prev,
-      ]);
-    },
+    onBroadcastNotice: (msg: string) => broadcastNotice(msg, 'preclass'),
   };
 
   const accessErrorBanner = (
@@ -1440,17 +1444,7 @@ export function LiveClassroomView({
           onPromoteAttempt: handlePromoteAttempt,
           onViewRaw: (a) => handleViewRaw(a),
           addToast,
-          onBroadcastNotice: (msg) => {
-            setLiveClassFeed((prev) => [
-              {
-                id: `feed-hw-${Date.now()}`,
-                time: new Date().toLocaleTimeString(),
-                type: 'checkin',
-                message: msg,
-              },
-              ...prev,
-            ]);
-          },
+          onBroadcastNotice: (msg) => broadcastNotice(msg, 'homework'),
         }}
         briefingProps={{
           selectedClassId: liveClassSelectedClassId,

@@ -26,6 +26,17 @@ function buildMocks(
     lessonClassIds?: Record<string, string | null>;
     teacherClassIds?: Record<string, string[]>;
     teacherLessonIds?: Record<string, string[]>;
+    /** IL02M5：学生上线/重连补发通知时要查的活动课节 */
+    studentActiveLessonIds?: Record<string, string[]>;
+    /** IL02M5：学生重进课节时要补发的最近一条教师通知 */
+    latestNotice?: {
+      id: string;
+      lessonId: string;
+      classId: string | null;
+      noticeType: 'preclass' | 'homework';
+      message: string;
+      createdAt: number;
+    } | null;
   } = {},
 ) {
   const globalEmitted: Emitted[] = [];
@@ -78,6 +89,10 @@ function buildMocks(
       if (opts.lookupThrows) throw new Error('db unavailable');
       return opts.teacherLessonIds?.[userId] ?? [];
     },
+    lookupStudentActiveLessonIds: (studentId: string) => opts.studentActiveLessonIds?.[studentId] ?? [],
+    ...(opts.latestNotice === undefined
+      ? {}
+      : { classroomFeedService: { getLatestNotice: () => opts.latestNotice ?? null } }),
   } as any;
   setupPresence(deps);
 
@@ -241,6 +256,126 @@ describe('setupPresence', () => {
     expect(m.globalEmitted).toEqual([
       { scope: 'room', room: 'sock-1', event: 'student-pinged', payload: { lessonId: 'L1', message: undefined } },
     ]);
+  });
+
+  describe('IL02M5 教师→学生单向通知', () => {
+    it('落库事件后投课节 + 班级房间，并按在场学生返回真实送达人数', async () => {
+      const m = buildMocks();
+      const teacher = m.connect('teacher-sock');
+      // 模拟 Socket.IO adapter：教师 socket + 学生 socket 同在课节房，学生另在班级房
+      const ioWithAdapter = m.io as unknown as {
+        sockets: {
+          adapter: { rooms: Map<string, Set<string>> };
+          sockets: Map<string, { id: string; data: { registeredStudentId: string } }>;
+        };
+      };
+      ioWithAdapter.sockets = {
+        adapter: {
+          rooms: new Map<string, Set<string>>([
+            ['notice-L1', new Set(['teacher-sock', 'stu-sock'])],
+            ['class-C1', new Set(['stu-sock'])],
+          ]),
+        },
+        sockets: new Map([['stu-sock', { id: 'stu-sock', data: { registeredStudentId: 's1' } }]]),
+      };
+      m.globalEmitted.length = 0;
+      const ack = vi.fn();
+      const handler = teacher._handlers.get('teacher-broadcast-notice') as (
+        d: { lessonId: string; classId: string; message: string; type: string },
+        a: (result: { ok: boolean; deliveredTo?: number; error?: string }) => void,
+      ) => Promise<void>;
+      await handler({ lessonId: 'notice-L1', classId: 'C1', message: '  请打开课本  ', type: 'preclass' }, ack);
+
+      expect(m.eventBus.publish).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'classroom.notice_broadcast',
+          source: 'server.classroom-notice',
+          payload: expect.objectContaining({
+            lessonId: 'notice-L1',
+            classId: 'C1',
+            message: '请打开课本',
+            noticeType: 'preclass',
+          }),
+        }),
+      );
+      const events = m.globalEmitted.filter((e: Emitted) => e.event === 'classroom:notice_broadcast');
+      expect(events.map((e) => e.room)).toEqual(['notice-L1', 'class-C1']);
+      expect(ack).toHaveBeenCalledWith(expect.objectContaining({ ok: true, deliveredTo: 1 }));
+    });
+
+    it('学生不能广播通知', async () => {
+      const m = buildMocks();
+      const student = m.connect('student-sock', { role: 'student', userId: 's1' });
+      const ack = vi.fn();
+      const handler = student._handlers.get('teacher-broadcast-notice') as (
+        d: { lessonId: string; message: string },
+        a: (result: { ok: boolean }) => void,
+      ) => Promise<void>;
+      await handler({ lessonId: 'notice-L1', message: 'hi' }, ack);
+
+      expect(ack).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
+      expect(student._emitted.some((e: Emitted) => e.event === 'error')).toBe(true);
+      expect(m.eventBus.publish).not.toHaveBeenCalled();
+      expect(m.globalEmitted.filter((e: Emitted) => e.event === 'classroom:notice_broadcast')).toEqual([]);
+    });
+
+    it('课前无课节绑定时不能向非任教班级广播', async () => {
+      const m = buildMocks({ teacherClassIds: { t1: ['C1'] } });
+      const teacher = m.connect('teacher-sock', { role: 'teacher', userId: 't1' });
+      const ack = vi.fn();
+      const handler = teacher._handlers.get('teacher-broadcast-notice') as (
+        d: { lessonId: string; classId: string; message: string; type: string },
+        a: (result: { ok: boolean }) => void,
+      ) => Promise<void>;
+      await handler({ lessonId: 'notice-L1', classId: 'C2', message: '跨班通知', type: 'preclass' }, ack);
+
+      expect(ack).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
+      expect(m.eventBus.publish).not.toHaveBeenCalled();
+      expect(m.globalEmitted.filter((e: Emitted) => e.event === 'classroom:notice_broadcast')).toEqual([]);
+    });
+
+    it('学生重进课节时定向补发最近一条通知', () => {
+      const notice = {
+        id: 'feed_notice_1',
+        lessonId: 'notice-L1',
+        classId: null,
+        noticeType: 'homework' as const,
+        message: '作业要求',
+        createdAt: 1,
+      };
+      const m = buildMocks({ latestNotice: notice });
+      const student = m.connect('student-sock', { role: 'student', userId: 's1' });
+      student.trigger('register-student', { studentId: 's1', name: 'S' });
+      student._emitted.length = 0;
+      student.trigger('enter-lesson', { studentId: 's1', lessonId: 'notice-L1' });
+
+      const replay = student._emitted.find((e: Emitted) => e.event === 'classroom:notice_broadcast');
+      expect(replay?.payload).toMatchObject({ ...notice, replay: true });
+    });
+
+    it('待命屏学生上线时按活动课节补发最近一条通知，且不因随后进课节重复弹', () => {
+      const notice = {
+        id: 'feed_notice_2',
+        lessonId: 'notice-L1',
+        classId: null,
+        noticeType: 'preclass' as const,
+        message: '准备课本',
+        createdAt: 2,
+      };
+      const m = buildMocks({
+        latestNotice: notice,
+        studentActiveLessonIds: { s1: ['notice-L1'] },
+      });
+      const student = m.connect('student-sock', { role: 'student', userId: 's1' });
+      student.trigger('register-student', { studentId: 's1', name: 'S' });
+      const replays = student._emitted.filter((e: Emitted) => e.event === 'classroom:notice_broadcast');
+      expect(replays).toHaveLength(1);
+      expect(replays[0].payload).toMatchObject({ ...notice, replay: true });
+
+      student.trigger('enter-lesson', { studentId: 's1', lessonId: 'notice-L1' });
+      const after = student._emitted.filter((e: Emitted) => e.event === 'classroom:notice_broadcast');
+      expect(after).toHaveLength(1);
+    });
   });
 
   it('teacher-pick-student 只投课节 + 班级 + 被点名学生，不再全局广播', () => {

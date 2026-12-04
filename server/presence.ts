@@ -6,7 +6,8 @@ import { randomId } from './utils/id.js';
 import { createLogger } from '../packages/core/observability/logger.js';
 import { kernelContainer } from '../packages/core/kernel/index.js';
 import { CLASS_LOCK_MESSAGE, loadInProgressSessionClass, loadLessonClassId } from './services/classroom-class-lock.js';
-import { authorizeClass, authorizeClassroomRead } from './services/class-access.js';
+import { authorizeClass, authorizeClassroomControl, authorizeClassroomRead } from './services/class-access.js';
+import type { ClassroomFeedService } from './services/classroom-feed-service.js';
 
 const plog = createLogger('presence');
 
@@ -148,6 +149,16 @@ export interface PresenceDeps {
       hasMore: boolean;
     };
   };
+  /**
+   * IL02M5：课堂动态流服务。新增通知落库后，学生重进课节时从这里取最近一条
+   * 教师通知补发（与 feedReplay 同口径，只认当前活动会话）。缺省不补发。
+   */
+  classroomFeedService?: Pick<ClassroomFeedService, 'getLatestNotice'>;
+  /**
+   * IL02M5：学生在读班级当前进行中的课节（按最近开课时间倒序）。
+   * 用于待命屏学生上线/重连时补发最近一条通知，不必先进课节房间。
+   */
+  lookupStudentActiveLessonIds?: (studentId: string) => string[];
 }
 
 /** 班级房间名。与课节房间（直接用 lessonId）互不冲突。 */
@@ -163,6 +174,40 @@ export const classRoom = (classId: string): string => `class-${classId}`;
  * （`joinStaffSocketRooms`）、教师面板挂载时显式 `join-room`。
  */
 export const lessonStaffRoom = (lessonId: string): string => `lesson-staff-${lessonId}`;
+
+/** IL02M5：教师→学生单向文本通知。教师端 emit 前者，服务端落库后向房间广播后者。 */
+export const TEACHER_BROADCAST_NOTICE = 'teacher-broadcast-notice';
+export const CLASSROOM_NOTICE_BROADCAST = 'classroom:notice_broadcast';
+export type ClassroomNoticeType = 'preclass' | 'homework';
+
+/**
+ * 统计当前真正在通知目标房间内的在线学生（按 studentId 去重）。
+ *
+ * 教师端 toast 要显示「实际送达人数」，不能拿班级花名册总人数冒充。
+ * 只认 `register-student` 登记过的 socket，教师自己的大屏/学生演示 Tab
+ * 不会因共享会话而被误计为学生。
+ */
+function countNoticeRecipients(io: Server, lessonId: string, classId: string | null): number {
+  const sockets = (
+    io as unknown as {
+      sockets?: {
+        adapter?: { rooms?: Map<string, Set<string>> };
+        sockets?: Map<string, { data?: { registeredStudentId?: string } }>;
+      };
+    }
+  ).sockets;
+  if (!sockets?.adapter?.rooms) return 0; // 测试用的最小 io mock 没有 adapter
+  const socketIds = new Set<string>();
+  for (const room of classroomEventRooms(lessonId, { classId })) {
+    for (const id of sockets.adapter.rooms.get(room) ?? []) socketIds.add(String(id));
+  }
+  const recipients = new Set<string>();
+  for (const id of socketIds) {
+    const studentId = sockets.sockets?.get(id)?.data?.registeredStudentId;
+    if (studentId) recipients.add(String(studentId));
+  }
+  return recipients.size;
+}
 
 /** 可把 socket 批量加入房间的最小 io 能力（真实 `Server` 与测试 mock 都满足）。 */
 export interface SocketRoomJoiner {
@@ -389,6 +434,8 @@ export function setupPresence({
   lookupTeacherClassIds,
   lookupTeacherLessonIds,
   messageService,
+  classroomFeedService,
+  lookupStudentActiveLessonIds,
 }: PresenceDeps): void {
   // In-memory status maps
   const onlineStudents = new Map<string, { socketId: string; name: string }>();
@@ -553,6 +600,9 @@ export function setupPresence({
         }
       }
       registeredStudentId = data.studentId;
+      // IL02M5：送达人数按真实在场学生 socket 统计，不能从会话角色推断
+      // （教师打开的学生演示 Tab 用的仍是教师会话）。
+      socket.data.registeredStudentId = data.studentId;
       onlineStudents.set(data.studentId, { socketId: socket.id, name: data.name });
       plog.info(`[Presence] Student online: ${data.name} (${data.studentId})`);
 
@@ -564,6 +614,23 @@ export function setupPresence({
         }
       } catch (err) {
         plog.warn({ err }, `[Presence] Failed to resolve classes for student ${data.studentId}`);
+      }
+
+      // IL02M5：待命屏 / 作业工作区的学生上线或重连时也会 register-student，
+      // 但可能不会进课节房间；按在读班级的活动课节补发最近一条通知。
+      if (classroomFeedService) {
+        try {
+          for (const lesson of [...new Set(lookupStudentActiveLessonIds?.(data.studentId) ?? [])]) {
+            const notice = classroomFeedService.getLatestNotice(lesson);
+            if (notice) {
+              socket.emit(CLASSROOM_NOTICE_BROADCAST, { ...notice, replay: true });
+              socket.data.lastReplayedNoticeId = notice.id;
+              break;
+            }
+          }
+        } catch (err) {
+          plog.warn({ err }, `[Presence] Failed to replay notice on register for ${data.studentId}`);
+        }
       }
 
       broadcastPresence();
@@ -591,11 +658,28 @@ export function setupPresence({
           activeSegmentId: activeSeg,
         });
       }
-
       // 补发当前平铺状态：学生可能晚于教师的平铺广播进入课节
       const tilingState = getLessonTilingState(data.lessonId);
       if (tilingState) {
         socket.emit(WHITEBOARD_TILING_CHANGED, { lessonId: data.lessonId, ...tilingState });
+      }
+
+      // IL02M5：断线重连补发最近一条教师通知。只定向发本 socket，
+      // 不进房间广播（否则同班其他同学会重复收到旧通知）。
+      if (classroomFeedService && data.lessonId) {
+        try {
+          const notice = classroomFeedService.getLatestNotice(data.lessonId);
+          const inClass =
+            !notice?.classId ||
+            !session ||
+            (lookupStudentClassIds?.(String(session.userId)) ?? []).includes(notice.classId);
+          if (notice && inClass && socket.data?.lastReplayedNoticeId !== notice.id) {
+            socket.emit(CLASSROOM_NOTICE_BROADCAST, { ...notice, replay: true });
+            socket.data.lastReplayedNoticeId = notice.id;
+          }
+        } catch (err) {
+          plog.warn({ err }, `[Presence] Failed to replay latest notice for lesson ${data.lessonId}`);
+        }
       }
     });
 
@@ -874,6 +958,101 @@ export function setupPresence({
         });
       }
     });
+
+    // IL02M5：课前热身 / 课后作业通知共用同一条教师→学生单向通道。
+    // 先经事件总线落库 classroom_feed（教师端由既有的 classroom:feed_appended
+    // 收到真实动态），再向「课节 + 班级」房间广播通知本身；学生不互发。
+    socket.on(
+      TEACHER_BROADCAST_NOTICE,
+      async (
+        data: { lessonId?: string; classId?: string | null; message?: string; type?: string },
+        ack?: (result: { ok: boolean; id?: string; deliveredTo?: number; error?: string; code?: string }) => void,
+      ) => {
+        const deny = (message: string) => {
+          plog.warn(`[Presence Security] ${message} by ${session?.userId ?? 'anonymous'}`);
+          socket.emit('error', { message });
+          ack?.({ ok: false, error: message });
+        };
+        if (session && !isTeacherOrAdmin) {
+          deny('Forbidden: Only teachers or administrators can broadcast notices');
+          return;
+        }
+        const lessonId = typeof data?.lessonId === 'string' ? data.lessonId : '';
+        const message = typeof data?.message === 'string' ? data.message.trim() : '';
+        const noticeType: ClassroomNoticeType = data?.type === 'homework' ? 'homework' : 'preclass';
+        if (!lessonId || !message) {
+          ack?.({ ok: false, error: 'lessonId and message are required' });
+          return;
+        }
+        if (message.length > 1000) {
+          ack?.({ ok: false, error: 'Notice message too long' });
+          return;
+        }
+        // SEC-AUTH: 课前还没有课节会话可绑定班级，classId 由客户端给出；
+        // 不能让它成为跨班投递的通道 —— 与课节绑定班级不符时，校验收件班级属于该教师。
+        const boundClassId = loadLessonClassId(kernelContainer.db, lessonId);
+        if (data?.classId && boundClassId && data.classId !== boundClassId) {
+          ack?.({ ok: false, error: CLASS_LOCK_MESSAGE, code: 'CLASS_LOCKED' });
+          return;
+        }
+        const classId = (data?.classId || boundClassId || null) as string | null;
+        if (classId && classId !== boundClassId && session && session.role !== 'administrator') {
+          let ownsClass = false;
+          try {
+            ownsClass = (lookupTeacherClassIds?.(String(session.userId)) ?? []).includes(classId);
+          } catch (err) {
+            plog.warn({ err }, '[Presence] Failed to resolve teacher classes for notice');
+          }
+          if (!ownsClass) {
+            deny('Forbidden: Not the teacher of this class');
+            return;
+          }
+        }
+
+        // SEC-AUTH: 角色之外再校验课节归属，学生猜到 lessonId 也不能群发；
+        // 管理员由 authorizeClassroomControl 直接放行。
+        if (session) {
+          const control = authorizeClassroomControl(kernelContainer.db, session, lessonId);
+          if (!control.ok) {
+            deny('Forbidden: Not the teacher of this lesson');
+            return;
+          }
+        }
+        const id = randomId('notice-');
+        const createdAt = Date.now();
+        try {
+          await eventBus.publish({
+            id,
+            type: 'classroom.notice_broadcast',
+            source: 'server.classroom-notice',
+            payload: {
+              lessonId,
+              classId,
+              message,
+              noticeType,
+              actorId: session?.userId ? String(session.userId) : null,
+              actorName:
+                typeof session?.name === 'string'
+                  ? session.name
+                  : typeof session?.username === 'string'
+                    ? session.username
+                    : null,
+            },
+            timestamp: createdAt,
+          });
+        } catch (err) {
+          plog.warn({ err }, `[Presence] Failed to persist notice ${id}`);
+        }
+        emitClassroomEvent(
+          io,
+          lessonId,
+          CLASSROOM_NOTICE_BROADCAST,
+          { id, lessonId, classId, noticeType, message, createdAt },
+          { classId },
+        );
+        ack?.({ ok: true, id, deliveredTo: countNoticeRecipients(io, lessonId, classId) });
+      },
+    );
 
     // 教师端全班锁屏指令：课节 + 班级房间，单次联合投递（同一 socket 命中多个房间也只收一次）
     socket.on('teacher-broadcast-lock', (data: { lessonId: string; locked: boolean; classId?: string }) => {

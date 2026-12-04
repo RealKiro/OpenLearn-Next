@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { copyToClipboard } from '../../utils/clipboard';
 import {
   Play,
@@ -24,6 +24,7 @@ import {
   ArrowLeft,
 } from 'lucide-react';
 import type { StudentType } from '../../types/app';
+import type { BroadcastNoticeResult } from '../../services/classroom-sync-channel';
 import { PreClassDiagnosticHub } from './PreClassDiagnosticHub';
 import { PreflightHealthModal } from './PreflightHealthModal';
 import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
@@ -47,7 +48,8 @@ export interface PreClassReadyViewProps {
   onOpenStudentWindow: () => void;
   isStudentWindowOpen: boolean;
   addToast: (title: string, message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
-  onBroadcastNotice?: (msg: string) => void;
+  /** IL02M5：返回服务端 ack 的真实送达人数；未实现时按「仅记录」降级 */
+  onBroadcastNotice?: (msg: string) => Promise<BroadcastNoticeResult> | BroadcastNoticeResult | void;
   onUpdateClassPasscode?: (classId: string, passcode: string | null) => void;
 }
 
@@ -230,42 +232,49 @@ export function PreClassReadyView({
       : 'Please open your course materials and ensure your screen is active.',
   );
   const [isBroadcastingNotice, setIsBroadcastingNotice] = useState(false);
-  const broadcastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [markedPresentIds, setMarkedPresentIds] = useState<Set<string>>(new Set());
-
-  useEffect(() => {
-    return () => {
-      if (broadcastTimerRef.current) {
-        clearTimeout(broadcastTimerRef.current);
-      }
-    };
-  }, []);
 
   const toggleCheck = (key: string) => {
     setChecklist((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const handleBroadcastWarmup = () => {
+  const handleBroadcastWarmup = async () => {
     if (!warmupText.trim()) return;
     setIsBroadcastingNotice(true);
-    if (onBroadcastNotice) {
-      onBroadcastNotice(warmupText);
-    }
-    if (broadcastTimerRef.current) {
-      clearTimeout(broadcastTimerRef.current);
-    }
-    broadcastTimerRef.current = setTimeout(() => {
-      setIsBroadcastingNotice(false);
-      // v0.6.1 数据真实性：学生端实时通道尚未接通（此前谎称「全班学生屏幕已
-      // 接收」），当前仅记录到教师端课堂动态流
+    try {
+      const result = await onBroadcastNotice?.(warmupText);
+      if (result && !result.ok) {
+        addToast(
+          lang === 'zh' ? '📢 广播未送达' : '📢 Notice Not Delivered',
+          lang === 'zh'
+            ? `提示已记录到课堂动态流，但未推送到学生端：${result.error || '连接异常'}。请口头同步。`
+            : `Recorded to the classroom feed but not pushed: ${result.error || 'connection error'}.`,
+          'warning',
+        );
+        return;
+      }
+      // IL02M5：送达人数来自服务端在场 socket 统计，不再谎称「全班已接收」
+      const delivered = result?.deliveredTo ?? 0;
       addToast(
-        lang === 'zh' ? '📢 课前提示已记录' : '📢 Warm-up Notice Recorded',
+        lang === 'zh' ? '📢 课前提示已广播' : '📢 Warm-up Notice Broadcast',
         lang === 'zh'
-          ? '已记录到课堂动态流。学生端实时推送通道尚未接通，请口头同步。'
-          : 'Recorded to the classroom feed. Student push is not wired yet.',
-        'info',
+          ? delivered > 0
+            ? `已推送至 ${delivered} 名在线学生，并记录到课堂动态流。`
+            : '已记录到课堂动态流；当前未检测到在线学生，请口头同步。'
+          : delivered > 0
+            ? `Pushed to ${delivered} online students and recorded in the classroom feed.`
+            : 'Recorded in the classroom feed. No online students detected; please relay verbally.',
+        delivered > 0 ? 'success' : 'info',
       );
-    }, 400);
+    } catch {
+      addToast(
+        lang === 'zh' ? '📢 广播未送达' : '📢 Notice Not Delivered',
+        lang === 'zh' ? '推送失败，请口头同步。' : 'Broadcast failed; please relay verbally.',
+        'warning',
+      );
+    } finally {
+      setIsBroadcastingNotice(false);
+    }
   };
 
   const handleMarkAllPresent = () => {

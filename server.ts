@@ -522,6 +522,8 @@ async function startServer() {
     io,
     eventBus: kernelContainer.eventBus,
     messageService: classroomMessageService,
+    // IL02M5：学生重进课节时补发最近一条教师通知（按当前活动会话过滤）
+    classroomFeedService,
     // 学生 socket 加入所属班级房间，使课堂广播（白板最大化视图同步等）
     // 不再依赖学生停留在哪个视图（作业工作区会 leave-lesson）
     lookupStudentClassIds: (studentId: string) =>
@@ -530,6 +532,18 @@ async function startServer() {
           class_id: string;
         }[]
       ).map((row) => row.class_id),
+    // IL02M5：待命屏学生上线/重连时补发最近一条教师通知（活动课节倒序）
+    lookupStudentActiveLessonIds: (studentId: string) =>
+      (
+        kernelContainer.db
+          .prepare(
+            `SELECT cs.lesson_id AS lesson_id FROM classroom_sessions cs
+              WHERE cs.class_id IN (SELECT class_id FROM class_students WHERE student_id = ?)
+                AND cs.stage != 'ARCHIVED_REPORT'
+              ORDER BY cs.created_at DESC`,
+          )
+          .all(studentId) as { lesson_id: string }[]
+      ).map((row) => row.lesson_id),
     // SEC-AUTH: join-room / enter-lesson 的课节房间归属校验 —— 开课中的课节
     // 仅班级成员可进入（映射在 classroom_sessions；未开课的课节返回 null 不设限）
     lookupLessonClassId: (lessonId: string) => {

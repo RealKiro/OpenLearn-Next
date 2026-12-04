@@ -649,3 +649,66 @@ describe('useClassroomSocket — 教师端加入当前班级房间', () => {
     expect(rooms).not.toContain('classroom-broadcast');
   });
 });
+
+describe('useClassroomSocket — 教师通知 (IL02M5)', () => {
+  beforeEach(() => {
+    socketHandlers.clear();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('学生端弹出非阻断 toast，重连补发标注来源', () => {
+    const addToast = vi.fn();
+    renderHook(() => useClassroomSocket(makeOptions({ addToast })));
+
+    trigger('classroom:notice_broadcast', {
+      id: 'notice-1',
+      lessonId: 'l1',
+      classId: null,
+      noticeType: 'homework',
+      message: '完成第 3 题',
+      createdAt: 1,
+    });
+    expect(addToast).toHaveBeenCalledWith('📢 课后作业通知', '完成第 3 题', 'warning');
+
+    trigger('classroom:notice_broadcast', {
+      id: 'notice-2',
+      lessonId: 'l1',
+      classId: null,
+      noticeType: 'preclass',
+      message: '准备课本',
+      createdAt: 2,
+      replay: true,
+    });
+    expect(addToast).toHaveBeenLastCalledWith('📢 课前热身提示', '准备课本（重连补发）', 'info');
+  });
+
+  it('教师主控端收到广播时不重复弹学生提示', () => {
+    const addToast = vi.fn();
+    renderHook(() =>
+      useClassroomSocket(
+        makeOptions({
+          session: { role: 'teacher', userId: 't1' } as never,
+          activeRole: 'teacher',
+          activeStudentId: null,
+          addToast,
+        }),
+      ),
+    );
+
+    trigger('classroom:notice_broadcast', {
+      id: 'notice-3',
+      lessonId: 'l1',
+      classId: null,
+      noticeType: 'preclass',
+      message: '准备课本',
+      createdAt: 3,
+    });
+    expect(addToast).not.toHaveBeenCalled();
+  });
+});

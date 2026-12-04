@@ -354,3 +354,77 @@ export class ClassroomSyncChannel {
     }
   }
 }
+
+// ── IL02M5：教师→学生单向文本通知 ───────────────────────────────────
+// 与主课堂共用一个 Socket.IO 连接，只是事件名独立（不走 classroom:sync_message
+// 的教学指令总线），服务端落库后再向课节 + 班级房间广播。
+
+export const TEACHER_BROADCAST_NOTICE_EVENT = 'teacher-broadcast-notice';
+export const CLASSROOM_NOTICE_BROADCAST_EVENT = 'classroom:notice_broadcast';
+
+export type ClassroomNoticeType = 'preclass' | 'homework';
+
+export interface ClassroomNoticeBroadcastPayload {
+  id: string;
+  lessonId: string;
+  classId: string | null;
+  noticeType: ClassroomNoticeType;
+  message: string;
+  createdAt: number;
+  /** 断线重进课节时的补发，与实时广播区分展示 */
+  replay?: boolean;
+}
+
+export interface ClassroomNoticeAck {
+  ok: boolean;
+  id?: string;
+  deliveredTo?: number;
+  error?: string;
+  code?: string;
+}
+
+export interface BroadcastNoticeResult {
+  ok: boolean;
+  deliveredTo: number;
+  error?: string;
+}
+
+const NOTICE_ACK_TIMEOUT_MS = 2500;
+
+/**
+ * 发一条教师通知并等待服务端 ack。ack 携带的是服务端按在场 socket 统计的
+ * 实际送达人数，而不是班级花名册人数；超时/断线如实返回失败，供教师端提示。
+ */
+export function broadcastTeacherNotice(
+  socket: { emit: (event: string, ...args: unknown[]) => unknown } | null | undefined,
+  params: { lessonId: string | null; classId: string | null; message: string; noticeType: ClassroomNoticeType },
+): Promise<BroadcastNoticeResult> {
+  if (!socket || !params.lessonId) {
+    return Promise.resolve({ ok: false, deliveredTo: 0, error: 'socket unavailable' });
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: BroadcastNoticeResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish({ ok: false, deliveredTo: 0, error: 'ack timeout' }), NOTICE_ACK_TIMEOUT_MS);
+    try {
+      socket.emit(
+        TEACHER_BROADCAST_NOTICE_EVENT,
+        { lessonId: params.lessonId, classId: params.classId, message: params.message, type: params.noticeType },
+        (ack: ClassroomNoticeAck) => {
+          finish(
+            ack?.ok
+              ? { ok: true, deliveredTo: typeof ack.deliveredTo === 'number' ? ack.deliveredTo : 0 }
+              : { ok: false, deliveredTo: 0, error: ack?.error || 'broadcast failed' },
+          );
+        },
+      );
+    } catch (e) {
+      finish({ ok: false, deliveredTo: 0, error: e instanceof Error ? e.message : 'broadcast failed' });
+    }
+  });
+}

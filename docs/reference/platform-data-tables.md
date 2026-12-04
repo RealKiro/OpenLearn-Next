@@ -343,7 +343,7 @@ provider 活动的运行态。`id` / `activity_id` / `provider_id` / `lesson_id`
 
 ### `classroom_feed`（迁移 `011`）
 
-课堂信息流条目。`id` / `session_id` / `lesson_id` / `class_id` / `type` / `message` / `actor_id` / `actor_name` / `source` / `created_at`。配合 `server/services/classroom-feed-service.ts` 使用；该服务内置一张 `classroom_feed` → 前端事件名的映射表（如 `whiteboard.quiz_answered` → `quiz_answered`）。
+课堂信息流条目。`id` / `session_id` / `lesson_id` / `class_id` / `type` / `message` / `actor_id` / `actor_name` / `source` / `created_at`。配合 `server/services/classroom-feed-service.ts` 使用；该服务内置一张 `classroom_feed` → 前端事件名的映射表（如 `whiteboard.quiz_answered` → `quiz_answered`）。教师通知（IL02M5）以 `classroom.notice_broadcast` → `notice` 落表，`message` 为教师原文，`source` 存 `preclass` / `homework`，供学生重连时补发最近一条。
 
 ### `classroom_exit_tickets`（迁移 `007`）
 

@@ -23,6 +23,9 @@ const FEED_EVENT_TYPES: Record<string, string> = {
   'student.notification_acknowledged': 'checkin',
   'student.progress_updated': 'progress',
   'courseware.attempt_submitted': 'courseware_submitted',
+  // IL02M5：教师→学生单向文本通知（课前热身 / 课后作业）。落库后教师端动态流
+  // 通过既有的 classroom:feed_appended 消费，不再由前端本地伪造一条动态。
+  'classroom.notice_broadcast': 'notice',
 };
 
 /** 回放上限（GET feedReplay 每次最多返回条数） */
@@ -108,9 +111,26 @@ export class ClassroomFeedService {
         class_id,
         type: feedType,
         message: this.buildMessage(feedType, payload),
-        actor_id: typeof payload.studentId === 'string' ? payload.studentId : null,
-        actor_name: typeof payload.studentName === 'string' ? payload.studentName : null,
-        source: typeof event.source === 'string' ? event.source : null,
+        // IL02M5：通知的发布者是教师，复用 actor_* 记真实操作人；
+        // source 存通知类型（preclass / homework），供断线重连补发时区分标题。
+        actor_id:
+          typeof payload.actorId === 'string'
+            ? payload.actorId
+            : typeof payload.studentId === 'string'
+              ? payload.studentId
+              : null,
+        actor_name:
+          typeof payload.actorName === 'string'
+            ? payload.actorName
+            : typeof payload.studentName === 'string'
+              ? payload.studentName
+              : null,
+        source:
+          typeof payload.noticeType === 'string'
+            ? payload.noticeType
+            : typeof event.source === 'string'
+              ? event.source
+              : null,
         created_at: event.timestamp || Date.now(),
       };
 
@@ -171,6 +191,9 @@ export class ClassroomFeedService {
         return name ? `${name} 更新了课节进度` : '有学生更新课节进度';
       case 'courseware_submitted':
         return name ? `${name} 提交了互动课件成果` : '有学生提交互动课件成果';
+      case 'notice':
+        // 教师原文入动态流，不在此处二次改写（文案已在教师端输入时确定）
+        return typeof p.message === 'string' && p.message.trim() ? p.message : '有新的课堂通知';
       default:
         return '有新的课堂动态';
     }
@@ -207,6 +230,53 @@ export class ClassroomFeedService {
     } catch (e) {
       console.error('[classroom-feed] getFeedReplay failed:', e);
       return [];
+    }
+  }
+
+  /**
+   * IL02M5：当前活动会话最近一条教师通知，用于学生断线重进课节时补发。
+   *
+   * 与 getFeedReplay 同口径：只认未归档会话，绝不把上一节课的通知投给本节课。
+   */
+  public getLatestNotice(lessonId: string): {
+    id: string;
+    lessonId: string;
+    classId: string | null;
+    noticeType: 'preclass' | 'homework';
+    message: string;
+    createdAt: number;
+  } | null {
+    try {
+      const { session_id } = this.resolveSessionId(lessonId);
+      if (!session_id) return null;
+      const row = this.db
+        .prepare(
+          `SELECT id, lesson_id, class_id, source, message, created_at
+             FROM classroom_feed WHERE session_id = ? AND type = 'notice'
+            ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+        )
+        .get(session_id) as
+        | {
+            id: string;
+            lesson_id: string;
+            class_id: string | null;
+            source: string | null;
+            message: string;
+            created_at: number;
+          }
+        | undefined;
+      if (!row) return null;
+      return {
+        id: row.id,
+        lessonId: row.lesson_id,
+        classId: row.class_id,
+        noticeType: row.source === 'homework' ? 'homework' : 'preclass',
+        message: row.message,
+        createdAt: row.created_at,
+      };
+    } catch (e) {
+      console.error('[classroom-feed] getLatestNotice failed:', e);
+      return null;
     }
   }
 

@@ -21,6 +21,7 @@ import {
 import { ExtensionPointRenderer } from '../../plugin-host/extension-point-renderer';
 import { TeacherAssignmentGradePanel } from '../../components/TeacherAssignmentGradePanel';
 import type { StudentType } from '../../types/app';
+import type { BroadcastNoticeResult } from '../../services/classroom-sync-channel';
 import { ConceptWordcloudPanel } from './exit-ticket/ConceptWordcloudPanel';
 import { KnowledgeTreeLightingModal } from './exit-ticket/KnowledgeTreeLightingModal';
 import { AccessibleTableRegion } from '../../components/AccessibleTableRegion';
@@ -42,7 +43,8 @@ export interface PostClassWrapupViewProps {
   onAdvanceToReport: () => void;
   onReturnToTeaching: () => void;
   addToast: (title: string, message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
-  onBroadcastNotice?: (msg: string) => void;
+  /** IL02M5：与课前广播共用通道，ack 返回真实送达人数 */
+  onBroadcastNotice?: (msg: string) => Promise<BroadcastNoticeResult> | BroadcastNoticeResult | void;
 }
 
 export function PostClassWrapupView({
@@ -175,20 +177,40 @@ export function PostClassWrapupView({
     }
   };
 
-  const handleBroadcastHomework = () => {
+  const handleBroadcastHomework = async () => {
     if (!homeworkTitle.trim()) return;
     const msg = `📢 【课后作业通知】${homeworkTitle}：${homeworkReq}`;
-    if (onBroadcastNotice) {
-      onBroadcastNotice(msg);
+    try {
+      const result = await onBroadcastNotice?.(msg);
+      if (result && !result.ok) {
+        addToast(
+          lang === 'zh' ? '⚠️ 作业通知未送达' : '⚠️ Homework Notice Not Delivered',
+          lang === 'zh'
+            ? `任务已记录到课堂动态流，但未推送到学生端：${result.error || '连接异常'}。请口头同步。`
+            : `Recorded to the classroom feed but not pushed: ${result.error || 'connection error'}.`,
+          'warning',
+        );
+        return;
+      }
+      const delivered = result?.deliveredTo ?? 0;
+      addToast(
+        lang === 'zh' ? '✓ 作业通知已下发' : '✓ Homework Notice Broadcast',
+        lang === 'zh'
+          ? delivered > 0
+            ? `已推送 ${className || '全班'} 的任务至 ${delivered} 名在线学生，并记录到课堂动态流。`
+            : `已记录 ${className || '全班'} 的任务到课堂动态流；当前未检测到在线学生，请口头同步。`
+          : delivered > 0
+            ? `Pushed to ${delivered} online students and recorded in the classroom feed.`
+            : 'Recorded in the classroom feed. No online students detected; please relay verbally.',
+        delivered > 0 ? 'success' : 'info',
+      );
+    } catch {
+      addToast(
+        lang === 'zh' ? '⚠️ 作业通知未送达' : '⚠️ Homework Notice Not Delivered',
+        lang === 'zh' ? '推送失败，请口头同步。' : 'Broadcast failed; please relay verbally.',
+        'warning',
+      );
     }
-    // v0.6.1 数据真实性：学生端实时推送通道尚未接通，文案如实
-    addToast(
-      lang === 'zh' ? '✓ 作业通知已记录' : '✓ Homework Recorded',
-      lang === 'zh'
-        ? `已记录 ${className || '全班'} 的课后巩固任务到课堂动态流。学生端实时推送尚未接通，请口头同步。`
-        : 'Recorded to the classroom feed. Student push is not wired yet.',
-      'info',
-    );
   };
 
   // Filter submissions

@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Features
 
+- **课前广播与课后作业通知接通学生端实时推送（Issue IL02M5）**：教师端两处入口共用 `teacher-broadcast-notice` → `classroom:notice_broadcast` 单向通道，服务端校验任课教师/管理员与班级归属、写入 `classroom_feed` 后按「课节 + 班级」房间投递；教师端动态流改读真实落库事件（不再本地伪造），toast 显示服务端按在场 socket 统计的实际送达人数；学生端收到非阻断通知 toast，重进课节时按当前活动会话补发最近一条。本期只做单向文本通知，不做富媒体与已读回执。
+
 - **互动课件逐题作答明细采集（Issue IL07DM）**：新增平台原生探针 `packages/plugins/answer-detail-probe.ts`，在课件 iframe 内采集**逐题作答明细**（每题选择值 / 文本 / 改答次数 / 耗时 / 能否判定对错），以 `window.LMS.log('answer_detail', …)` 上报，载荷契约为 `openlearn.answer_detail.v1`，键名刻意避开 `score` / `points` / `text` / `completion` 等成绩抽取词表。`data-lms-correct="true"` 标在选项上表示「该选项是正确答案」，探针据此比对；课件未标注时 `isCorrect` 恒为 `null`（平台不猜判分）。探针默认让位于 SCORM / xAPI / H5P 适配器，可用 `window.__LMS_ANSWER_PROBE_DISABLED__` 或 `__LMS_ANSWER_PROBE_HANDLES__[i].stop()` 退出。
 
   同时把「课件运行时脚本扩展点」开放给第三方：`CoursewareRuntimeScript` 新增 `protocols`（按课件协议作用域）、`kind`（`generic` / `answer-probe`）与 `probe`（纯数据采集契约），宿主按「作用域具体度」仲裁（精确课件 > 协议 > 全局，同层按 `priority` 升序、首个 `exclusive !== false` 的采集器生效），避免同一份明细被重复上报。探针注册表的 `owner` 改为**宿主注入**（`context-builder` / `service-host` 两处），插件无法再用 `owner='@openlearn/plugin-builtin'` 覆盖平台自己的监视器脚本，`clear()` 也只能清自己的；插件停用经 `ResourceTracker` / `ServiceHost.dispose` 按 owner 回收；`BASE_WORKER_SERVICE_TOKENS` 补入该 token，worker 模式插件同样可注册探针。

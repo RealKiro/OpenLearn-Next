@@ -81,6 +81,41 @@ describe('Classroom Workflow Stage Specific Views', () => {
       expect(onBroadcastNotice).toHaveBeenCalledWith(expect.stringContaining('请大家翻到课本对应章节'));
     });
 
+    it('广播成功后按服务端回执显示实际送达人数，不再谎称全班已接收', async () => {
+      const addToast = vi.fn();
+      const onBroadcastNotice = vi.fn().mockResolvedValue({ ok: true, deliveredTo: 4 });
+      render(
+        <PreClassReadyView
+          selectedLesson="lesson-101"
+          lessonTitle="Introduction to Physics"
+          selectedClassId="class-1"
+          className="Grade 8 Class A"
+          students={mockStudents}
+          onlineStudentIds={['st-1']}
+          timelineSegments={mockTimelineSegments}
+          lang="zh"
+          isClassLocked={false}
+          onToggleClassLock={vi.fn()}
+          onStartClass={vi.fn()}
+          onBackToPortal={vi.fn()}
+          onPingStudent={vi.fn()}
+          onOpenStudentWindow={vi.fn()}
+          isStudentWindowOpen={false}
+          addToast={addToast}
+          onBroadcastNotice={onBroadcastNotice}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '广播到学生端' }));
+      await waitFor(() =>
+        expect(addToast).toHaveBeenCalledWith(
+          '📢 课前提示已广播',
+          expect.stringContaining('已推送至 4 名在线学生'),
+          'success',
+        ),
+      );
+    });
+
     it('renders a back-to-portal button that calls onBackToPortal', () => {
       const onBackToPortal = vi.fn();
       render(
