@@ -182,7 +182,7 @@ open http://localhost:9000
 
 它包含三个子技能：**部署与启动**（Node 24 预检、`pnpm dev` / 生产构建、健康检查与 systemd / PM2 守护、启动失败排查）、**插件开发与仓库协作**（三种插件模板、manifest 与权限、测试护栏、issue / PR）、**外部贡献者 Fork 贡献**（Fork → upstream → 分支 → PR → 同步）。
 
-> 只想快速开发插件，也可用[插件开发完全指南](../tutorials/plugin-development-tutorial.md) §2.8 的 `openlearn-next-plugin-dev` Skill；Fork 流程见[贡献者指南](../contributing/contributing.md)。
+> 该合集的前身是单项的 `openlearn-next-plugin-dev` 技能；skills 仓库里仍保留同名的插件开发单技能目录，只想装插件开发时也可按[插件开发完全指南](../tutorials/plugin-development-tutorial.md) §2.8 从仓库安装；Fork 流程见[贡献者指南](../contributing/contributing.md)。
 
 ---
 

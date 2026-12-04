@@ -169,34 +169,35 @@ pnpm dev:demo -- --reset  # 丢弃旧演示数据重来
 
 ## 4. 用 AI Skill 开发第一个课堂插件
 
-目标：**不需要手写一行代码、不需要背诵底层 API**，通过官方 `openlearn-next-plugin-dev` AI Skill，用自然语言对话在 10 分钟内生成一个能在课堂白板里使用的插件，并完成上传安装与课堂验证。
+目标：**不需要手写一行代码、不需要背诵底层 API**，通过官方 `openlearn-next-skill` AI Skill 合集（原 `openlearn-next-plugin-dev`），用自然语言对话在 10 分钟内生成一个能在课堂白板里使用的插件，并完成上传安装与课堂验证。
 
 > 💡 **为什么不需要看底层代码？**
-> OpenLearn V2 的插件契约（如 `manifest.json` 规范、内核三件套登记、子进程沙箱边界、桥接通信等）已全部封装在 `openlearn-next-plugin-dev` Skill 中，由 **AI Agent 自动阅读并执行**。你只需要负责：**装好 Skill → 告诉 AI 教学需求 → 回答几道单选题 → 把生成的 `.zip` 上传到插件中心**。
+> OpenLearn V2 的插件契约（如 `manifest.json` 规范、内核三件套登记、子进程沙箱边界、桥接通信等）已全部封装在该 Skill 的「插件开发与仓库协作」子技能中，由 **AI Agent 自动阅读并执行**。你只需要负责：**装好 Skill → 告诉 AI 教学需求 → 回答几道单选题 → 把生成的 `.zip` 上传到插件中心**。
 
-### 4.1 安装插件开发 Skill
+### 4.1 安装官方 Skill（openlearn-next-skill）
 
-在你的 AI 编程助手（Claude Code / Cursor / CodeBuddy / Codex 等）终端里，任选一种通道安装 Skill：
+该 Skill 发布在 [SkillHub](https://skillhub.cn/skills/user_37fa416d/openlearn-next-skill)（v1.0.0），一次安装同时具备三个子技能：**部署与启动**、**插件开发与仓库协作**、**外部贡献者 Fork 贡献**。本节只用到第二个。把下面这句发给你的 AI 编程助手（Claude Code / Cursor / CodeBuddy / Codex / WorkBuddy 等）：
 
-```bash
-# 方式 A：GitHub 主源（海外或直连 GitHub 顺畅时推荐）
-npx skills add aymwoo/openlearn-skills@openlearn-next-plugin-dev -g -y
-
-# 方式 B：Gitee 国内镜像（国内网络访问 GitHub 受限时推荐，注意必须带完整 https:// 与 .git 后缀）
-npx skills add https://gitee.com/aymwoo/openlearn-skills.git --skill openlearn-next-plugin-dev -g -y
+```text
+请根据 https://skillhub.cn/install/skillhub.md ，安装 @user_37fa416d/openlearn-next-skill 。
 ```
 
-> 若处于完全离线环境，也可以直接克隆仓库并拷贝 Skill 目录：
+> 如果只想单独装「插件开发」这一个技能（不含部署与 Fork 贡献），也可以用 `skills` CLI 从 skills 仓库安装原单技能包 `openlearn-next-plugin-dev`：
 >
 > ```bash
-> git clone https://gitee.com/aymwoo/openlearn-skills.git
-> mkdir -p ~/.claude/skills/ && cp -r openlearn-skills/openlearn-next-plugin-dev ~/.claude/skills/
+> # GitHub 主源（海外或直连 GitHub 顺畅时推荐）
+> npx skills add aymwoo/openlearn-skills@openlearn-next-plugin-dev -g -y
+>
+> # Gitee 国内镜像（国内网络访问 GitHub 受限时推荐，注意必须带完整 https:// 与 .git 后缀）
+> npx skills add https://gitee.com/aymwoo/openlearn-skills.git --skill openlearn-next-plugin-dev -g -y
 > ```
+>
+> 完全离线环境也可克隆仓库后直接拷贝目录：`git clone https://gitee.com/aymwoo/openlearn-skills.git`，再 `cp -r openlearn-skills/openlearn-next-plugin-dev ~/.claude/skills/`。
 
 ### 4.2 对话唤醒 Skill 并回答单选题（Grilling）
 
 1. **一句话唤醒 AI**：在新建的空目录中打开 AI 助手，直接发送自然语言需求：
-   > 「用 `openlearn-next-plugin-dev` 帮我做一个课堂插件 **Hello 课堂工具**，在课中白板的互动工具栏里加一个按钮，点击后向课堂下发一条问候通知。」
+   > 「用 `openlearn-next-skill` 帮我做一个课堂插件 **Hello 课堂工具**，在课中白板的互动工具栏里加一个按钮，点击后向课堂下发一条问候通知。」
 2. **源码健康检查选 `1`**：若本地尚未缓存平台源码，Skill 会弹出 4 个选项询问如何获取契约参考，直接回复 **`1`**（后台异步克隆源码，当前立即使用内置快照继续）。
 3. **回答交互式单选题（Q1–Q6）**：Skill 会每次只问一道单选题（标注了 `[A] (推荐)`），例如插件显示位置、是否需要持久化存储、所需最小权限等。你只需一路回复字母（如 `A`）或补充一句话，最后回复 **「确认」**。
 4. **AI 自动交付 `.zip` 产物**：确认后，AI 会自动生成工程、运行双阶段单测与契约审计，并在项目根目录下打包出可直接安装的 **`openlearn-plugin-hello-tool.zip`**。

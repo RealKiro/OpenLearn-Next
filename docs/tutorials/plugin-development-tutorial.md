@@ -1,6 +1,6 @@
 # OpenLearnV2 插件开发完全指南
 
-> 📅 **最后更新**：2026-11-27（§2.8 补充 SkillHub 三合一 Skill 入口；§8.1.1 已改为 Inline 与隔离模式对比）
+> 📅 **最后更新**：2026-12-04（§2.8 改为以 `openlearn-next-skill` 合集为官方入口：部署 + 插件开发 + 贡献三合一）
 >
 > 本文档描述 Worker Thread / 子进程隔离模式与 Inline 模式的 API 差异。第三方 ZIP 插件会被强制落到 `process` 模式，请务必阅读 [§8.1.1 Inline 与隔离模式 API 差异](#inline-mode-api)。
 
@@ -343,21 +343,34 @@ ERROR ──→ ACTIVATING（重试）          UNINSTALLED ←─────�
 
 ### 2.8 使用 AI Skill 快速开发（推荐）
 
-除了手动参考本指南编写代码，强烈推荐使用官方更新的 **OpenLearn 插件开发 Skill（v2.16.1）** 来辅助开发。Skill 是运行在 Antigravity / Claude Code / Codex 等智能编码代理中的专属工具包，深度对齐 OpenLearn V2（平台 `0.7.x`、SDK `@openlearn/plugin-sdk@3.8.0` 与测试套件 `@openlearn/plugin-test-kit`）的内核架构与安全规范，能自动化插件工程的大部分设计与生成流程。
+除了手动参考本指南编写代码，强烈推荐使用官方 **`openlearn-next-skill` 技能合集（SkillHub v1.0.0）** 来辅助开发。它是原 `openlearn-next-plugin-dev` 技能升级后的合集形态：一次安装同时获得三个子技能，插件开发只是其中之一。
+
+| 子技能               | 负责范围                                                                                                                |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| 部署与启动           | Node 24 预检、`corepack pnpm install`、`pnpm dev`、`/health` 健康检查、生产构建与 systemd / PM2 守护、启动失败排障      |
+| 插件开发与仓库协作   | 本节内容：三类插件模板、manifest 与能力权限、沙箱桥接、构建安装验证、L0–L3 测试护栏、issue / PR 协作                    |
+| 外部贡献者 Fork 贡献 | Fork → Clone → 配置 upstream → 建分支 → 提交 → push → 发起 PR → 同步（见[贡献者指南](../contributing/contributing.md)） |
+
+其中「插件开发与仓库协作」子技能（v2.17.x）是运行在 Antigravity / Claude Code / Codex 等智能编码代理中的专属工具包，深度对齐 OpenLearn V2（平台 `0.7.x`、SDK `@openlearn/plugin-sdk@3.8.0` 与测试套件 `@openlearn/plugin-test-kit`）的内核架构与安全规范，能自动化插件工程的大部分设计与生成流程。
 
 > 🚩 **给 AI Agent 的提示**：Skill 负责根据需求设计架构并生成**规范的代码工程**。第三方插件分发默认落入 `process` 子进程沙箱，前端运行于无 DOM 权限的隐藏 iframe，装完脚手架后请先对照 [2.2 三档执行模式](#execution-modes) 确认能力边界。
 
-**安装与配置（支持 GitHub 主仓 / Gitee 镜像 / 离线目录拷贝三通道）：**
+**安装与配置（推荐 SkillHub 合集；也可只装插件开发单技能）：**
+
+```text
+# ① SkillHub 合集（推荐，一句提示词装齐三个子技能）：
+请根据 https://skillhub.cn/install/skillhub.md ，安装 @user_37fa416d/openlearn-next-skill 。
+```
 
 ```bash
-# ① skills.sh 注册表安装（GitHub 主仓网络通畅时推荐）
+# ② skills.sh 注册表安装单个插件开发技能（只要插件开发、不需要部署与 Fork 贡献时）
 npx skills add aymwoo/openlearn-skills/openlearn-next-plugin-dev
 
-# ② Gitee 镜像直连安装（国内网络访问 GitHub 受限时首选）
+# ③ Gitee 镜像直连安装（国内网络访问 GitHub 受限时首选）
 #    skills CLI 会把完整 Git URL 识别为远程仓库克隆，必须写全 .git 地址，避免使用简写
 npx skills add https://gitee.com/aymwoo/openlearn-skills.git
 
-# ③ 离线目录拷贝（完全离线或无网络连接时的通用兜底方案）
+# ④ 离线目录拷贝（完全离线或无网络连接时的通用兜底方案）
 #    克隆或解压 openlearn-skills 仓库后，直接将技能子目录复制到本地 Agent 的 skills 路径中：
 #    git clone https://gitee.com/aymwoo/openlearn-skills.git
 #    cp -r openlearn-skills/openlearn-next-plugin-dev ~/.gemini/antigravity-cli/skills/  # Antigravity
@@ -405,7 +418,7 @@ npx skills add https://gitee.com/aymwoo/openlearn-skills.git
 
 > 💡 **提示**：在开发复杂插件时，直接使用 AI Skill 生成的基础代码天然遵循平台的 5 阶段启动流水线、DI Token 依赖注入与沙箱隔离规范，可提升 5~10 倍的开发效率。
 
-> 🧩 **SkillHub 上的三合一合集**：若还需要顺带处理部署启动，或以外部贡献者身份 Fork 后提 PR，可安装 [openlearn-next-skill](https://skillhub.cn/skills/user_37fa416d/openlearn-next-skill)（含「部署与启动」「插件开发与仓库协作」「外部贡献者 Fork 贡献」三个子技能）。安装方式见[安装使用指南](../getting-started/installation-guide.md)「方式五」，贡献流程见[贡献者指南](../contributing/contributing.md)。本节的 `openlearn-next-plugin-dev` Skill 更专注插件开发本身，两者按需选用。
+> 🧩 **三者关系与选用**：`openlearn-next-skill` 是官方当前入口（SkillHub v1.0.0），插件开发、部署启动、Fork 贡献都在其中；skills 仓库里的 `openlearn-next-plugin-dev` 目录是该合集的**插件开发单技能版**（历史名称，命令仍可用），只装插件开发、不需要另外两项时用。安装方式另见[安装使用指南](../getting-started/installation-guide.md)「方式五」，贡献流程见[贡献者指南](../contributing/contributing.md)。
 
 ## 3. 插件结构详解
 

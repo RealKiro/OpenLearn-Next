@@ -191,6 +191,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **插件中心隐藏系统核心插件**：发现、社区、开发者三个子视图的已安装列表只保留用户自行安装的扩展，内核预加载的 `@openlearn/*` 核心插件（builtin / vfs / process / management / ai-planner 等）不再展示——它们随宿主启动注册，用户既不能停用也不能卸载；更新角标与旧格式迁移提示同步按可见插件统计。此前发现页的「显示系统核心插件」开关一并移除，ZIP 安装入口保持不变。
 - **只读白板按视口挂载插件渲染器**：`whiteboard.renderer` 的每个图元都会创建插件前端实例（含 iframe），全班专注锁定的只读演示态下这些实例原本全量挂载。新增 `DeferredMountWhenVisible`：可编辑态仍立即挂载（首屏零延迟），只读态改为进入视口（含 800px 预取边距）后才挂载且挂载后不再卸载；环境无 `IntersectionObserver` 时回退为立即挂载。
 
+### Docs
+
+- **文档统一到 `openlearn-next-skill` 技能合集口径**：`openlearn-next-plugin-dev` 已升级为合集形态（部署与启动 + 插件开发与仓库协作 + 外部贡献者 Fork 贡献三个子技能，SkillHub v1.0.0）。安装指南「方式五」、部署指南「方式四」、插件开发完全指南 §2.8、快速上手手册 §4、贡献者指南，以及两份 HTML 指南（`plugin-skill-guide` / `platform-plugin-onboarding-guide`）统一把 SkillHub 提示词作为首选安装通道；skills 仓库中的 `openlearn-next-plugin-dev` 目录明确为插件开发单技能版（历史名称，命令仍可用）。
+
 ### Breaking Changes
 
 - **`progress:read` 默认拒绝 + 进度事件订阅需要白名单（IKZHVA P2/P3）**：新增能力 `progress:read` 只门禁 `IProgressReadService` 的 `list*`（`listLessonProgress` / `listActivityProgress` / `listLessonAttempts`），`getMyProgress` 在学生上下文免声明；未声明该能力时调用 `list*` 返回 `403 PROGRESS_READ_FORBIDDEN`。订阅进度类事件（`activity.progress_updated` / `student.progress_updated`）现在需要**同时**在 manifest 声明 `capabilities: ['progress:read']` 与 `subscribes: ['activity.progress_updated', …]`，否则 `eventBus.subscribe` 在注册前直接拒绝并返回 `code = 'PROGRESS_SUBSCRIPTION_DENIED'`（`reason` 区分 `missing-capability` / `not-declared`）。其它事件的订阅不受影响。**迁移方式**：在 manifest 的 `capabilities` 补 `progress:read`，并把要订阅的进度事件写进新增的 `subscribes` 字段后重新安装/启用插件；只读本人进度的学生端插件不需要声明能力。

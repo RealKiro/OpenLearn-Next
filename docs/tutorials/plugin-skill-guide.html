@@ -412,18 +412,18 @@
         <div class="summary">
           本手册专为<strong>使用 AI 编程助手开发 OpenLearn V2 插件的人</strong>编写。 平台的底层架构、Manifest
           规范、沙箱通信契约与单元测试护栏，全部由 AI Agent 通过
-          <code>openlearn-next-plugin-dev</code> 技能自动掌握。你不需要手写代码，只需按照本手册：
+          <code>openlearn-next-skill</code> 技能合集（原 <code>openlearn-next-plugin-dev</code>，本手册用到其中「插件开发与仓库协作」子技能）自动掌握。你不需要手写代码，只需按照本手册：
           <strong>装好 Skill → 跟 AI 聊清楚需求 → 拿到 ZIP 包上传后台 → 进课堂点开使用</strong>。
         </div>
         <div class="meta">
-          适用环境：Node.js 24 本地运行（无需 Docker） · 支持 GitHub 主仓与 Gitee 国内镜像<br />
+          适用环境：Node.js 24 本地运行（无需 Docker） · 支持 SkillHub / GitHub 主仓 / Gitee 国内镜像安装<br />
           实测案例：「课堂便签墙」插件从一句话需求到课堂落地全流程（关键步骤步步配图）
         </div>
         <div class="toc-card">
           <h3>目录 CONTENTS</h3>
           <ol>
             <li>人机分工：你做什么 vs AI 自动做什么</li>
-            <li>环境准备：启动平台与安装 Skill（双源 + 离线）</li>
+            <li>环境准备：启动平台与安装 Skill（SkillHub 合集 / 双源 / 离线）</li>
             <li>第 1 步：唤醒 Skill 与源码就绪确认</li>
             <li>第 2 步：像做选择题一样确认需求（Grilling 问答）</li>
             <li>第 3 步：AI 自动生成、自测与打包 ZIP</li>
@@ -446,7 +446,7 @@
 
       <p>
         传统插件开发需要开发者自己去读几万字的 API 文档、背权限字符串、研究沙箱桥接与打包结构。 而在装上
-        <code>openlearn-next-plugin-dev</code> 技能后，<strong
+        <code>openlearn-next-skill</code> 技能后，<strong
           >所有底层原理与编码规则都由 AI Agent 自己去读取和遵守</strong
         >， 你只需要扮演「产品经理 + 课堂验收人」的角色。
       </p>
@@ -595,24 +595,34 @@
         </div>
       </div>
 
-      <h3>2.2 给你的 AI 编程助手安装插件开发 Skill（三种通道任选）</h3>
+      <h3>2.2 给你的 AI 编程助手安装 Skill（推荐 SkillHub 合集）</h3>
       <p>
-        打开终端，根据你的网络情况选择以下任一方式，将 <code>openlearn-next-plugin-dev</code> 技能装入你的 AI 助手：
+        打开 AI 编程助手（Claude Code / Cursor / CodeBuddy / Codex / WorkBuddy 等），把下面这句发给它，即可一次装好
+        <code>openlearn-next-skill</code> 合集（含「部署与启动」「插件开发与仓库协作」「外部贡献者 Fork 贡献」三个子技能，本手册只用到第二个）：
       </p>
 
       <div class="codeblock">
-        <span class="cmt"># 通道 ①：通过 skills.sh 官方注册表安装（能正常访问 GitHub 时使用）</span>
+        <span class="cmt"># 通道 ①：SkillHub 合集（推荐，三个子技能一次装齐）</span>
+        请根据 https://skillhub.cn/install/skillhub.md ，安装 @user_37fa416d/openlearn-next-skill 。
+      </div>
+
+      <p>
+        只想单独装「插件开发」单技能（skills 仓库中的历史单技能包 <code>openlearn-next-plugin-dev</code>）时，用下面任一通道：
+      </p>
+
+      <div class="codeblock">
+        <span class="cmt"># 通道 ②：通过 skills.sh 官方注册表安装（能正常访问 GitHub 时使用）</span>
         npx skills add aymwoo/openlearn-skills/openlearn-next-plugin-dev
 
-        <span class="cmt"># 通道 ②：国内网络首选 —— 直连 Gitee 镜像安装</span>
+        <span class="cmt"># 通道 ③：国内网络首选 —— 直连 Gitee 镜像安装</span>
         <span class="cmt"># 注意：必须写完整的 https://gitee.com/...git 地址，不要用简写（简写会默认连向 GitHub）</span>
         npx skills add https://gitee.com/aymwoo/openlearn-skills.git
 
-        <span class="cmt"># 通道 ③：完全离线 / 手动拷贝兜底（100% 稳妥，不依赖 skills CLI）</span>
-        git clone https://gitee.com/aymwoo/openlearn-skills.git cp -r openlearn-skills/openlearn-next-plugin-dev
-        ~/.claude/skills/ <span class="cmt"># Claude Code 用户</span> cp -r openlearn-skills/openlearn-next-plugin-dev
-        ~/.pi/agent/skills/ <span class="cmt"># pi Agent 用户</span> cp -r openlearn-skills/openlearn-next-plugin-dev
-        ~/.gemini/antigravity-cli/skills/ <span class="cmt"># Antigravity 用户</span>
+        <span class="cmt"># 通道 ④：完全离线 / 手动拷贝兜底（100% 稳妥，不依赖 skills CLI）</span>
+        git clone https://gitee.com/aymwoo/openlearn-skills.git
+        cp -r openlearn-skills/openlearn-next-plugin-dev ~/.claude/skills/                     <span class="cmt"># Claude Code 用户</span>
+        cp -r openlearn-skills/openlearn-next-plugin-dev ~/.pi/agent/skills/                  <span class="cmt"># pi Agent 用户</span>
+        cp -r openlearn-skills/openlearn-next-plugin-dev ~/.gemini/antigravity-cli/skills/    <span class="cmt"># Antigravity 用户</span>
       </div>
 
       <div class="callout">
@@ -621,7 +631,8 @@
           ① 浏览器打开 <code>http://localhost:9000</code> 能看到登录页（或终端执行
           <code>curl localhost:9000/health</code> 返回 <code>"status":"ok"</code>）；<br />
           ② 你的 AI 助手 skills 目录下已经有了
-          <code>openlearn-next-plugin-dev/SKILL.md</code> 文件。满足这两条就可以开始跟 AI 对话了！
+          <code>openlearn-next-skill/SKILL.md</code>（若装的是单技能包，则为
+          <code>openlearn-next-plugin-dev/SKILL.md</code>）。满足这两条就可以开始跟 AI 对话了！
         </p>
       </div>
 
@@ -637,12 +648,12 @@
       <p>
         不需要记任何特殊指令。只要你在与 AI Agent 的对话中提到「<strong>开发 OpenLearn 插件</strong
         >」、「<strong>课堂工具</strong>」或说出技能名， AI 就会自动激活
-        <code>openlearn-next-plugin-dev</code> 技能。可以直接复制下面三种话术之一：
+        <code>openlearn-next-skill</code> 的「插件开发与仓库协作」子技能。可以直接复制下面三种话术之一：
       </p>
 
       <div class="codeblock">
         <span class="cmt"># 话术模板 1：做一个带教师端和学生端界面的互动插件（最常用）</span>
-        <span class="usr">你对 AI 说：</span>"请使用 openlearn-next-plugin-dev
+        <span class="usr">你对 AI 说：</span>"请使用 openlearn-next-skill
         技能，帮我开发一个「课堂便签墙」插件：老师可以在讲台发布便签，学生在自己的页面能实时看到本节课的便签列表。"
 
         <span class="cmt"># 话术模板 2：做一个课堂白板工具栏上的轻量快捷工具</span>
@@ -1186,15 +1197,15 @@
 
       <h3>12.3 一页纸全流程速查卡（日常开发只看这 4 行）</h3>
       <div class="codeblock">
-        <span class="cmt"># ① 装好 Skill（只需装一次，国内网络直接用第二行 Gitee 镜像）：</span>
-        npx skills add aymwoo/openlearn-skills/openlearn-next-plugin-dev npx skills add
-        https://gitee.com/aymwoo/openlearn-skills.git
+        <span class="cmt"># ① 装好 Skill（只需装一次，推荐 SkillHub 合集；也可只装插件开发单技能）：</span>
+        请根据 https://skillhub.cn/install/skillhub.md ，安装 @user_37fa416d/openlearn-next-skill 。
+        <span class="cmt"># 或单技能：npx skills add aymwoo/openlearn-skills/openlearn-next-plugin-dev</span>
 
         <span class="cmt"># ② 启动本地平台（无需 Docker，浏览器打开 http://localhost:9000）：</span>
         npx openlearn-next@latest --demo -o
 
         <span class="cmt"># ③ 跟 AI 对话生成插件（在 Claude Code / Antigravity / Cursor / pi 中发送）：</span>
-        "请用 openlearn-next-plugin-dev 技能帮我做一个
+        "请用 openlearn-next-skill 技能帮我做一个
         [你的插件想法]，先向我提问确认需求，确认后自动生成代码、跑通测试并打包成 ZIP。"
 
         <span class="cmt"># ④ 后台安装口诀：</span>
