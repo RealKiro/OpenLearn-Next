@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+_（下一版本待补充）_
+
+## [0.8.1] - 2026-12-04
+
 ### Features
 
 - **课件策略页支持搜索与策略筛选（Issue IL0BHU / P0-1）**：管理员可按课件名称、`id`、`uuid` 搜索，并筛选自动提交开启、允许 https 外网或非默认策略；页面显示当前结果数与已加载总数，无匹配时提供空状态与一键清除筛选。筛选只作用于已保存策略，未保存的逐行草稿在切换关键词后保留；本次不改列表接口与默认策略，500 条截断提示、元数据补充和分页分别由 IL0BHV / IL0BHW / 父单 P1 跟踪。

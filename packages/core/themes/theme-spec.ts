@@ -7,7 +7,7 @@ import {
   resolveAdminModuleId,
 } from './admin-module-ids.js';
 
-export const DEFAULT_PLATFORM_VERSION = '0.8.0';
+export const DEFAULT_PLATFORM_VERSION = '0.8.1';
 
 export const BUILTIN_THEME_IDS = ['light', 'dark', 'eyecare', 'chalkboard'] as const;
 export type BuiltinThemeIdLiteral = (typeof BUILTIN_THEME_IDS)[number];
