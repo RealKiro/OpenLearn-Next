@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   FileText,
   Award,
@@ -92,6 +92,8 @@ export function PostClassWrapupView({
       ? '请在今晚 20:00 前完成平台微课复习，并上传教材 P42 思考题简答。'
       : 'Please complete the chapter review and submit exercises by 8 PM.',
   );
+  const homeworkTitleInputRef = useRef<HTMLInputElement>(null);
+  const [isPublishingHomework, setIsPublishingHomework] = useState(false);
   const [teacherReflection, setTeacherReflection] = useState(() => {
     return localStorage.getItem(`reflection_${selectedLesson}`) || '';
   });
@@ -178,38 +180,86 @@ export function PostClassWrapupView({
   };
 
   const handleBroadcastHomework = async () => {
-    if (!homeworkTitle.trim()) return;
-    const msg = `📢 【课后作业通知】${homeworkTitle}：${homeworkReq}`;
-    try {
-      const result = await onBroadcastNotice?.(msg);
-      if (result && !result.ok) {
-        addToast(
-          lang === 'zh' ? '⚠️ 作业通知未送达' : '⚠️ Homework Notice Not Delivered',
-          lang === 'zh'
-            ? `任务已记录到课堂动态流，但未推送到学生端：${result.error || '连接异常'}。请口头同步。`
-            : `Recorded to the classroom feed but not pushed: ${result.error || 'connection error'}.`,
-          'warning',
-        );
-        return;
+    const title = homeworkTitle.trim();
+    // 原生约束校验：标题是必填项，不用静默 return 让教师以为已经下发成功
+    if (!title) {
+      try {
+        homeworkTitleInputRef.current?.reportValidity?.();
+      } catch {
+        // 极旧浏览器 / jsdom 未实现原生校验时，下面的 toast 仍会给出明确提示
       }
-      const delivered = result?.deliveredTo ?? 0;
       addToast(
-        lang === 'zh' ? '✓ 作业通知已下发' : '✓ Homework Notice Broadcast',
-        lang === 'zh'
-          ? delivered > 0
-            ? `已推送 ${className || '全班'} 的任务至 ${delivered} 名在线学生，并记录到课堂动态流。`
-            : `已记录 ${className || '全班'} 的任务到课堂动态流；当前未检测到在线学生，请口头同步。`
-          : delivered > 0
-            ? `Pushed to ${delivered} online students and recorded in the classroom feed.`
-            : 'Recorded in the classroom feed. No online students detected; please relay verbally.',
-        delivered > 0 ? 'success' : 'info',
-      );
-    } catch {
-      addToast(
-        lang === 'zh' ? '⚠️ 作业通知未送达' : '⚠️ Homework Notice Not Delivered',
-        lang === 'zh' ? '推送失败，请口头同步。' : 'Broadcast failed; please relay verbally.',
+        lang === 'zh' ? '⚠️ 请先填写作业任务标题' : '⚠️ Title required',
+        lang === 'zh' ? '作业标题不能为空，请填写后再下发。' : 'Enter a title before publishing.',
         'warning',
       );
+      return;
+    }
+    if (!selectedClassId) {
+      addToast(
+        lang === 'zh' ? '⚠️ 未选择班级' : '⚠️ No class selected',
+        lang === 'zh' ? '请先选择班级，再下发课后作业。' : 'Select a class before publishing homework.',
+        'warning',
+      );
+      return;
+    }
+    if (isPublishingHomework) return;
+    setIsPublishingHomework(true);
+    try {
+      // 统一作业写入口：kind=traditional 落传统班级作业表，学生仪表盘 / 通知铃铛
+      // 直接可见且可提交；旧的 /api/assignments/* 写端点已下线，不再使用。
+      const res = await fetch('/api/learning-surface-assignments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'traditional',
+          classId: selectedClassId,
+          lessonId: selectedLesson,
+          title,
+          description: homeworkReq,
+          content: homeworkReq,
+          status: 'published',
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.assignmentId) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+
+      // IL02M5 的实时提醒只是补充：作业已落库是成功与否的唯一依据，广播失败不回退成「未下发」。
+      let noticeSuffix = '';
+      if (onBroadcastNotice) {
+        try {
+          const notice = await onBroadcastNotice(`📢 【课后作业通知】${title}：${homeworkReq}`);
+          if (notice?.ok && notice.deliveredTo > 0) {
+            noticeSuffix =
+              lang === 'zh'
+                ? `，并提醒了 ${notice.deliveredTo} 名在线学生`
+                : `, and notified ${notice.deliveredTo} online students`;
+          }
+        } catch {
+          // 广播异常不影响作业创建结果
+        }
+      }
+
+      addToast(
+        lang === 'zh' ? '✓ 作业已下发' : '✓ Homework Published',
+        lang === 'zh'
+          ? `已将「${title}」下发给 ${className || '全班'} 的 ${students.length} 名学生，学生下次打开即可在作业列表查看并提交${noticeSuffix}。`
+          : `Published "${title}" to ${students.length} students in ${className || 'the class'}; they can view and submit it next time they open the platform${noticeSuffix}.`,
+        'success',
+      );
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : '';
+      addToast(
+        lang === 'zh' ? '⚠️ 作业下发失败' : '⚠️ Homework Not Published',
+        lang === 'zh'
+          ? `作业未创建：${reason || '请求失败'}。请重试。`
+          : `Assignment was not created: ${reason || 'request failed'}. Please retry.`,
+        'error',
+      );
+    } finally {
+      setIsPublishingHomework(false);
     }
   };
 
@@ -628,9 +678,11 @@ export function PostClassWrapupView({
               <div className="flex flex-col gap-1.5">
                 <label className="text-xs font-bold text-muted">{lang === 'zh' ? '作业任务标题' : 'Title'}</label>
                 <input
+                  ref={homeworkTitleInputRef}
                   type="text"
                   value={homeworkTitle}
                   onChange={(e) => setHomeworkTitle(e.target.value)}
+                  required
                   className="w-full bg-surface-secondary border border-theme rounded-xl px-3 py-2 text-xs text-main outline-none focus:ring-1 focus:ring-primary-theme"
                 />
               </div>
@@ -651,10 +703,19 @@ export function PostClassWrapupView({
                 <button
                   type="button"
                   onClick={handleBroadcastHomework}
-                  className="px-4 py-2 bg-primary-theme hover:bg-primary-theme-hover text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  disabled={isPublishingHomework}
+                  className="px-4 py-2 bg-primary-theme hover:bg-primary-theme-hover text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   <Send size={12} />
-                  <span>{lang === 'zh' ? '一键下发到学生端' : 'Broadcast to Class'}</span>
+                  <span>
+                    {isPublishingHomework
+                      ? lang === 'zh'
+                        ? '下发中…'
+                        : 'Publishing…'
+                      : lang === 'zh'
+                        ? '一键下发到学生端'
+                        : 'Broadcast to Class'}
+                  </span>
                 </button>
               </div>
             </div>

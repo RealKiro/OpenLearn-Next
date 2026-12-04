@@ -121,6 +121,33 @@ export function registerLearningSurfaceAssignmentRoutes(ctx: ServerContext): voi
         rejectUnless(res, authorizeAssignmentLesson(db, requestSession(req), lessonId, 'staff'))
       )
         return;
+
+      // 课后一键下发这类「班级作业」需要立刻出现在学生仪表盘 / 通知铃铛，并走传统提交链。
+      // 仍然只用本统一写入口，不恢复已下线的 /api/assignments/* 写端点；默认行为（作业中心
+      // plugin_assignments）保持不变，只有显式声明 kind=traditional 才走传统作业表。
+      if (body.kind === 'traditional') {
+        const title = typeof body.title === 'string' ? body.title.trim() : '';
+        if (!classId) return res.status(400).json({ success: false, error: 'classId is required' });
+        if (!title) return res.status(400).json({ success: false, error: 'title is required' });
+        const assignmentId = assignmentService.createTraditionalAssignment(
+          classId,
+          lessonId ?? null,
+          title,
+          typeof body.description === 'string' ? body.description : '',
+          typeof body.content === 'string' ? body.content : '',
+        );
+        const locator = findAssignmentLocator(db, assignmentId);
+        if (!locator) return res.status(500).json({ success: false, error: 'Assignment not found after creation' });
+        const surface = ensureAssignmentSurface(db, locator);
+        return res.status(201).json({
+          success: true,
+          assignmentId,
+          surfaceId: surface.id,
+          lessonId: locator.lessonId,
+          kind: 'traditional',
+        });
+      }
+
       if (requireAssignmentCommand(res, 'assignment.create')) return;
 
       const result = (await kernelContainer.commandBus.execute(

@@ -8,6 +8,8 @@ OpenLearn V2 的 **作业中心（Assignment Hub）** 是一节课里「学生�
 
 > **阶段 2 写入口径**：`/api/assignments/*` 的写端点（创建、上传、提交、互评、分配互评、传统作业提交 / 评分）与 `/api/lessons/:lessonId/eval-submissions*` 的课时级写端点已统一返回 `410 LEGACY_ASSIGNMENT_WRITE_DISABLED`；写请求改走 `/api/learning-surface-assignments/*` 与 `/api/learning-surface-lessons/*`，由 `learning_surface_attempts` 统一承接。**阶段 7.2 起读接口也默认走 `/api/learning-surface-assignments/*`**，旧 `GET /api/assignments*` 仅作为带 `Deprecation` / `Link` 头的兼容委托。详见 [LearningSurface](learning-surface.md)。
 
+**传统班级作业的快速下发**：`POST /api/learning-surface-assignments` 默认创建作业中心实体（`plugin_assignments`）；显式带 `kind: 'traditional'` 时改为调用 `AssignmentService.createTraditionalAssignment()` 落 `assignments`，并要求 `classId`。这条分支服务于教师端「课后一键下发」——学生仪表盘 `/api/students/:id/dashboard` 与由其派生的通知铃铛读的是传统作业表，传统提交链（`POST /api/learning-surface-assignments/:assignmentId/submissions`）也只接受 `origin === 'traditional'` 的 locator。两种实体都经统一写入口与同一套鉴权，不恢复已下线的旧写端点。
+
 ---
 
 ## 整体定位

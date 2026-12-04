@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixes
 
+- **课后「一键下发到学生端」只写教师本地内存态（Issue IL0ASA）**：`PostClassWrapupView` 此前仅拼字符串、调用 `onBroadcastNotice` 并弹「已记录」toast，没有创建任何作业实体；教师离开页面即丢失，学生端通知铃铛与作业列表均无新增。现在该按钮通过统一写入口 `POST /api/learning-surface-assignments`（`kind=traditional`）真实创建班级作业并落 `assignments`，学生下次打开即可看到「新发布作业」并正常提交；标题为空走原生必填校验与明确 toast，班级/请求失败一律报错 toast，不再出现「学生端实时推送尚未接通，请口头同步」的假成功文案。IL02M5 的实时提醒保留为落库成功后的补充通知，失败不影响作业创建结果。新增 `server/__tests__/learning-surface-assignment-traditional.test.ts` 与教师端交互回归测试。
+
 - **课件策略列表超过 500 条不再静默截断（Issue IL0BHV / P0-2）**：`courseware.list` 默认仍返回裸数组，新增可选 `includeTotal`；`GET /api/courseware?include=total` 返回 `{ data, total, limit: 500, hasMore }`。管理页据此显示课件库总数与「仅加载最近 N 条、搜索/筛选仅覆盖已加载范围」的警示，空结果状态也保留该提示；恰好 500 条且 `hasMore=false` 时不误报，旧服务端无元数据时按达到 500 条保守提示。完整分页仍由父单 P1 跟踪。
 
 - **大屏展台 `stage.display.card` 槽位上下文补齐（Issue IL08EQ 后续）**：该槽位原先只收到 `{ lessonId, stage }`，插件无法按课题、实时课堂数据或语言渲染卡片；现与 `stage.display.overlay` 对齐，注入 `{ lessonId, lessonTitle, stage, data, isFullscreen, lang }`。新增 `StageDisplayCardSlotProps` 具名接口并重新生成 props 契约（92 → 93），槽位文档同步更新。

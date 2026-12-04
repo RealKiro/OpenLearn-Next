@@ -411,8 +411,9 @@
         <div class="hero-rule"></div>
         <div class="summary">
           本手册专为<strong>使用 AI 编程助手开发 OpenLearn V2 插件的人</strong>编写。 平台的底层架构、Manifest
-          规范、沙箱通信契约与单元测试护栏，全部由 AI Agent 通过
-          <code>openlearn-next-skill</code> 技能合集（原 <code>openlearn-next-plugin-dev</code>，本手册用到其中「插件开发与仓库协作」子技能）自动掌握。你不需要手写代码，只需按照本手册：
+          规范、沙箱通信契约与单元测试护栏，全部由 AI Agent 通过 <code>openlearn-next-skill</code> 技能合集（原
+          <code>openlearn-next-plugin-dev</code
+          >，本手册用到其中「插件开发与仓库协作」子技能）自动掌握。你不需要手写代码，只需按照本手册：
           <strong>装好 Skill → 跟 AI 聊清楚需求 → 拿到 ZIP 包上传后台 → 进课堂点开使用</strong>。
         </div>
         <div class="meta">
@@ -446,8 +447,7 @@
 
       <p>
         传统插件开发需要开发者自己去读几万字的 API 文档、背权限字符串、研究沙箱桥接与打包结构。 而在装上
-        <code>openlearn-next-skill</code> 技能后，<strong
-          >所有底层原理与编码规则都由 AI Agent 自己去读取和遵守</strong
+        <code>openlearn-next-skill</code> 技能后，<strong>所有底层原理与编码规则都由 AI Agent 自己去读取和遵守</strong
         >， 你只需要扮演「产品经理 + 课堂验收人」的角色。
       </p>
 
@@ -598,7 +598,8 @@
       <h3>2.2 给你的 AI 编程助手安装 Skill（推荐 SkillHub 合集）</h3>
       <p>
         打开 AI 编程助手（Claude Code / Cursor / CodeBuddy / Codex / WorkBuddy 等），把下面这句发给它，即可一次装好
-        <code>openlearn-next-skill</code> 合集（含「部署与启动」「插件开发与仓库协作」「外部贡献者 Fork 贡献」三个子技能，本手册只用到第二个）：
+        <code>openlearn-next-skill</code> 合集（含「部署与启动」「插件开发与仓库协作」「外部贡献者 Fork
+        贡献」三个子技能，本手册只用到第二个）：
       </p>
 
       <div class="codeblock">
@@ -607,7 +608,8 @@
       </div>
 
       <p>
-        只想单独装「插件开发」单技能（skills 仓库中的历史单技能包 <code>openlearn-next-plugin-dev</code>）时，用下面任一通道：
+        只想单独装「插件开发」单技能（skills 仓库中的历史单技能包
+        <code>openlearn-next-plugin-dev</code>）时，用下面任一通道：
       </p>
 
       <div class="codeblock">
@@ -619,10 +621,10 @@
         npx skills add https://gitee.com/aymwoo/openlearn-skills.git
 
         <span class="cmt"># 通道 ④：完全离线 / 手动拷贝兜底（100% 稳妥，不依赖 skills CLI）</span>
-        git clone https://gitee.com/aymwoo/openlearn-skills.git
-        cp -r openlearn-skills/openlearn-next-plugin-dev ~/.claude/skills/                     <span class="cmt"># Claude Code 用户</span>
-        cp -r openlearn-skills/openlearn-next-plugin-dev ~/.pi/agent/skills/                  <span class="cmt"># pi Agent 用户</span>
-        cp -r openlearn-skills/openlearn-next-plugin-dev ~/.gemini/antigravity-cli/skills/    <span class="cmt"># Antigravity 用户</span>
+        git clone https://gitee.com/aymwoo/openlearn-skills.git cp -r openlearn-skills/openlearn-next-plugin-dev
+        ~/.claude/skills/ <span class="cmt"># Claude Code 用户</span> cp -r openlearn-skills/openlearn-next-plugin-dev
+        ~/.pi/agent/skills/ <span class="cmt"># pi Agent 用户</span> cp -r openlearn-skills/openlearn-next-plugin-dev
+        ~/.gemini/antigravity-cli/skills/ <span class="cmt"># Antigravity 用户</span>
       </div>
 
       <div class="callout">

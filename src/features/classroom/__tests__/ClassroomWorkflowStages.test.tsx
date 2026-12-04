@@ -4,6 +4,7 @@ import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/re
 import { PreClassReadyView } from '../PreClassReadyView';
 import { PostClassWrapupView } from '../PostClassWrapupView';
 import { ClassroomBriefingView } from '../ClassroomBriefingView';
+import type { BroadcastNoticeResult } from '../../../services/classroom-sync-channel';
 
 describe('Classroom Workflow Stage Specific Views', () => {
   const mockStudents = [
@@ -22,6 +23,7 @@ describe('Classroom Workflow Stage Specific Views', () => {
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
   });
 
   describe('PreClassReadyView (课前准备阶段)', () => {
@@ -181,6 +183,32 @@ describe('Classroom Workflow Stage Specific Views', () => {
   });
 
   describe('PostClassWrapupView (课后小结与即问即答评价阶段)', () => {
+    const renderWrapup = (
+      addToast: (title: string, message: string, type?: 'info' | 'success' | 'warning' | 'error') => void,
+      onBroadcastNotice: (msg: string) => BroadcastNoticeResult | Promise<BroadcastNoticeResult> | void,
+    ) =>
+      render(
+        <PostClassWrapupView
+          selectedLesson="lesson-101"
+          lessonTitle="Introduction to Physics"
+          selectedClassId="class-1"
+          className="Grade 8 Class A"
+          students={mockStudents}
+          lang="zh"
+          attempts={[]}
+          loadingAttempts={false}
+          onFetchAttempts={vi.fn()}
+          onPromoteAttempt={vi.fn()}
+          onViewRaw={vi.fn()}
+          onAdvanceToReport={vi.fn()}
+          onReturnToTeaching={vi.fn()}
+          addToast={addToast}
+          onBroadcastNotice={onBroadcastNotice}
+        />,
+      );
+
+    const openHomeworkTab = () => fireEvent.click(screen.getByRole('button', { name: '课后任务下发与反思备忘' }));
+
     it('renders exit ticket evaluations and allows advancing to report', () => {
       const onAdvanceToReport = vi.fn();
       const onReturnToTeaching = vi.fn();
@@ -231,6 +259,76 @@ describe('Classroom Workflow Stage Specific Views', () => {
       const backBtn = screen.getByText('返回课中白板');
       fireEvent.click(backBtn);
       expect(onReturnToTeaching).toHaveBeenCalledTimes(1);
+    });
+
+    it('一键下发生成真实作业（IL0ASA）：走统一写入口并按班级人数反馈', async () => {
+      const addToast = vi.fn();
+      const onBroadcastNotice = vi.fn().mockResolvedValue({ ok: true, deliveredTo: 1 });
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ success: true, assignmentId: 'asg-1', surfaceId: 'sf-1' }),
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      renderWrapup(addToast, onBroadcastNotice);
+      openHomeworkTab();
+
+      fireEvent.click(screen.getByRole('button', { name: '一键下发到学生端' }));
+
+      await waitFor(() =>
+        expect(addToast).toHaveBeenCalledWith('✓ 作业已下发', expect.stringContaining('的 2 名学生'), 'success'),
+      );
+      // 组件挂载还会拉全景报告等，只看作业写入口这一条
+      const publishCalls = fetchMock.mock.calls.filter(
+        (call: unknown[]) => call[0] === '/api/learning-surface-assignments',
+      ) as Array<[string, RequestInit]>;
+      expect(publishCalls).toHaveLength(1);
+      const init = publishCalls[0][1];
+      expect(init.method).toBe('POST');
+      expect(JSON.parse(String(init.body))).toMatchObject({
+        kind: 'traditional',
+        classId: 'class-1',
+        lessonId: 'lesson-101',
+        title: '第3课时课后拓展巩固微练习',
+      });
+      expect(onBroadcastNotice).toHaveBeenCalledTimes(1);
+    });
+
+    it('接口失败时明确报错，不回退成「已记录」', async () => {
+      const addToast = vi.fn();
+      const onBroadcastNotice = vi.fn();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue({ ok: false, status: 500, json: async () => ({ error: 'database down' }) }),
+      );
+      renderWrapup(addToast, onBroadcastNotice);
+      openHomeworkTab();
+
+      fireEvent.click(screen.getByRole('button', { name: '一键下发到学生端' }));
+
+      await waitFor(() =>
+        expect(addToast).toHaveBeenCalledWith('⚠️ 作业下发失败', expect.stringContaining('database down'), 'error'),
+      );
+      expect(onBroadcastNotice).not.toHaveBeenCalled();
+      expect(addToast.mock.calls.flat().join(' ')).not.toContain('已记录');
+    });
+
+    it('标题为空时不发请求并给出提示', async () => {
+      const addToast = vi.fn();
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+      vi.stubGlobal('fetch', fetchMock);
+      renderWrapup(addToast, vi.fn());
+      openHomeworkTab();
+
+      const input = screen.getByDisplayValue('第3课时课后拓展巩固微练习') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '   ' } });
+      fireEvent.click(screen.getByRole('button', { name: '一键下发到学生端' }));
+
+      await waitFor(() =>
+        expect(addToast).toHaveBeenCalledWith('⚠️ 请先填写作业任务标题', expect.any(String), 'warning'),
+      );
+      expect(
+        fetchMock.mock.calls.filter((call: unknown[]) => call[0] === '/api/learning-surface-assignments'),
+      ).toHaveLength(0);
     });
   });
 
