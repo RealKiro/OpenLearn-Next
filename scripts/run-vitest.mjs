@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { formatBytes, getResourceSnapshot, parseWorkerCount, resolveWorkerPlan } from './test-resource-policy.mjs';
 import { hasExplicitTestTargets, normalizeVitestArgs } from './test-gate-args.mjs';
+import { withPnpmHoistedNodePath } from './test-gate-node-path.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const ENTRY = fileURLToPath(import.meta.url);
@@ -83,9 +84,11 @@ function vitestCli() {
 
 function runVitest(args) {
   const startedAt = Date.now();
+  // 直接启动 vitest.mjs 会跳过 pnpm 的 .bin shim。shim 负责把
+  // node_modules/.pnpm/node_modules 放进 NODE_PATH，传递依赖才能被 require 到。
   const child = spawn(process.execPath, [vitestCli(), ...args], {
     cwd: ROOT,
-    env: process.env,
+    env: withPnpmHoistedNodePath(process.env, ROOT),
     stdio: 'inherit',
   });
 
