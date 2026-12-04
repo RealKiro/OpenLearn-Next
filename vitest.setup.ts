@@ -6,6 +6,7 @@ import os from 'os';
 import nodeFs from 'fs';
 import { fileURLToPath } from 'url';
 import { shouldReclaimTestDbFile } from './packages/core/db/test-db-files.js';
+import { getTestDataDir, getTestPluginsDir, getTestWorkerDir } from './packages/core/db/test-run-paths.js';
 
 /**
  * 全局守卫：还原被测试用例修改的 global.fetch。
@@ -149,9 +150,33 @@ if (!/^[0-9a-fA-F]{64}$/.test((process.env.ENCRYPTION_KEY || '').trim())) {
   }
   delete process.env.BACKUP_DIR;
 
-  // 数据目录同属一条隔离链（storage/ 与插件产物路径都从这里派生），一并重定向；
-  // 测试自己如果在用例里赋值会覆盖本值（setup 先于用例运行）。
-  process.env.OPENLEARN_DATA_DIR = path.join(os.tmpdir(), `openlearn_test_data_${poolId}`);
+  // 数据目录同属一条隔离链（storage/ 与插件产物路径都从这里派生），一并重定向。
+  // 路径包含 run id / pool / pid，避免不同 worktree 的同号 worker 共用残留状态。
+  const runId = process.env.VITEST_RUN_ID || `standalone-${process.pid}`;
+  const workerDirOptions = {
+    tmpDir: os.tmpdir(),
+    runId,
+    poolId,
+    pid: process.pid,
+  };
+  const workerTestDir = getTestWorkerDir(workerDirOptions);
+  const trackedProcess = process as NodeJS.Process & { __openlearnTestWorkerDir?: string };
+  if (trackedProcess.__openlearnTestWorkerDir !== workerTestDir) {
+    nodeFs.mkdirSync(workerTestDir, { recursive: true });
+    trackedProcess.__openlearnTestWorkerDir = workerTestDir;
+
+    // setup 会在同一 worker 的多个测试文件前执行，清理监听器只能注册一次。
+    // 仅删除当前 worker 目录；不能按 run id 删整个目录，因为其他 worker 仍在运行。
+    process.once('exit', () => {
+      try {
+        nodeFs.rmSync(workerTestDir, { recursive: true, force: true });
+        nodeFs.rmdirSync(path.dirname(workerTestDir)); // 仅当 run 目录已空时移除。
+      } catch {
+        // 非空（其他 worker 未退出）或清理失败都不改变测试结果。
+      }
+    });
+  }
+  process.env.OPENLEARN_DATA_DIR = getTestDataDir(workerDirOptions);
 }
 
 const nodeUint8Array = new TextEncoder().encode('').constructor;
@@ -204,7 +229,8 @@ process.env.OPENLEARN_MAX_ZIP_SIZE = process.env.OPENLEARN_MAX_ZIP_SIZE || Strin
  */
 {
   const poolId = process.env.VITEST_POOL_ID || '1';
-  const runDir = path.join(os.tmpdir(), `openlearn-plugins-run-${poolId}`);
+  const runId = process.env.VITEST_RUN_ID || `standalone-${process.pid}`;
+  const runDir = getTestPluginsDir({ tmpDir: os.tmpdir(), runId, poolId, pid: process.pid });
   nodeFs.mkdirSync(runDir, { recursive: true });
   process.env.OPENLEARN_PLUGINS_DIR = runDir;
 }

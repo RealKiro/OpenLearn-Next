@@ -1,6 +1,7 @@
-import os from 'node:os';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
+import { getResourceSnapshot, parseWorkerCount, resolveWorkerPlan } from './scripts/test-resource-policy.mjs';
 
 /**
  * Dynamically determine safe concurrency level based on memory and CPU limits.
@@ -8,9 +9,16 @@ import { defineConfig } from 'vitest/config';
  * prevents memory thrashing, GC stalls, and worker IPC timeouts on machines with
  * high core count but constrained memory.
  */
-const cpus = os.cpus().length;
-const freeMemGb = os.freemem() / (1024 * 1024 * 1024);
-const safeForks = Math.max(1, Math.min(4, Math.floor(freeMemGb / 0.6), Math.ceil(cpus / 2)));
+// `pnpm test` 会经过 scripts/run-vitest.mjs，在获取全局锁后注入更保守的
+// VITEST_MAX_FORKS。直接运行 `pnpm vitest run <file>` 时复用同一资源策略。
+const workerPlan = resolveWorkerPlan(getResourceSnapshot(), {
+  explicit: parseWorkerCount(process.env.VITEST_MAX_FORKS),
+});
+const safeForks = workerPlan.workers;
+
+// 直接调用 Vitest（子集测试 / IDE）时也要保证不同 worktree 的临时目录不共用。
+// 全量入口会提前注入 VITEST_RUN_ID；配置只在缺失时生成。
+process.env.VITEST_RUN_ID ||= `${Date.now().toString(36)}-${process.pid}-${crypto.randomBytes(3).toString('hex')}`;
 
 /**
  * Resolve an in-repo path relative to this config file (the repo root), so the
@@ -46,6 +54,7 @@ export default defineConfig({
 
     environment: 'jsdom',
     setupFiles: ['./vitest.setup.ts'],
+    globalSetup: ['./vitest.global-setup.ts'],
     alias: {
       '@openlearn/plugin-sdk': fromRepoRoot('./packages/plugin-sdk/index.ts'),
       '@openlearn/plugin-test-kit': fromRepoRoot('./packages/plugin-test-kit/index.ts'),

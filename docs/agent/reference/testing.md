@@ -416,7 +416,7 @@ afterEach(async () => {
 | 项                            | 值                                                                                | 影响                                                                                              |
 | :---------------------------- | :-------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------ |
 | `pool`                        | `'forks'`                                                                         | 每 worker 独立进程                                                                                |
-| `maxWorkers`                  | `min(4, freeMemGb/0.6, ceil(cpus/2))`，可用 `VITEST_MAX_FORKS` 覆盖               | 每 worker 约 400–600MB                                                                            |
+| `maxWorkers`                  | 最多 4 个，按可用内存 / CPU / Swap / 负载收敛；可用 `VITEST_MAX_FORKS` 覆盖       | `pnpm test` 先取跨 worktree 全局锁；资源紧张时降为 1–2 个                                         |
 | `environment`                 | `'jsdom'`                                                                         | 全局 `TextEncoder` 等被 `vitest.setup.ts` 换成 Node 实现                                          |
 | `include`                     | `packages/**` `server/**` `src/**` `scripts/**` 下 `__tests__/**/*.test.{ts,tsx}` | **通配**（旧版是 20 条白名单，新目录会被静默跳过）                                                |
 | `exclude`                     | `packages/core/__tests__/lti-provider-plugin.test.ts`                             | 依赖被 gitignore 的 `v2_plugins/`，新克隆必红，属预期                                             |
@@ -425,7 +425,8 @@ afterEach(async () => {
 | coverage thresholds           | lines 57 / branches 46 / functions 52 / statements 55                             | 底线；真棘轮在 `scripts/coverage-ratchet.mjs` + `coverage-baseline.json`（-0.5pp 容差，只升不降） |
 
 ```bash
-pnpm test                 # 全量
+pnpm test                 # 全量（跨 worktree 全局锁 + 资源预检）
+pnpm test -- path/to/x.test.ts  # 只跑指定文件，不等待全量锁
 pnpm vitest run -t "Kernel"
 pnpm vitest watch
 pnpm test:coverage -- --coverage.reporter=json-summary --coverage.reportOnFailure=true
@@ -446,9 +447,10 @@ pnpm test:e2e             # Playwright
 3. **每 worker 一个库**：`<tmp>/openlearn_test_dbs/`，文件名带 `process.pid`；
    并按 24h 粗粒度回收旧文件。曾经用过「pid 哨兵文件重置」方案，被 pid 复用坑了
    （残留 `_migrations` 行 → `UNIQUE constraint failed: _migrations.name`）。
-4. **`OPENLEARN_DATA_DIR` 重定向**到 `<tmp>/openlearn_test_data_<VITEST_POOL_ID>`，
-   并把 `kernelContainer` 的插件目录指向同键临时目录
-   （单例是 import 进来的，env 是唯一能在 import 前生效的通道）。
+4. **`OPENLEARN_DATA_DIR` 重定向**到 `<tmp>/openlearn-test-runs/<runId>/worker-<pool>-<pid>/data`，
+   并把 `kernelContainer` 的插件目录指向同级 `plugins/`。路径包含 run id、pool 和 PID，
+   不同 worktree 的同号 worker 不再共用目录；worker 退出时只清理自身目录。
+   单例是 import 进来的，env 是唯一能在 import 前生效的通道。
 
 另外：`ENCRYPTION_KEY` 若非 64 位 hex 则现场生成随机钥匙；
 `global.fetch` 在 `afterEach` 还原（防跨文件污染）；

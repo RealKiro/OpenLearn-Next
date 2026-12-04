@@ -101,9 +101,19 @@ Auth & data:
 
 - **Framework**: Vitest with jsdom environment
 - **Test location**: `__tests__/` directories co-located with source, files ending in `.test.ts` or `.test.tsx`
-- **Config**: Defined in `vitest.config.ts` — `fileParallelism: true` enabled safely via isolated per-worker temporary SQLite databases (keyed by `VITEST_POOL_ID` in `/tmp/openlearn_test_dbs/`); 60s timeout for integration tests
+- **Config**: Defined in `vitest.config.ts` — `fileParallelism: true`; each worker has a PID-scoped SQLite database in `/tmp/openlearn_test_dbs/` and a run/pool/PID-scoped data/plugins directory under `/tmp/openlearn-test-runs/`; 60s timeout for integration tests
 - **Plugin testing**: Use `createMockContext()` from `@openlearn/plugin-test-kit` to isolate plugin tests
-- Run a subset with `pnpm vitest run -t "pattern"`
+- Run a subset with `pnpm vitest run path/to/test.test.ts` or `pnpm test -- path/to/test.test.ts`; `-t` only filters test names and still collects all files
+
+### Full-suite concurrency rule (multi-worktree)
+
+`pnpm test` / `pnpm test:coverage` go through `scripts/run-vitest.mjs`: they acquire a machine-wide `/tmp/openlearn-vitest-<uid>.lock` before a full run, print the current holder/worktree, and report queue time separately from Vitest duration.
+
+- **Only one full Vitest run per machine at a time**, including main checkout, `.worktrees/*`, and `.codebuddy/worktrees/*`. Do not bypass the lock with `OPENLEARN_TEST_NO_LOCK=1` unless you have explicitly verified no other full run is active.
+- The runner lowers workers under low available memory, nearly exhausted Swap, or high load. `VITEST_MAX_FORKS=1|2 pnpm test` can force a conservative value; explicit values override the automatic decision.
+- Default lock wait is 1800s; use `OPENLEARN_TEST_LOCK_TIMEOUT_SECONDS` to adjust. A timeout means Vitest did **not** start; do not mistake it for a test failure.
+- During normal iteration, run only affected files. Before PR/push, run the full suite once. For baseline comparison against `origin/main`, run only the failing file/test in a clean baseline worktree — do **not** stash the current tree and rerun the whole suite by default.
+- Direct `pnpm vitest run <file>` remains lock-free for fast iteration; do not use it as a loophole for concurrent full-suite runs.
 
 ## Commit & Pull Request Guidelines
 
@@ -164,7 +174,7 @@ All AI coding agents (including Antigravity, CodeBuddy, Cursor, Claude Code, Cop
 1. **代码格式**：`pnpm format:check`（Prettier 格式化检查，必要时运行 `pnpm format`）；
 2. **类型检查**：`pnpm lint`（`tsc --noEmit`；`tsconfig.json` 已开启 `strict` / `noImplicitAny` / `strictNullChecks`，无需再跑 `lint:strict` —— 它与 `lint` 等价，仅 CI 侧保留）；
 3. **Lint 预算守卫**：`node scripts/check-lint-budget.mjs`（ESLint 告警数严禁超出预算基线）；
-4. **单元与集成测试**：`pnpm test`（Vitest 测试套件必须全绿通过）；
+4. **单元与集成测试**：`pnpm test`（Vitest 测试套件必须全绿通过；全量入口自动使用跨 worktree 全局锁，禁止多个 Agent 同时跑全量或用 `pnpm vitest run` 绕过）；
 5. **文档与代码一致性（若修改了文档）**：`bash scripts/build-docs.sh`（Sphinx 严格构建，禁止任何警告）及 `bash audit-tools/run.sh`（一致性审计）。
 
 ### 4. 人类授权合并与闭环守卫 (Human-Authorized Merge & Close)

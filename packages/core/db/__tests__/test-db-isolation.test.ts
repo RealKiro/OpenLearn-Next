@@ -26,6 +26,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import os from 'node:os';
 import path from 'node:path';
+import { getTestDataDir, getTestPluginsDir, getTestWorkerDir } from '../test-run-paths.js';
 
 /** 仓库里的本地开发库（`.env` 的默认指向）。测试一旦写到它就是事故。 */
 const DEV_DB = path.resolve(process.cwd(), 'packages/core/db/educational_os.db');
@@ -64,6 +65,24 @@ describe('Vitest 与本地开发库物理隔离', () => {
     // 回归：曾只用 pool id 命名，而 pool id 会跨进程世代复用 —— 两个世代共享同一库文件
     // 并同时跑迁移，实测报 `UNIQUE constraint failed: _migrations.name`。
     expect(path.basename(path.resolve(getDbPath()))).toBe(`openlearn_test_${poolId}_${process.pid}.db`);
+  });
+
+  it('data/plugins 目录包含 run id 与 pid，不同 worktree 的同号 pool 不再共用', () => {
+    const base = { tmpDir: '/tmp', runId: 'run-a', poolId: '1' };
+    const current = { ...base, pid: 100 };
+    const otherWorktree = { ...base, pid: 200 };
+
+    expect(getTestWorkerDir(current)).not.toBe(getTestWorkerDir(otherWorktree));
+    expect(getTestDataDir(current).startsWith(getTestWorkerDir(current) + path.sep)).toBe(true);
+    expect(getTestPluginsDir(current).startsWith(getTestWorkerDir(current) + path.sep)).toBe(true);
+    expect(getTestDataDir(current)).not.toBe(getTestDataDir(otherWorktree));
+    expect(getTestPluginsDir(current)).not.toBe(getTestPluginsDir(otherWorktree));
+  });
+
+  it('run id 只能是单一路径段，不能通过 ../ 逃出测试根目录', () => {
+    const dir = getTestWorkerDir({ tmpDir: '/tmp', runId: '../../etc/passwd', poolId: '1', pid: 100 });
+    expect(path.relative('/tmp/openlearn-test-runs', dir).startsWith('..')).toBe(false);
+    expect(dir).toContain('etc_passwd');
   });
 
   it('即便环境里已注入 OPENLEARN_DB_PATH（模拟 .env 被 dotenv 灌入），VITEST 仍然优先走临时库', async () => {

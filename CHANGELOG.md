@@ -185,6 +185,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Refactor / Performance
 
+- **全量测试增加跨 worktree 全局锁与资源保护**：`pnpm test` / `pnpm test:coverage` 统一经 `scripts/run-vitest.mjs` 启动，以 UID 级 `/tmp` flock 串行化主工作区与所有 `.worktrees` / `.codebuddy` 工作树，展示持锁 PID、worktree、等待时长及 Vitest 实际耗时；根据可用内存、Swap 余量与 1 分钟负载自动收敛 worker，避免多 Agent 同时全量测试导致 Swap 抖动和 `Timeout waiting for worker to respond`。显式文件/目录参数及日常 `pnpm vitest run <file>` 不等待全量锁；基线对照约定只跑失败用例。与此同时，`OPENLEARN_DATA_DIR` 与 `OPENLEARN_PLUGINS_DIR` 从仅按 `VITEST_POOL_ID` 命名改为 run/pool/PID 唯一目录，消除不同 worktree 共用 `/tmp/openlearn_test_data_*`、`/tmp/openlearn-plugins-run-*` 的跨分支污染，并在 worker 退出时清理自身目录。
+
 - **全局轮询数据统一按内容去重**：新增 `src/utils/contentEqual.ts`（`contentEqual` / `toContentKey`），把机房、今日课表、班级课表与考勤、插件 / 事件 / 审批、VFS / 进程 / 注册命令、班级名册 / 进度 / 看板等每 2s 轮询的集合全部改为「内容不变就保留原引用」，并统一了此前散落在 `lessonSlice` / `classSlice` / `useLessonCrud` / `useLessonTimeline` / `useWhiteboardPages` 里的 5 处内联 `JSON.stringify` 比对。实测 9 个教师页签空闲 10s（5 轮轮询）共产生 35 次「内容相同」写入（约 3.5 次/秒），改动后全部收敛为返回旧引用；同窗口 `#root` DOM 变更记录为 0，页面外观无任何变化。顺带移除每 2 秒翻转且无任何消费方的 `loadingLabs` / `setLoadingLabs`，以及 `systemDataSlice` 中没有写入方的死字段 `computerLabs` / `todaySchedules`（真源在 `useLabAndSchedule`）。同一轮补齐课堂侧三处：进行中会话列表（15s）、学生端 `activeSession`（20s）、点名计数 `rollcall-counts`（15s，Map 用快照键比对）不再每轮换引用。
 
 ### Refactor / Performance

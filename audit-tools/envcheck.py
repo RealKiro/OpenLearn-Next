@@ -74,6 +74,7 @@ SKIP_DIR_PARTS = (
     ".pi",
     "plugins",  # 运行时安装的插件（含构建产物与第三方代码），不属平台源码面
     "v2_plugins",  # 第三方插件，不属平台配置面
+    "skills",  # 本地安装的 Agent 技能副本（.gitignore: /skills），不是平台源码
 )
 
 # 配置文档目录（canonical 登记处，D1 只认这里）
@@ -112,6 +113,7 @@ EXTERNAL = {
     "VITEST": "vitest",
     "VITEST_MAX_FORKS": "vitest",
     "VITEST_POOL_ID": "vitest",
+    "VITEST_RUN_ID": "vitest / 本仓测试入口生成的运行实例 ID",
     "LOCALAPPDATA": "Windows 进程环境",
     "PLAYWRIGHT_TEST": "playwright / 测试基建",
     "PLAYWRIGHT_BASE_URL": "playwright",

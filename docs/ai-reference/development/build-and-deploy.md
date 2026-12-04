@@ -56,12 +56,12 @@ pnpm build
 
 ## 4. 测试四档
 
-| 命令                 | 范围               | 说明                                                                                                     |
-| -------------------- | ------------------ | -------------------------------------------------------------------------------------------------------- |
-| `pnpm test`          | Vitest 单测 + 集成 | `fileParallelism: true`，每 worker 独立临时库（`VITEST_POOL_ID` → `/tmp/openlearn_test_dbs/`），60s 超时 |
-| `pnpm test:coverage` | 带覆盖率           | 基线在 `coverage-baseline.json`                                                                          |
-| `pnpm test:ratchet`  | 覆盖率棘轮         | 不允许覆盖率下降                                                                                         |
-| `pnpm test:e2e`      | Playwright         | `playwright.config.ts` / `playwright.beta.config.ts`                                                     |
+| 命令                 | 范围               | 说明                                                                                             |
+| -------------------- | ------------------ | ------------------------------------------------------------------------------------------------ |
+| `pnpm test`          | Vitest 单测 + 集成 | 全量先取跨 worktree 全局锁并做资源预检；每 worker 独立 SQLite 与 data/plugins 临时目录，60s 超时 |
+| `pnpm test:coverage` | 带覆盖率           | 同样经过全局锁；基线在 `coverage-baseline.json`                                                  |
+| `pnpm test:ratchet`  | 覆盖率棘轮         | 不允许覆盖率下降                                                                                 |
+| `pnpm test:e2e`      | Playwright         | `playwright.config.ts` / `playwright.beta.config.ts`                                             |
 
 跑子集：`pnpm vitest run -t "pattern"`。
 

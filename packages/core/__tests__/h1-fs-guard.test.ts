@@ -94,8 +94,10 @@ describe('H-1 全局守卫 · 禁止测试写入仓库 plugins/', () => {
     // 本条是第一道 —— 直接盯住源码顺序。
     const setupSrc = fs.readFileSync(path.resolve(process.cwd(), 'vitest.setup.ts'), 'utf-8');
     const assignAt = setupSrc.indexOf('process.env.OPENLEARN_PLUGINS_DIR = runDir;');
+    const uniqueDirAt = setupSrc.indexOf('getTestPluginsDir({');
     const ensureAt = setupSrc.indexOf('ensureTestSchema();');
     expect(assignAt, 'vitest.setup.ts 里找不到 env 赋值').toBeGreaterThan(-1);
+    expect(uniqueDirAt, '插件目录必须使用 run/pool/pid 唯一路径').toBeGreaterThan(-1);
     expect(ensureAt, 'vitest.setup.ts 里找不到 ensureTestSchema 调用').toBeGreaterThan(-1);
     expect(
       assignAt,
