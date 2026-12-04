@@ -77,6 +77,7 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: targetPort,
+    allowedHosts: ['demo.openlearn-next.cn'],
     proxy: {
       '/api': { target: `http://127.0.0.1:${targetPort}`, changeOrigin: true },
       '/plugins': { target: `http://127.0.0.1:${targetPort}`, changeOrigin: true },
