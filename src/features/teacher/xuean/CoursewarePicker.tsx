@@ -43,6 +43,26 @@ type UploadResult = {
   need_select_entry?: boolean;
   candidates?: string[];
   error?: string;
+  /** IL0AY5 P3-a：命中相同内容时后端返回 409 + COURSEWARE_DUPLICATE */
+  code?: string;
+  duplicate?: DuplicateCourseware;
+};
+
+/** 内容哈希命中的已有课件（后端只回传展示所需的最小字段）。 */
+export type DuplicateCourseware = {
+  id: string;
+  uuid: string;
+  name: string;
+  type?: string;
+  entry?: string;
+  uploaderName?: string;
+  createdAt?: number;
+};
+
+type PendingUpload = {
+  name: string;
+  filename: string;
+  base64Data: string;
 };
 
 /** 兼容裸数组 / `{data}` / `{data:{rows}}` / `{rows}` 四种历史响应形状。 */
@@ -71,6 +91,10 @@ export function CoursewarePicker({ value, onChange, placeholder = '请选择互�
     candidates: string[];
     entry: string;
   } | null>(null);
+  // IL0AY5 P3-a：命中相同内容时把原始上传参数留住，供「仍然上传」重发。
+  const [pendingDuplicate, setPendingDuplicate] = useState<(PendingUpload & { duplicate: DuplicateCourseware }) | null>(
+    null,
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = async () => {
@@ -102,37 +126,36 @@ export function CoursewarePicker({ value, onChange, placeholder = '请选择互�
     onChange(uuid, row);
   };
 
-  const handleFile = async (file: File) => {
-    setError(null);
-    const ext = file.name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? '';
-    if (!['.html', '.htm', '.zip'].includes(ext)) {
-      setError('仅支持 .html / .htm / .zip 课件');
-      return;
-    }
+  const submitUpload = async (payload: PendingUpload, allowDuplicate = false) => {
     setUploading(true);
+    setError(null);
     try {
-      const base64Data = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result ?? ''));
-        reader.onerror = () => reject(new Error('读取文件失败'));
-        reader.readAsDataURL(file);
-      });
-      const name = file.name.replace(/\.[^.]+$/, '');
       const res = await fetch('/api/courseware/upload', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, filename: file.name, base64Data }),
+        body: JSON.stringify({
+          name: payload.name,
+          filename: payload.filename,
+          base64Data: payload.base64Data,
+          ...(allowDuplicate ? { allowDuplicate: true } : {}),
+        }),
       });
       const body = (await res.json().catch(() => ({}))) as UploadResult;
       if (!res.ok || !body.success) {
+        // 内容重复不是错误：交给教师选择「复用已有」还是「仍然上传」。
+        if (body.code === 'COURSEWARE_DUPLICATE' && body.duplicate) {
+          setPendingDuplicate({ ...payload, duplicate: body.duplicate });
+          return;
+        }
         setError(body.error ?? '上传失败');
         return;
       }
+      setPendingDuplicate(null);
       if (body.need_select_entry) {
         const candidates = body.candidates ?? [];
         setPendingEntry({
           uuid: String(body.uuid),
-          name: String(body.name ?? name),
+          name: String(body.name ?? payload.name),
           candidates,
           entry: candidates[0] ?? '',
         });
@@ -143,8 +166,8 @@ export function CoursewarePicker({ value, onChange, placeholder = '请选择互�
         onChange(body.uuid, {
           id: String(body.id ?? ''),
           uuid: String(body.uuid),
-          name: String(body.name ?? name),
-          type: ext === '.zip' ? 'folder' : 'html',
+          name: String(body.name ?? payload.name),
+          type: payload.filename.toLowerCase().endsWith('.zip') ? 'folder' : 'html',
           entry: body.entry ?? null,
         });
     } catch (err) {
@@ -152,6 +175,41 @@ export function CoursewarePicker({ value, onChange, placeholder = '请选择互�
     } finally {
       setUploading(false);
     }
+  };
+
+  const handleFile = async (file: File) => {
+    setError(null);
+    setPendingDuplicate(null);
+    const ext = file.name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? '';
+    if (!['.html', '.htm', '.zip'].includes(ext)) {
+      setError('仅支持 .html / .htm / .zip 课件');
+      return;
+    }
+    try {
+      const base64Data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ''));
+        reader.onerror = () => reject(new Error('读取文件失败'));
+        reader.readAsDataURL(file);
+      });
+      await submitUpload({ name: file.name.replace(/\.[^.]+$/, ''), filename: file.name, base64Data });
+    } catch (err) {
+      setError((err as Error).message || '上传失败');
+    }
+  };
+
+  /** 复用已有课件：不新建 courseware / res_* 行，直接把已有 uuid 交给调用方。 */
+  const reuseDuplicate = () => {
+    if (!pendingDuplicate) return;
+    const { duplicate } = pendingDuplicate;
+    onChange(duplicate.uuid, {
+      id: duplicate.id,
+      uuid: duplicate.uuid,
+      name: duplicate.name,
+      type: duplicate.type ?? 'html',
+      entry: duplicate.entry ?? null,
+    });
+    setPendingDuplicate(null);
   };
 
   const confirmEntry = async () => {
@@ -185,6 +243,15 @@ export function CoursewarePicker({ value, onChange, placeholder = '请选择互�
       setUploading(false);
     }
   };
+
+  const duplicateMeta = pendingDuplicate
+    ? [
+        pendingDuplicate.duplicate.uploaderName,
+        pendingDuplicate.duplicate.createdAt ? new Date(pendingDuplicate.duplicate.createdAt).toLocaleString() : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
 
   return (
     <div className="space-y-2 rounded-lg border border-theme p-3">
@@ -248,6 +315,39 @@ export function CoursewarePicker({ value, onChange, placeholder = '请选择互�
             {uploading ? '上传中…' : '上传课件'}
           </button>
           <span className="text-[10px] text-muted">支持 .html / .htm / .zip</span>
+        </div>
+      )}
+
+      {pendingDuplicate && (
+        <div role="status" className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2">
+          <p className="text-[11px] text-amber-700">
+            已存在相同内容的课件：{pendingDuplicate.duplicate.name}
+            {duplicateMeta && `（${duplicateMeta}）`}
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setPendingDuplicate(null)}
+              className="px-3 py-1.5 text-xs rounded-lg border border-theme hover:bg-surface-secondary"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={reuseDuplicate}
+              className="px-3 py-1.5 text-xs font-bold rounded-lg bg-primary-theme text-white hover:opacity-90"
+            >
+              复用已有课件
+            </button>
+            <button
+              type="button"
+              onClick={() => void submitUpload(pendingDuplicate, true)}
+              disabled={uploading}
+              className="px-3 py-1.5 text-xs rounded-lg border border-theme hover:bg-surface-secondary disabled:opacity-50"
+            >
+              仍然上传新副本
+            </button>
+          </div>
         </div>
       )}
 

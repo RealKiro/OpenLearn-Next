@@ -72,16 +72,25 @@ export function registerCoursewareRoutes(ctx: ServerContext) {
   // ── 1. 基础课件包管理（CommandBus）────────────────────────────────────────
   app.post('/api/courseware/upload', requireAuth('teacher', 'administrator'), async (req, res) => {
     try {
-      const { name, filename, base64Data } = req.body;
+      const { name, filename, base64Data, allowDuplicate } = req.body;
       const actorId = getActorId(req) || 'teacher';
       const cmd = kernelContainer.commandBus.createCommand(
         'courseware.upload',
-        { name, filename, base64Data },
+        { name, filename, base64Data, allowDuplicate: allowDuplicate === true },
         actorId,
       );
       const result = await kernelContainer.commandBus.execute(cmd);
       res.json(result);
     } catch (e: any) {
+      // IL0AY5 P3-a：内容重复不是普通错误，前端需要 duplicate 元数据才能提示「复用」。
+      if (e && e.code === 'COURSEWARE_DUPLICATE') {
+        return res.status(409).json({
+          success: false,
+          code: e.code,
+          error: e instanceof Error ? e.message : String(e),
+          duplicate: e.duplicate,
+        });
+      }
       sendSafeError(res, e);
     }
   });

@@ -37,6 +37,8 @@ export interface CoursewareInsertRow {
   /** 上传者用户 ID 与显示名快照（空串表示存量/系统导入） */
   uploaderId?: string | null;
   uploaderName?: string | null;
+  /** 内容树哈希（见 courseware-hash.ts）；NULL 表示未计算（存量） */
+  contentHash?: string | null;
 }
 
 /** 解析 `user:<id>:<role>` 形式的 actorId；系统 / Agent 调用返回空串。 */
@@ -96,15 +98,36 @@ export function measureCoursewareDirBytes(dir: string): number {
   return total;
 }
 
-/** 唯一的 courseware 写入口：11 列一次性写全，避免各调用点漏字段。 */
+/**
+ * `content_sha256` 是否存在（迁移 092 之前建的库 / 测试夹具没有该列）。
+ * 结果按 db 实例缓存：生产库只探测一次，旧库自动退回 11 列写入。
+ */
+const contentHashColumnCache = new WeakMap<object, boolean>();
+
+function hasContentHashColumn(db: CoursewareDbLike): boolean {
+  const key = db as unknown as object;
+  const cached = contentHashColumnCache.get(key);
+  if (cached !== undefined) return cached;
+  let exists = false;
+  try {
+    exists = (db.prepare('PRAGMA table_info(courseware)').all() as Array<{ name?: string }>).some(
+      (column) => column?.name === 'content_sha256',
+    );
+  } catch {
+    // 探测失败按「没有该列」处理（旧库 / 夹具建表失败）
+  }
+  contentHashColumnCache.set(key, exists);
+  return exists;
+}
+
+/** 唯一的 courseware 写入口：一次性写全 12 列（旧库退回 11 列），避免各调用点漏字段。 */
 export function insertCoursewareRow(db: CoursewareDbLike, row: CoursewareInsertRow): void {
   const originalName = (row.originalName || '').trim() || row.name;
-  db.prepare(
-    `INSERT INTO courseware
-       (id, uuid, name, type, entry, created_at,
-        original_name, size_bytes, mime, uploader_id, uploader_name)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
+  const withHash = hasContentHashColumn(db);
+  const columns = `(id, uuid, name, type, entry, created_at,
+        original_name, size_bytes, mime, uploader_id, uploader_name${withHash ? ', content_sha256' : ''})`;
+  const placeholders = withHash ? '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?' : '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?';
+  const values: unknown[] = [
     row.id,
     row.uuid,
     row.name,
@@ -116,5 +139,7 @@ export function insertCoursewareRow(db: CoursewareDbLike, row: CoursewareInsertR
     inferCoursewareMime(originalName, row.type),
     row.uploaderId || '',
     row.uploaderName || '',
-  );
+  ];
+  if (withHash) values.push(row.contentHash ?? null);
+  db.prepare(`INSERT INTO courseware ${columns} VALUES (${placeholders})`).run(...values);
 }

@@ -634,7 +634,17 @@ socket.on('courseware-attempt-updated', async (payload) => {
 
 ### 11.1 `POST /api/courseware/upload` — 上传课件
 
-**角色**：教师/管理员。**Body**：`{ name, filename, base64Data }`（base64 字符串）。转发 `courseware.upload` 命令，HTML 分支响应 `{ success: true, id, uuid, name, entry, protocol }`（以 `packages/plugins/builtin.ts` 的 `courseware.upload` handler 为准；ZIP 分支会解包并递归登记多个文件）。`protocol` 由解包后的清单识别（`imsmanifest.xml` / `tincan.xml` / `activity.json` / `h5p.json`），并写入存储目录旁车 `.openlearn-courseware.json`；`courseware.type` 仍保持 `html` / `folder` 二态。
+**角色**：教师/管理员。**Body**：`{ name, filename, base64Data, allowDuplicate? }`（base64 字符串）。转发 `courseware.upload` 命令，HTML 分支响应 `{ success: true, id, uuid, name, entry, protocol }`（以 `packages/plugins/builtin.ts` 的 `courseware.upload` handler 为准；ZIP 分支会解包并递归登记多个文件）。`protocol` 由解包后的清单识别（`imsmanifest.xml` / `tincan.xml` / `activity.json` / `h5p.json`），并写入存储目录旁车 `.openlearn-courseware.json`；`courseware.type` 仍保持 `html` / `folder` 二态。
+
+**内容去重（IL0AY5 P3-a）**：上传前按「解包后文件树」算 SHA-256（`packages/core/db/courseware-hash.ts`：路径排序、忽略 `__MACOSX/` 与 `.DS_Store`/`Thumbs.db`、保留大小写、单 HTML 视为单条目树）。命中已存在课件的 `content_sha256` 且未显式 `allowDuplicate: true` 时，**在落盘前**返回：
+
+```
+HTTP 409
+{ success: false, code: 'COURSEWARE_DUPLICATE', error: '已存在相同内容的课件「…」，可复用已有课件，或选择仍然上传一份新副本',
+  duplicate: { id, uuid, name, type, entry, uploaderName, createdAt } }
+```
+
+前端据此提示「复用已有课件 / 仍然上传新副本 / 取消」；复用不新建 `courseware` 行，也不新建 `system_resources` 行。显式 `allowDuplicate: true` 时正常上传并仍写入哈希（便于后续分组）。存量哈希由 `pnpm exec tsx scripts/backfill-courseware-hashes.ts --apply` 回填（默认 dry-run，目录缺失的行保持 NULL）。
 
 ### 11.2 `POST /api/courseware/confirm` — 登记课件
 

@@ -139,4 +139,80 @@ describe('CoursewarePicker', () => {
     expect(await screen.findByText('仅支持 .html / .htm / .zip 课件')).toBeTruthy();
     expect(handlers.upload).not.toHaveBeenCalled();
   });
+
+  it('命中相同内容时提示复用，复用不新建行且直接回调已有 uuid', async () => {
+    handlers.upload.mockImplementationOnce(() =>
+      response({
+        ok: false,
+        body: {
+          success: false,
+          code: 'COURSEWARE_DUPLICATE',
+          error: '已存在相同内容的课件',
+          duplicate: {
+            id: 'cw_1',
+            uuid: 'u1',
+            name: '分数演示',
+            type: 'html',
+            entry: 'index.html',
+            uploaderName: '王老师',
+            createdAt: 1764833637000,
+          },
+        },
+      }),
+    );
+    const onChange = vi.fn();
+    const { container } = render(<CoursewarePicker value="" onChange={onChange} />);
+    await screen.findByRole('option', { name: /分数演示/ });
+
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(['<html></html>'], 'demo.html', { type: 'text/html' })] },
+    });
+
+    const prompt = await screen.findByRole('status');
+    expect(prompt.textContent).toContain('已存在相同内容的课件：分数演示');
+    expect(prompt.textContent).toContain('王老师');
+    expect(onChange).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '复用已有课件' }));
+    expect(onChange).toHaveBeenCalledWith('u1', expect.objectContaining({ id: 'cw_1', uuid: 'u1', type: 'html' }));
+    expect(screen.queryByRole('status')).toBeNull();
+    // 复用路径不应重发上传
+    expect(handlers.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('选择「仍然上传新副本」时带 allowDuplicate 重发', async () => {
+    handlers.upload
+      .mockImplementationOnce(() =>
+        response({
+          ok: false,
+          body: {
+            success: false,
+            code: 'COURSEWARE_DUPLICATE',
+            error: '已存在相同内容的课件',
+            duplicate: { id: 'cw_1', uuid: 'u1', name: '分数演示', type: 'html', entry: 'index.html' },
+          },
+        }),
+      )
+      .mockImplementationOnce(() =>
+        response({ ok: true, body: { success: true, id: 'cw_dup', uuid: 'u_dup', name: 'demo', entry: 'index.html' } }),
+      );
+    const onChange = vi.fn();
+    const { container } = render(<CoursewarePicker value="" onChange={onChange} />);
+    await screen.findByRole('option', { name: /分数演示/ });
+
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(['<html></html>'], 'demo.html', { type: 'text/html' })] },
+    });
+    await screen.findByRole('status');
+
+    fireEvent.click(screen.getByRole('button', { name: '仍然上传新副本' }));
+
+    await waitFor(() => expect(handlers.upload).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(String(handlers.upload.mock.calls[1][0]))).toMatchObject({
+      name: 'demo',
+      filename: 'demo.html',
+      allowDuplicate: true,
+    });
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('u_dup', expect.objectContaining({ id: 'cw_dup' })));
+  });
 });

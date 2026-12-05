@@ -310,6 +310,73 @@ describe('Golden Journey 4: Courseware Sandbox & Bridge SDK Lifecycle', () => {
       expect(fs.existsSync(extractedHtml)).toBe(true);
       const content = fs.readFileSync(extractedHtml, 'utf8');
       expect(content).toContain("Newton's Second Law Simulation");
+
+      // IL0AY5 P3-a：同树内容写入内容哈希，供后续去重与分组使用。
+      const hashRow = kernelContainer.db
+        .prepare('SELECT content_sha256 FROM courseware WHERE id = ?')
+        .get(createdCoursewareId) as { content_sha256?: string | null } | undefined;
+      expect(hashRow?.content_sha256).toMatch(/^[0-9a-f]{64}$/);
+    });
+
+    it('1.4 相同内容再次上传返回 409，显式 allowDuplicate 才新建副本', async () => {
+      // 与 1.3 完全相同的文件树（ZIP 字节可以不同，树哈希只看路径与内容）。
+      const dupZip = new JSZip();
+      dupZip.file(
+        'index.html',
+        `<!DOCTYPE html>
+<html>
+<head><title>牛顿第二定律虚拟探究课件</title></head>
+<body>
+  <h1>Newton's Second Law Simulation</h1>
+  <div id="status">Interactive Courseware Ready</div>
+  <script src="/bridge.js"></script>
+</body>
+</html>`,
+      );
+      dupZip.file('assets/style.css', 'body { font-family: sans-serif; }');
+      const dupBase64 = (await dupZip.generateAsync({ type: 'nodebuffer' })).toString('base64');
+
+      const blocked = await fetch(`${baseUrl}/api/courseware/upload`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...teacherCookie },
+        body: JSON.stringify({ name: '重复副本', filename: 'newton_law.zip', base64Data: dupBase64 }),
+      });
+      expect(blocked.status).toBe(409);
+      const blockedBody = (await blocked.json()) as {
+        code?: string;
+        duplicate?: { uuid?: string; name?: string };
+      };
+      expect(blockedBody.code).toBe('COURSEWARE_DUPLICATE');
+      expect(blockedBody.duplicate?.uuid).toBe(createdCoursewareUuid);
+      const beforeCount = (kernelContainer.db.prepare('SELECT COUNT(*) AS c FROM courseware').get() as { c: number }).c;
+
+      const allowed = await fetch(`${baseUrl}/api/courseware/upload`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...teacherCookie },
+        body: JSON.stringify({
+          name: '重复副本',
+          filename: 'newton_law.zip',
+          base64Data: dupBase64,
+          allowDuplicate: true,
+        }),
+      });
+      expect(allowed.status).toBe(200);
+      const allowedBody = (await allowed.json()) as { success?: boolean; uuid?: string; id?: string };
+      expect(allowedBody.success).toBe(true);
+      expect(allowedBody.uuid).not.toBe(createdCoursewareUuid);
+      const afterCount = (kernelContainer.db.prepare('SELECT COUNT(*) AS c FROM courseware').get() as { c: number }).c;
+      expect(afterCount).toBe(beforeCount + 1);
+
+      const rows = kernelContainer.db
+        .prepare('SELECT content_sha256 FROM courseware WHERE uuid IN (?, ?)')
+        .all(createdCoursewareUuid, allowedBody.uuid) as Array<{ content_sha256: string | null }>;
+      expect(rows).toHaveLength(2);
+      expect(rows[0].content_sha256).toBe(rows[1].content_sha256);
+
+      // 清理复制出来的副本，避免污染其他用例的统计
+      kernelContainer.db.prepare('DELETE FROM courseware WHERE uuid = ?').run(allowedBody.uuid);
+      const dupDir = path.resolve(getStorageDir(), 'courseware', String(allowedBody.uuid));
+      if (fs.existsSync(dupDir)) fs.rmSync(dupDir, { recursive: true, force: true });
     });
   });
 

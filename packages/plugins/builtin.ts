@@ -49,6 +49,7 @@ import { recordSecurityAudit } from '../core/observability/audit-log.js';
 import { hashPassword } from '../core/db/index.js';
 // IL00IP：课件元数据统一写入口（原始文件名 / 大小 / 上传者快照）。
 import { actorUserId, insertCoursewareRow, resolveUploaderName } from '../core/db/courseware-meta.js';
+import { hashCoursewareDirectory, hashCoursewareFile, hashCoursewareZipEntries } from '../core/db/courseware-hash.js';
 import { COURSEWARE_LIST_LIMIT, listCoursewareRows } from './courseware-list.js';
 import { collectCoursewareUsage, resolveCoursewareUsage } from './courseware-usage.js';
 
@@ -1536,10 +1537,60 @@ export const BuiltinPlugin = {
 
     // --- COURSEWARE UPLOAD HANDLER ---
     const uploadCoursewareCmdType = 'courseware.upload';
+
+    /**
+     * IL0AY5 P3-a：内容哈希命中已有课件时抛 409，前端据此提示「复用 or 仍然上传」。
+     * 由调用方在**落盘前**调用，避免重复内容留下孤儿目录。
+     */
+    const assertCoursewareNotDuplicate = (contentHash: string | null, allowDuplicate: boolean) => {
+      if (!contentHash || allowDuplicate) return;
+      let duplicate:
+        | {
+            id: string;
+            uuid: string;
+            name: string;
+            type: string;
+            entry: string;
+            uploader_name: string;
+            created_at: number;
+          }
+        | undefined;
+      try {
+        duplicate = db
+          .prepare(
+            `SELECT id, uuid, name, type, entry, uploader_name, created_at
+               FROM courseware
+              WHERE content_sha256 = ?
+              ORDER BY created_at ASC, id ASC
+              LIMIT 1`,
+          )
+          .get(contentHash) as typeof duplicate;
+      } catch {
+        // 迁移 092 之前的库没有 content_sha256 列：跳过去重，保持旧行为
+        return;
+      }
+      if (!duplicate) return;
+      const error = new Error(
+        `已存在相同内容的课件「${duplicate.name}」，可复用已有课件，或选择仍然上传一份新副本`,
+      ) as Error & { status: number; code: string; duplicate?: unknown };
+      error.status = 409;
+      error.code = 'COURSEWARE_DUPLICATE';
+      error.duplicate = {
+        id: duplicate.id,
+        uuid: duplicate.uuid,
+        name: duplicate.name,
+        type: duplicate.type,
+        entry: duplicate.entry,
+        uploaderName: duplicate.uploader_name || '',
+        createdAt: duplicate.created_at,
+      };
+      throw error;
+    };
+
     await actionRegistry.register({
       id: 'core-courseware-upload',
       commandType: uploadCoursewareCmdType,
-      description: '上传单个 HTML 页面或 ZIP 交互式课件包',
+      description: '上传单个 HTML 页面或 ZIP 交互式课件包（相同内容默认拦截，需显式允许重复）',
       capabilityRequired: 'lesson:write',
       inputSchema: {
         type: 'OBJECT',
@@ -1547,6 +1598,10 @@ export const BuiltinPlugin = {
           name: { type: 'STRING', description: '课件名称' },
           filename: { type: 'STRING', description: '上传文件的文件名' },
           base64Data: { type: 'STRING', description: '文件的 Base64 数据（可带 data:URI 前缀）' },
+          allowDuplicate: {
+            type: 'BOOLEAN',
+            description: '命中相同内容时仍然上传（默认 false，返回 409 COURSEWARE_DUPLICATE）',
+          },
         },
         required: ['name', 'filename', 'base64Data'],
       },
@@ -1555,7 +1610,7 @@ export const BuiltinPlugin = {
     await commandBus.registerHandler(uploadCoursewareCmdType, {
       async execute(command) {
         const payload = command.payload as any;
-        const { name, filename, base64Data } = payload;
+        const { name, filename, base64Data, allowDuplicate } = payload;
 
         // IL00IP：上传者快照在这里算一次，四个分支（HTML / ZIP / 两个 AI 派生版本）共用。
         const uploaderId = actorUserId(command.actorId);
@@ -1568,14 +1623,17 @@ export const BuiltinPlugin = {
 
         const uuid = uuidv7();
         const storageDir = path.resolve(resolveDataDir(), 'storage', 'courseware', uuid);
-        if (!fs.existsSync(storageDir)) {
-          fs.mkdirSync(storageDir, { recursive: true });
-        }
 
         const base64Content = base64Data.replace(/^data:[^;]+;base64,/, '');
         const fileBuffer = Buffer.from(base64Content, 'base64');
 
         if (ext === '.html' || ext === '.htm') {
+          // IL0AY5 P3-a：命中同一内容就提示复用，避免再落一份重复副本。
+          const contentHash = hashCoursewareFile(filename, fileBuffer);
+          assertCoursewareNotDuplicate(contentHash, Boolean(allowDuplicate));
+          if (!fs.existsSync(storageDir)) {
+            fs.mkdirSync(storageDir, { recursive: true });
+          }
           // SEC-FIX: 严格剥离路径穿越前缀（支持 posix 与 win32 斜杠），并强制校验目标路径位于 storageDir 沙箱目录内
           const storageDirWithSep = path.resolve(storageDir) + path.sep;
           const entryName = path.basename(filename.replace(/\\/g, '/'));
@@ -1608,6 +1666,7 @@ export const BuiltinPlugin = {
             sizeBytes: fileBuffer.length,
             uploaderId,
             uploaderName,
+            contentHash,
           });
 
           // 同步登记到系统资源库（原生表，随平台持久化，不受插件卸载影响）
@@ -1660,6 +1719,8 @@ export const BuiltinPlugin = {
                   sizeBytes: Buffer.byteLength(modified, 'utf8'),
                   uploaderId,
                   uploaderName,
+                  // 派生版本内容已注入自动提交，与源课件不同；仍写哈希供后续分组使用。
+                  contentHash: hashCoursewareFile(entryName, Buffer.from(modified, 'utf8')),
                 });
 
                 await eventBus.publish({
@@ -1711,6 +1772,15 @@ export const BuiltinPlugin = {
               }
             }
           }
+
+          // IL0AY5 P3-a：先在内存里算树哈希，命中重复就不落盘，避免留下孤儿目录。
+          const hashEntries: Array<{ path: string; content: Buffer }> = [];
+          for (const [relativePath, file] of Object.entries(loadedZip.files)) {
+            if (file.dir) continue;
+            hashEntries.push({ path: relativePath, content: await file.async('nodebuffer') });
+          }
+          const contentHash = hashCoursewareZipEntries(hashEntries);
+          assertCoursewareNotDuplicate(contentHash, Boolean(allowDuplicate));
 
           // Write files to storage
           const files: string[] = [];
@@ -1777,6 +1847,7 @@ export const BuiltinPlugin = {
               sizeBytes: totalUncompressedBytes,
               uploaderId,
               uploaderName,
+              contentHash,
             });
 
             // 同步登记到系统资源库（folder 型：文件数组 JSON，二进制走 base64）
@@ -1836,6 +1907,8 @@ export const BuiltinPlugin = {
                       sizeBytes: totalUncompressedBytes,
                       uploaderId,
                       uploaderName,
+                      // 复制目录后只替换了入口页，哈希必须按新目录重算。
+                      contentHash: hashCoursewareDirectory(newStorageDir),
                     });
 
                     await eventBus.publish({
@@ -1895,6 +1968,7 @@ export const BuiltinPlugin = {
         const { uuid, name, entry } = payload;
 
         const coursewareId = 'cw_' + crypto.randomBytes(8).toString('hex');
+        const storageDir = path.resolve(resolveDataDir(), 'storage', 'courseware', uuid);
         db.prepare('INSERT INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
           coursewareId,
           uuid,
@@ -1903,8 +1977,17 @@ export const BuiltinPlugin = {
           entry,
           Date.now(),
         );
+        // IL0AY5 P3-a：ZIP 上传阶段已做过重复拦截，这里只需把已落盘内容树的哈希写回。
+        // 迁移 092 之前的库没有该列，忽略即可（与上传链路同一降级口径）。
+        try {
+          db.prepare('UPDATE courseware SET content_sha256 = ? WHERE id = ?').run(
+            hashCoursewareDirectory(storageDir),
+            coursewareId,
+          );
+        } catch {
+          /* 旧库无 content_sha256 列 */
+        }
 
-        const storageDir = path.resolve(resolveDataDir(), 'storage', 'courseware', uuid);
         const protocol = resolveProtocolForStorageDir(storageDir);
         writeProtocolSidecar(storageDir, protocol);
 
@@ -1935,6 +2018,14 @@ export const BuiltinPlugin = {
                 db.prepare(
                   'INSERT INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)',
                 ).run(newCwId, newUuid, `[自动提交版] ${name}`, 'folder', entry, Date.now() + 10);
+                try {
+                  db.prepare('UPDATE courseware SET content_sha256 = ? WHERE id = ?').run(
+                    hashCoursewareDirectory(newStorageDir),
+                    newCwId,
+                  );
+                } catch {
+                  /* 旧库无 content_sha256 列 */
+                }
 
                 await eventBus.publish({
                   id: uuidv7(),
