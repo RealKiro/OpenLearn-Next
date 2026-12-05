@@ -371,6 +371,28 @@ describe('Golden Journey 4: Courseware Sandbox & Bridge SDK Lifecycle', () => {
       expect(meta.total).toBeGreaterThan(0);
       expect(meta.limit).toBe(500);
       expect(meta.hasMore).toBe(meta.total > meta.data.length);
+
+      // IL0AY5 P1：query string 的 limit/offset 必须是数字后才进命令总线，否则被 schema 拒成 400。
+      const pageRes = await fetch(`${baseUrl}/api/courseware?include=total&limit=1&offset=0`, {
+        headers: teacherCookie,
+      });
+      expect(pageRes.status).toBe(200);
+      const page = (await pageRes.json()) as { data: any[]; limit: number; offset: number; total: number };
+      expect(page.limit).toBe(1);
+      expect(page.offset).toBe(0);
+      expect(page.data.length).toBeLessThanOrEqual(1);
+
+      const filteredRes = await fetch(`${baseUrl}/api/courseware?include=total&query=牛顿&policyFilter=all`, {
+        headers: teacherCookie,
+      });
+      expect(filteredRes.status).toBe(200);
+      const filtered = (await filteredRes.json()) as { data: Array<{ uuid: string }> };
+      expect(filtered.data.some((item) => item.uuid === createdCoursewareUuid)).toBe(true);
+
+      const badFilterRes = await fetch(`${baseUrl}/api/courseware?include=total&policyFilter=bogus`, {
+        headers: teacherCookie,
+      });
+      expect(badFilterRes.status).toBe(400);
     });
   });
 

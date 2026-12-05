@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { listCoursewareRows, COURSEWARE_LIST_LIMIT } from '../courseware-list.js';
+import { COURSEWARE_LIST_LIMIT, listCoursewareRows, normalizeCoursewareListQuery } from '../courseware-list.js';
 
 describe('listCoursewareRows', () => {
   let db: Database.Database;
@@ -39,6 +39,20 @@ describe('listCoursewareRows', () => {
       }
     });
     transaction(count);
+  }
+
+  function insertRow(row: {
+    id: string;
+    uuid: string;
+    name: string;
+    createdAt: number;
+    autoSubmit?: 'on' | 'off';
+    network?: 'self' | 'https';
+  }) {
+    db.prepare(
+      `INSERT INTO courseware (id, uuid, name, type, entry, created_at, auto_submit_policy, network_policy)
+       VALUES (?, ?, ?, 'html', 'index.html', ?, ?, ?)`,
+    ).run(row.id, row.uuid, row.name, row.createdAt, row.autoSubmit ?? 'off', row.network ?? 'self');
   }
 
   it.each([499, 500, 501])('total=%s 时默认仍返回裸数组且最多 500 条', (total) => {
@@ -84,5 +98,87 @@ describe('listCoursewareRows', () => {
     expect(result.data).toHaveLength(500);
     expect(result.data[0].id).toBe('cw-500');
     expect(result.data.every((row) => row.protocol === 'html')).toBe(true);
+  });
+
+  it('query 命中 name / id / uuid，忽略大小写与首尾空格', () => {
+    insertRow({ id: 'res_math_1', uuid: 'uuid-math-1', name: '数学闯关.html', createdAt: 1 });
+    insertRow({ id: 'res_typing_2', uuid: 'uuid-typing-2', name: '打字版金山画王.html', createdAt: 2 });
+
+    const byName = listCoursewareRows(db, { query: ' 数学 ' }) as { data: Array<{ id: string }> };
+    expect(byName.data.map((row) => row.id)).toEqual(['res_math_1']);
+
+    const byId = listCoursewareRows(db, { query: 'RES_TYPING_2' }) as { data: Array<{ id: string }> };
+    expect(byId.data.map((row) => row.id)).toEqual(['res_typing_2']);
+
+    const byUuid = listCoursewareRows(db, { query: 'uuid-math' }) as { data: Array<{ id: string }> };
+    expect(byUuid.data.map((row) => row.id)).toEqual(['res_math_1']);
+    expect((listCoursewareRows(db, { query: '不存在的课件' }) as { total: number }).total).toBe(0);
+  });
+
+  it('query 中的 % 与 _ 按字面匹配，不当作通配符', () => {
+    insertRow({ id: 'res_a', uuid: 'uuid-a', name: '进度 100%完成.html', createdAt: 1 });
+    insertRow({ id: 'res_b', uuid: 'uuid-b', name: '进度 1000完成.html', createdAt: 2 });
+
+    const result = listCoursewareRows(db, { query: '100%' }) as { data: Array<{ id: string }> };
+    expect(result.data.map((row) => row.id)).toEqual(['res_a']);
+  });
+
+  it('policyFilter 支持 autoSubmitOn / networkHttps / nonDefault', () => {
+    insertRow({ id: 'res_default', uuid: 'uuid-default', name: '默认策略', createdAt: 1 });
+    insertRow({ id: 'res_auto', uuid: 'uuid-auto', name: '自动提交', createdAt: 2, autoSubmit: 'on' });
+    insertRow({ id: 'res_https', uuid: 'uuid-https', name: '允许外网', createdAt: 3, network: 'https' });
+
+    const ids = (filter: 'all' | 'autoSubmitOn' | 'networkHttps' | 'nonDefault') =>
+      (listCoursewareRows(db, { policyFilter: filter }) as { data: Array<{ id: string }> }).data.map((row) => row.id);
+
+    expect(ids('all')).toEqual(['res_https', 'res_auto', 'res_default']);
+    expect(ids('autoSubmitOn')).toEqual(['res_auto']);
+    expect(ids('networkHttps')).toEqual(['res_https']);
+    expect(ids('nonDefault')).toEqual(['res_https', 'res_auto']);
+  });
+
+  it('limit / offset 分页：total 为过滤后总数，hasMore 按偏移计算', () => {
+    insertRows(120);
+    const first = listCoursewareRows(db, { limit: 50 }) as {
+      data: Array<{ id: string }>;
+      total: number;
+      limit: number;
+      offset: number;
+      hasMore: boolean;
+    };
+    expect(first).toMatchObject({ total: 120, limit: 50, offset: 0, hasMore: true });
+    expect(first.data).toHaveLength(50);
+    expect(first.data[0].id).toBe('cw-119');
+
+    const third = listCoursewareRows(db, { limit: 50, offset: 100 }) as {
+      data: Array<{ id: string }>;
+      hasMore: boolean;
+      offset: number;
+    };
+    expect(third).toMatchObject({ offset: 100, hasMore: false });
+    expect(third.data).toHaveLength(20);
+    expect(third.data[third.data.length - 1].id).toBe('cw-0');
+  });
+
+  it('limit 超过单页上限时收敛到 500，非法偏移回落到 0', () => {
+    insertRows(3);
+    const result = listCoursewareRows(db, { limit: 9999, offset: -5 }) as { limit: number; offset: number };
+    expect(result).toMatchObject({ limit: COURSEWARE_LIST_LIMIT, offset: 0 });
+  });
+
+  it('显式 limit 时即使没有 includeTotal 也返回分页元数据', () => {
+    insertRows(3);
+    const result = listCoursewareRows(db, { limit: 2 });
+    expect(Array.isArray(result)).toBe(false);
+    expect(result).toMatchObject({ total: 3, limit: 2, offset: 0, hasMore: true });
+  });
+
+  it('非法 policyFilter 抛出 400', () => {
+    expect(() => normalizeCoursewareListQuery({ policyFilter: 'unknown' as never })).toThrowError(/不支持的策略筛选/);
+    try {
+      normalizeCoursewareListQuery({ policyFilter: 'unknown' as never });
+    } catch (error) {
+      expect((error as { status?: number }).status).toBe(400);
+    }
   });
 });

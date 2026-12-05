@@ -1,15 +1,22 @@
 /**
- * courseware-list — 课件列表查询与可选截断元数据（IL0BHV）。
+ * courseware-list — 课件列表查询、策略筛选与服务端分页（IL0BHV / IL0AY5 P1）。
  *
- * `courseware.list` 的既有契约是裸数组，AI/插件/前端多处直接消费，因此默认不变。
- * 只有显式 `includeTotal` 时才返回 `{ data, total, limit, hasMore }`，供管理页提示
- * 「当前只加载了最近 N 条」。本模块不做分页，LIMIT 仍是原来的 500。
+ * `courseware.list` 的既有契约是裸数组，AI/插件/前端多处直接消费，因此**无参数调用默认不变**：
+ * 仍返回最多 500 条的裸数组。显式 `includeTotal` 或任一查询参数（`query` / `policyFilter` /
+ * `limit` / `offset`）时才返回 `{ data, total, limit, offset, hasMore }` 元数据。
  */
 import path from 'node:path';
 import { resolveProtocolForStorageDir } from '../courseware-adapters/node.js';
 import { resolveDataDir } from '../core/db/backup-paths.js';
 
 export const COURSEWARE_LIST_LIMIT = 500;
+
+/** 单页上限与默认页大小保持一致；分页由调用方用 limit/offset 表达。 */
+const MAX_QUERY_LENGTH = 100;
+const MAX_OFFSET = 1_000_000;
+
+export const COURSEWARE_POLICY_FILTERS = ['all', 'autoSubmitOn', 'networkHttps', 'nonDefault'] as const;
+export type CoursewarePolicyFilter = (typeof COURSEWARE_POLICY_FILTERS)[number];
 
 export interface CoursewareListRow {
   id: string;
@@ -23,6 +30,23 @@ export interface CoursewareListRow {
   [key: string]: unknown;
 }
 
+export interface CoursewareListPayload {
+  includeTotal?: boolean;
+  /** 按 name / id / uuid 模糊匹配（大小写不敏感，最多 100 字符）。 */
+  query?: string;
+  policyFilter?: CoursewarePolicyFilter;
+  limit?: number;
+  offset?: number;
+}
+
+export interface CoursewareListPage {
+  data: CoursewareListRow[];
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+
 interface CoursewareListDb {
   prepare(sql: string): {
     all(...params: unknown[]): unknown[];
@@ -30,26 +54,79 @@ interface CoursewareListDb {
   };
 }
 
-export interface CoursewareListPayload {
-  includeTotal?: boolean;
+interface NormalizedCoursewareListQuery {
+  /** 是否使用了任一查询参数；为 true 时调用方需要 total/limit/offset 元数据。 */
+  advanced: boolean;
+  whereSql: string;
+  whereParams: unknown[];
+  limit: number;
+  offset: number;
 }
 
 export function wantsCoursewareListMeta(payload: unknown): boolean {
   return Boolean(payload && typeof payload === 'object' && (payload as CoursewareListPayload).includeTotal === true);
 }
 
-export function listCoursewareRows(
-  db: CoursewareListDb,
-  payload?: unknown,
-): CoursewareListRow[] | { data: CoursewareListRow[]; total: number; limit: number; hasMore: boolean } {
-  const includeTotal = wantsCoursewareListMeta(payload);
+function toFiniteInt(value: unknown, fallback: number, max: number): number {
+  const num = typeof value === 'string' ? Number(value) : value;
+  if (typeof num !== 'number' || !Number.isFinite(num) || num <= 0) return fallback;
+  return Math.min(Math.floor(num), max);
+}
+
+/** LIKE 通配符转义：避免用户输入的 % / _ 变成通配。 */
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+export function normalizeCoursewareListQuery(payload?: unknown): NormalizedCoursewareListQuery {
+  const input = (payload && typeof payload === 'object' ? payload : {}) as CoursewareListPayload;
+  const advanced =
+    input.query !== undefined ||
+    input.policyFilter !== undefined ||
+    input.limit !== undefined ||
+    input.offset !== undefined;
+
+  const query = typeof input.query === 'string' ? input.query.trim().slice(0, MAX_QUERY_LENGTH) : '';
+  const filter = input.policyFilter;
+  if (filter !== undefined && !COURSEWARE_POLICY_FILTERS.includes(filter)) {
+    const error = new Error(`不支持的策略筛选：${String(filter)}`) as Error & { status: number };
+    error.status = 400;
+    throw error;
+  }
+
+  const clauses: string[] = [];
+  const whereParams: unknown[] = [];
+  if (query) {
+    const like = `%${escapeLike(query)}%`;
+    clauses.push("(name LIKE ? ESCAPE '\\' OR id LIKE ? ESCAPE '\\' OR uuid LIKE ? ESCAPE '\\')");
+    whereParams.push(like, like, like);
+  }
+  if (filter === 'autoSubmitOn') clauses.push("auto_submit_policy = 'on'");
+  if (filter === 'networkHttps') clauses.push("network_policy = 'https'");
+  if (filter === 'nonDefault') clauses.push("(auto_submit_policy = 'on' OR network_policy = 'https')");
+
+  return {
+    advanced,
+    whereSql: clauses.length ? ` WHERE ${clauses.join(' AND ')}` : '',
+    whereParams,
+    limit: toFiniteInt(input.limit, COURSEWARE_LIST_LIMIT, COURSEWARE_LIST_LIMIT),
+    offset: toFiniteInt(input.offset, 0, MAX_OFFSET),
+  };
+}
+
+export function listCoursewareRows(db: CoursewareListDb, payload?: unknown): CoursewareListRow[] | CoursewareListPage {
+  const normalized = normalizeCoursewareListQuery(payload);
+  const includeMeta = wantsCoursewareListMeta(payload) || normalized.advanced;
+
   const rows = db
     .prepare(
       `SELECT id, uuid, name, type, entry, created_at, auto_submit_policy, network_policy,
               original_name, size_bytes, mime, uploader_id, uploader_name
-       FROM courseware ORDER BY created_at DESC LIMIT ${COURSEWARE_LIST_LIMIT}`,
+       FROM courseware${normalized.whereSql}
+       ORDER BY created_at DESC, id DESC
+       LIMIT ? OFFSET ?`,
     )
-    .all() as CoursewareListRow[];
+    .all(...normalized.whereParams, normalized.limit, normalized.offset) as CoursewareListRow[];
 
   const dataDir = resolveDataDir();
   const data = rows.map((row) => {
@@ -62,14 +139,17 @@ export function listCoursewareRows(
     return { ...row, protocol };
   });
 
-  if (!includeTotal) return data;
+  if (!includeMeta) return data;
 
-  const countRow = db.prepare('SELECT COUNT(*) AS total FROM courseware').get() as { total?: number } | undefined;
+  const countRow = db
+    .prepare(`SELECT COUNT(*) AS total FROM courseware${normalized.whereSql}`)
+    .get(...normalized.whereParams) as { total?: number } | undefined;
   const total = Number(countRow?.total ?? 0);
   return {
     data,
     total,
-    limit: COURSEWARE_LIST_LIMIT,
-    hasMore: total > data.length,
+    limit: normalized.limit,
+    offset: normalized.offset,
+    hasMore: normalized.offset + data.length < total,
   };
 }

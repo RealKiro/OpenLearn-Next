@@ -642,9 +642,17 @@ socket.on('courseware-attempt-updated', async (payload) => {
 
 ### 11.3 `GET /api/courseware` — 课件列表
 
-**角色**：任意登录（`requireAuth()`，命令侧要求 `lesson:read`）。默认**无 query 参数**，响应是 `courseware` 表按 `created_at DESC` 的**裸数组**（最多最近 500 条，未接分页信封，与 §4 不同）。
+**角色**：任意登录（`requireAuth()`，命令侧要求 `lesson:read`）。默认**无 query 参数**，响应仍是 `courseware` 表按 `created_at DESC, id DESC` 的**裸数组**（最多最近 500 条），保持 AI 工具、课件选择器等既有调用方兼容。
 
-可选 `?include=total`（IL0BHV）仅供管理端识别截断：命令层 `courseware.list` 对应传入 `{ includeTotal: true }`，响应为 `{ data, total, limit: 500, hasMore }`；`data` 仍为最多 500 条的数组，`total` 为全表总数，`hasMore = total > data.length`。查询与元数据归一在 `packages/plugins/courseware-list.ts`，由 `packages/plugins/builtin.ts` 注册的 `courseware.list` handler 调用。该参数**不做分页**，`page` / `pageSize` 不在本端点支持；缺省及 `include` 为其他值时保持裸数组。
+可选参数（任一出现即返回分页信封 `{ data, total, limit, offset, hasMore }`）：
+
+- `?query=<keyword>`：按 `name` / `id` / `uuid` 模糊匹配，大小写不敏感、忽略首尾空格、最多 100 字符；`%` 与 `_` 按字面匹配（LIKE 已转义）。
+- `?policyFilter=all|autoSubmitOn|networkHttps|nonDefault`：按**已保存**策略筛选；非法值返回 400。
+- `?limit=<n>`：单页条数，默认 500，上限 500（超过自动收敛）。
+- `?offset=<n>`：偏移，默认 0，负数按 0 处理。
+- `?include=total`：无其他参数时也返回信封（`total` / `limit` / `offset` / `hasMore`），供管理页显示总数（IL0BHV）。
+
+`total` 是**筛选后**总数，`hasMore = offset + data.length < total`。参数归一与 SQL 拼装在 `packages/plugins/courseware-list.ts` 的 `normalizeCoursewareListQuery`，由 `packages/plugins/builtin.ts` 注册的 `courseware.list` handler 调用。管理页「课件策略」以 `limit=50` 做服务端分页（IL0AY5 P1）；`page` / `pageSize` 这两个参数名仍不支持。
 
 ### 11.4 `DELETE /api/courseware/:id` — 删除课件
 

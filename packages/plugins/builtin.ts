@@ -49,7 +49,7 @@ import { recordSecurityAudit } from '../core/observability/audit-log.js';
 import { hashPassword } from '../core/db/index.js';
 // IL00IP：课件元数据统一写入口（原始文件名 / 大小 / 上传者快照）。
 import { actorUserId, insertCoursewareRow, resolveUploaderName } from '../core/db/courseware-meta.js';
-import { listCoursewareRows } from './courseware-list.js';
+import { COURSEWARE_LIST_LIMIT, listCoursewareRows } from './courseware-list.js';
 
 /** 平台原生课件运行时脚本注册表的引用（供 deactivate 声明式回收） */
 let nativeRuntimeScriptRegistry: any = null;
@@ -2456,14 +2456,30 @@ export const BuiltinPlugin = {
     await actionRegistry.register({
       id: 'core-courseware-list',
       commandType: listCoursewareCmdType,
-      description: 'List all uploaded interactive coursewares',
+      description: 'List uploaded interactive coursewares（可选按名称/id/uuid 搜索、策略筛选与分页）',
       capabilityRequired: 'lesson:read',
       inputSchema: {
         type: 'OBJECT',
         properties: {
           includeTotal: {
             type: 'BOOLEAN',
-            description: '返回 total/limit/hasMore 元数据；默认 false，保持裸数组响应',
+            description: '返回 total/limit/offset/hasMore 元数据；默认 false，保持裸数组响应',
+          },
+          query: {
+            type: 'STRING',
+            description: '按 name / id / uuid 模糊搜索（最多 100 字符）；传入即返回分页元数据',
+          },
+          policyFilter: {
+            type: 'STRING',
+            description: '策略筛选：all | autoSubmitOn | networkHttps | nonDefault',
+          },
+          limit: {
+            type: 'NUMBER',
+            description: `单页条数，默认 ${COURSEWARE_LIST_LIMIT}，上限 ${COURSEWARE_LIST_LIMIT}`,
+          },
+          offset: {
+            type: 'NUMBER',
+            description: '分页偏移，默认 0',
           },
         },
       },

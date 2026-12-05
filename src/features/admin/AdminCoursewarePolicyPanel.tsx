@@ -7,8 +7,8 @@
  * 存量课件升级后一律落到收紧默认值，需要恢复旧行为请用
  * `node scripts/backfill-courseware-policies.mjs --apply --auto-submit on --network https`。
  */
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { AlertTriangle, BookOpen, Check, Loader2, RefreshCw, Search, X } from 'lucide-react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
+import { AlertTriangle, BookOpen, Check, ChevronLeft, ChevronRight, Loader2, RefreshCw, Search, X } from 'lucide-react';
 import { listFromEnvelope } from '../../utils/listEnvelope';
 
 type Lang = 'zh' | 'en';
@@ -35,31 +35,14 @@ interface PolicyDraft {
 interface CoursewareListMeta {
   total: number;
   limit: number;
+  offset: number;
   hasMore: boolean;
 }
 
 export type CoursewarePolicyFilter = 'all' | 'autoSubmitOn' | 'networkHttps' | 'nonDefault';
 
-export function filterCoursewareRows(
-  rows: CoursewareRow[],
-  query: string,
-  filter: CoursewarePolicyFilter,
-): CoursewareRow[] {
-  const keyword = query.trim().toLowerCase();
-  return rows.filter((row) => {
-    if (keyword) {
-      const searchable = [row.name, row.id, row.uuid].join('\n').toLowerCase();
-      if (!searchable.includes(keyword)) return false;
-    }
-    // 始终按已保存策略筛选，避免管理员在筛选状态下修改草稿后整行突然消失。
-    const autoSubmit = toAutoSubmit(row.auto_submit_policy);
-    const network = toNetwork(row.network_policy);
-    if (filter === 'autoSubmitOn' && autoSubmit !== 'on') return false;
-    if (filter === 'networkHttps' && network !== 'https') return false;
-    if (filter === 'nonDefault' && autoSubmit !== 'on' && network !== 'https') return false;
-    return true;
-  });
-}
+/** 管理页单页条数：搜索、策略筛选与分页全部下沉到服务端，前端不再一次性渲染全部行。 */
+export const COURSEWARE_PAGE_SIZE = 50;
 
 function toAutoSubmit(value: unknown): AutoSubmit {
   return String(value ?? '').toLowerCase() === 'on' ? 'on' : 'off';
@@ -109,35 +92,56 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [policyFilter, setPolicyFilter] = useState<CoursewarePolicyFilter>('all');
+  const [offset, setOffset] = useState(0);
   const [resultAnnouncement, setResultAnnouncement] = useState('');
   const searchId = useId();
   const filterId = useId();
   const resultCountId = useId();
   const resultListId = useId();
-  const filteredRows = useMemo(() => filterCoursewareRows(rows, query, policyFilter), [rows, query, policyFilter]);
-  const hasFilters = query.trim() !== '' || policyFilter !== 'all';
-  // 新服务端返回精确 hasMore；旧服务端没有元数据时，达到 500 只能保守提示「可能不完整」。
-  const listMayBeTruncated = listMeta?.hasMore ?? rows.length >= 500;
+  const hasFilters = debouncedQuery.trim() !== '' || policyFilter !== 'all';
+  // 旧服务端会忽略分页参数、仍返回 500 条裸数组：此时没有元数据，只能保守提示「可能不完整」。
+  const listMayBeTruncated = listMeta === null && rows.length >= 500;
   const totalCount = listMeta?.total ?? rows.length;
-  const truncationText = listMeta?.hasMore
-    ? zh
-      ? `课件库共 ${listMeta.total} 条，当前仅加载最近 ${rows.length} 条；搜索和策略筛选也只覆盖这 ${rows.length} 条。`
-      : `${listMeta.total} courseware items in total; only the latest ${rows.length} are loaded, and search/filters cover only those.`
-    : zh
-      ? `当前已加载 ${rows.length} 条（达到列表上限），较早课件可能未加载；搜索和策略筛选仅覆盖已加载内容。`
-      : `Loaded ${rows.length} items (the list limit); older courseware may be missing. Search and filters cover loaded items only.`;
+  const pageSize = listMeta?.limit ?? COURSEWARE_PAGE_SIZE;
+  const pageCount = listMeta ? Math.max(1, Math.ceil(totalCount / pageSize)) : 1;
+  const currentPage = Math.floor(offset / pageSize) + 1;
+  const pageStart = listMeta && totalCount > 0 ? offset + 1 : 0;
+  const pageEnd = listMeta ? offset + rows.length : rows.length;
+  const truncationText = zh
+    ? `当前服务未返回分页元数据，只加载了 ${rows.length} 条；更早的课件可能无法在这里访问。`
+    : `The server returned no pagination metadata; only ${rows.length} items are loaded and older courseware may be unreachable here.`;
+
+  // 关键词去抖：避免每次按键都请求服务端；关键词变化后回到第一页。
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query);
+      setOffset(0);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   const clearFilters = () => {
     setQuery('');
+    setDebouncedQuery('');
     setPolicyFilter('all');
+    setOffset(0);
   };
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/courseware?include=total');
+      const params = new URLSearchParams({
+        include: 'total',
+        limit: String(COURSEWARE_PAGE_SIZE),
+        offset: String(offset),
+      });
+      const keyword = debouncedQuery.trim();
+      if (keyword) params.set('query', keyword);
+      if (policyFilter !== 'all') params.set('policyFilter', policyFilter);
+      const res = await fetch(`/api/courseware?${params.toString()}`);
       const body = res.ok ? await res.json() : null;
       if (!res.ok) throw new Error(zh ? '课件列表加载失败' : 'Failed to load courseware');
       const list = listFromEnvelope<CoursewareRow>(body);
@@ -146,28 +150,31 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
         body && !Array.isArray(body) && Number.isFinite(Number(body.total))
           ? {
               total: Number(body.total),
-              limit: Number(body.limit ?? 500),
+              limit: Number(body.limit ?? COURSEWARE_PAGE_SIZE),
+              offset: Number(body.offset ?? offset),
               hasMore: body.hasMore === true,
             }
           : null,
       );
-      setDrafts(
-        Object.fromEntries(
-          list.map((row) => [
-            row.id,
-            {
+      // 只补齐尚未见过的行：翻页时不覆盖其他页上未保存的草稿。
+      setDrafts((prev) => {
+        const next = { ...prev };
+        for (const row of list) {
+          if (!next[row.id]) {
+            next[row.id] = {
               autoSubmit: toAutoSubmit(row.auto_submit_policy),
               network: toNetwork(row.network_policy),
-            },
-          ]),
-        ),
-      );
+            };
+          }
+        }
+        return next;
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
-  }, [zh]);
+  }, [debouncedQuery, policyFilter, offset, zh]);
 
   useEffect(() => {
     void load();
@@ -177,15 +184,13 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
     if (loading) return;
     const timer = window.setTimeout(() => {
       setResultAnnouncement(
-        hasFilters
-          ? zh
-            ? `筛选结果 ${filteredRows.length} 个课件，共已加载 ${rows.length} 个`
-            : `${filteredRows.length} matching courseware items, ${rows.length} loaded in total`
-          : '',
+        zh
+          ? `共 ${totalCount} 个课件，当前显示第 ${pageStart}-${pageEnd} 条`
+          : `${totalCount} courseware items, showing ${pageStart}-${pageEnd}`,
       );
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [filteredRows.length, rows.length, loading, zh, hasFilters]);
+  }, [loading, totalCount, pageStart, pageEnd, zh]);
 
   const save = async (row: CoursewareRow) => {
     const draft = drafts[row.id];
@@ -253,7 +258,7 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
           </p>
         )}
 
-        {!loading && rows.length > 0 && (
+        {!loading && (rows.length > 0 || hasFilters) && (
           <search className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(15rem,0.8fr)]">
               <div className="text-xs font-semibold text-gray-600 space-y-1">
@@ -298,7 +303,10 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
                   id={filterId}
                   name="policyFilter"
                   value={policyFilter}
-                  onChange={(event) => setPolicyFilter(event.target.value as CoursewarePolicyFilter)}
+                  onChange={(event) => {
+                    setPolicyFilter(event.target.value as CoursewarePolicyFilter);
+                    setOffset(0);
+                  }}
                   aria-controls={resultListId}
                   aria-describedby={resultCountId}
                   className="w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs font-normal text-gray-800 cursor-pointer focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100"
@@ -313,13 +321,17 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p id={resultCountId} className="text-xs text-gray-500" aria-live="off">
-                {zh
-                  ? `当前显示 ${filteredRows.length} / 已加载 ${rows.length} 条${
-                      listMeta?.hasMore ? `（课件库共 ${totalCount} 条）` : ''
-                    }`
-                  : `Showing ${filteredRows.length} of ${rows.length} loaded${
-                      listMeta?.hasMore ? ` (${totalCount} total)` : ''
-                    }`}
+                {listMeta
+                  ? zh
+                    ? `共 ${totalCount} 条${rows.length > 0 ? `，当前第 ${pageStart}-${pageEnd} 条` : ''}${
+                        pageCount > 1 ? `，第 ${currentPage}/${pageCount} 页` : ''
+                      }`
+                    : `${totalCount} total${rows.length > 0 ? `, showing ${pageStart}-${pageEnd}` : ''}${
+                        pageCount > 1 ? `, page ${currentPage}/${pageCount}` : ''
+                      }`
+                  : zh
+                    ? `已加载 ${rows.length} 条（服务端未返回分页信息）`
+                    : `Loaded ${rows.length} items (server returned no pagination metadata)`}
               </p>
               {hasFilters && (
                 <button
@@ -351,9 +363,9 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
           <p className="text-xs text-gray-400 flex items-center gap-1.5">
             <Loader2 size={12} className="animate-spin" /> {zh ? '加载中...' : 'Loading...'}
           </p>
-        ) : rows.length === 0 ? (
+        ) : rows.length === 0 && !hasFilters ? (
           <p className="text-xs text-gray-400">{zh ? '暂无已登记的课件。' : 'No registered courseware yet.'}</p>
-        ) : filteredRows.length === 0 ? (
+        ) : rows.length === 0 ? (
           <div
             id={resultListId}
             className="rounded-lg border border-dashed border-gray-200 px-4 py-8 text-center space-y-3"
@@ -376,7 +388,7 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
           </div>
         ) : (
           <ul id={resultListId} className="space-y-3">
-            {filteredRows.map((row) => {
+            {rows.map((row) => {
               const draft = drafts[row.id] ?? { autoSubmit: 'off' as AutoSubmit, network: 'self' as Network };
               const dirty =
                 draft.autoSubmit !== toAutoSubmit(row.auto_submit_policy) ||
@@ -486,6 +498,37 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
               );
             })}
           </ul>
+        )}
+
+        {!loading && listMeta && totalCount > pageSize && (
+          <nav
+            aria-label={zh ? '课件分页' : 'Courseware pagination'}
+            className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-3"
+          >
+            <p className="text-xs text-gray-500">
+              {zh ? `第 ${currentPage} / ${pageCount} 页` : `Page ${currentPage} of ${pageCount}`}
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setOffset(Math.max(0, offset - COURSEWARE_PAGE_SIZE))}
+                disabled={loading || offset <= 0}
+                className="px-3 py-1.5 text-xs font-semibold border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1"
+              >
+                <ChevronLeft size={13} aria-hidden="true" />
+                {zh ? '上一页' : 'Previous'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setOffset(offset + COURSEWARE_PAGE_SIZE)}
+                disabled={loading || !listMeta.hasMore}
+                className="px-3 py-1.5 text-xs font-semibold border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1"
+              >
+                {zh ? '下一页' : 'Next'}
+                <ChevronRight size={13} aria-hidden="true" />
+              </button>
+            </div>
+          </nav>
         )}
 
         <p className="text-xs text-gray-400 leading-relaxed border-t border-gray-100 pt-3">

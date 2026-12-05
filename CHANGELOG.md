@@ -12,7 +12,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Features
 
-- **课件策略页补充辨认信息（Issue IL0BHW / P0-3）**：每条课件策略行在原有名称、`id`、`type` 之外，新增上传者（仅认 `uploader_name`，缺失显示 `-`，不拿 `uploader_id` 冒充姓名）、创建时间（毫秒时间戳按当前语言格式化）与 `uuid`；`original_name` 与课件名不同时才展示，避免重复信息。长文本一律 CSS 单行省略，完整值仍留在 DOM 中可选中复制；保存按钮不参与收缩，窄屏下一列排布、不产生横向溢出。仅展示 `courseware.list` 已返回的字段，不改接口、不新增数据库字段、不做引用与重复分析。
+- **课件策略行补充辨认信息（Issue IL0BHW / P0-3）**：每条课件策略行在原有名称、`id`、`type` 之外，新增上传者（仅认 `uploader_name`，缺失显示 `-`，不拿 `uploader_id` 冒充姓名）、创建时间（毫秒时间戳按当前语言格式化）与 `uuid`；`original_name` 与课件名不同时才展示，避免重复信息。长文本一律 CSS 单行省略，完整值仍留在 DOM 中可选中复制；保存按钮不参与收缩，窄屏下一列排布、不产生横向溢出。仅展示 `courseware.list` 已返回的字段，不改接口、不新增数据库字段、不做引用与重复分析。
+
+- **课件策略页改为服务端搜索、策略筛选与分页（Issue IL0AY5 P1）**：`courseware.list` 新增可选 `query` / `policyFilter` / `limit` / `offset`，任一出现即返回分页信封 `{ data, total, limit, offset, hasMore }`；`total` 为筛选后总数，`hasMore = offset + data.length < total`。关键词按 `name` / `id` / `uuid` 模糊匹配（大小写不敏感、`%`/`_` 按字面转义、最长 100 字符），策略筛选支持 `all` / `autoSubmitOn` / `networkHttps` / `nonDefault`，非法值返回 400；`limit` 上限 500、负偏移归零。排序补 `id DESC` 作为次序键，避免 `created_at` 相同的行在翻页时重复或漏出。`GET /api/courseware` 透传同名 query 参数。
+
+  「课件策略」管理页不再一次性拉全部行：以 `limit=50` 分页，搜索输入 300ms 去抖并回到第一页，展示「共 N 条 / 当前第 A-B 条 / 第 X/Y 页」与上一页、下一页；翻页或筛选不会覆盖其他页上未保存的逐行策略草稿。**无参数调用仍返回裸数组**（最多 500 条），AI 工具、课件选择器与已有插件不受影响；旧服务端忽略分页参数时回退为「已加载 N 条（服务端未返回分页信息）」并保留可能不完整的提示。
 
 ## [0.8.1] - 2026-12-04
 

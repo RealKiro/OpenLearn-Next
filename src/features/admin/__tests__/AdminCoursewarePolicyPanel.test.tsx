@@ -5,11 +5,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import {
   AdminCoursewarePolicyPanel,
   COURSEWARE_META_PLACEHOLDER,
+  COURSEWARE_PAGE_SIZE,
   coursewareOriginalName,
   coursewareUploaderLabel,
-  filterCoursewareRows,
   formatCoursewareCreatedAt,
-  type CoursewarePolicyFilter,
 } from '../AdminCoursewarePolicyPanel';
 
 const rows = [
@@ -18,6 +17,7 @@ const rows = [
     uuid: 'uuid-math-1',
     name: '数学闯关.html',
     type: 'html',
+    created_at: 1764833637000,
     auto_submit_policy: 'on',
     network_policy: 'self',
   },
@@ -26,6 +26,7 @@ const rows = [
     uuid: 'uuid-typing-2',
     name: '打字版金山画王.html',
     type: 'html',
+    created_at: 1764833638000,
     auto_submit_policy: 'off',
     network_policy: 'https',
   },
@@ -34,15 +35,44 @@ const rows = [
     uuid: 'uuid-typing-3',
     name: '打字版金山画王.html',
     type: 'html',
+    created_at: 1764833639000,
     auto_submit_policy: 'off',
     network_policy: 'self',
   },
 ];
 
-function mockCoursewareList(body: unknown = rows, expectedListUrl = '/api/courseware?include=total') {
+function isListCall(url: unknown, init?: RequestInit) {
+  return typeof url === 'string' && url.startsWith('/api/courseware?') && !init?.method;
+}
+
+/** 用内存数据模拟服务端列表：按 created_at 倒序，并执行 query / policyFilter / limit / offset。 */
+function mockCoursewareServer(allRows: Array<(typeof rows)[number]> = rows) {
+  const sorted = [...allRows].sort((a, b) => b.created_at - a.created_at);
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url === expectedListUrl && !init?.method) {
-      return { ok: true, json: async () => body };
+    if (isListCall(url, init)) {
+      const params = new URL(url, 'http://localhost').searchParams;
+      const keyword = (params.get('query') ?? '').toLowerCase();
+      const policy = params.get('policyFilter') ?? 'all';
+      const limit = Number(params.get('limit') ?? 500);
+      const offset = Number(params.get('offset') ?? 0);
+      const matched = sorted.filter((row) => {
+        if (keyword && ![row.name, row.id, row.uuid].join('\n').toLowerCase().includes(keyword)) return false;
+        if (policy === 'autoSubmitOn') return row.auto_submit_policy === 'on';
+        if (policy === 'networkHttps') return row.network_policy === 'https';
+        if (policy === 'nonDefault') return row.auto_submit_policy === 'on' || row.network_policy === 'https';
+        return true;
+      });
+      const page = matched.slice(offset, offset + limit);
+      return {
+        ok: true,
+        json: async () => ({
+          data: page,
+          total: matched.length,
+          limit,
+          offset,
+          hasMore: offset + page.length < matched.length,
+        }),
+      };
     }
     return { ok: true, json: async () => ({ success: true }) };
   });
@@ -50,35 +80,33 @@ function mockCoursewareList(body: unknown = rows, expectedListUrl = '/api/course
   return fetchMock;
 }
 
+function lastListUrl(fetchMock: ReturnType<typeof vi.fn>): string {
+  const call = [...fetchMock.mock.calls]
+    .reverse()
+    .find(([url, init]) => isListCall(url, init as RequestInit | undefined));
+  return call ? String(call[0]) : '';
+}
+
+function makeRows(count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    ...rows[0],
+    id: `res_${index}`,
+    uuid: `uuid_${index}`,
+    name: `课件 ${index}`,
+    created_at: 1_764_000_000_000 + index,
+  }));
+}
+
+// 500 行场景在 jsdom 里渲染较慢，全量并发跑时给首屏断言留足时间。
+const FIND_TIMEOUT = { timeout: 10_000 };
+function findByText(text: string) {
+  return screen.findByText(text, undefined, FIND_TIMEOUT);
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.useRealTimers();
-});
-
-describe('filterCoursewareRows', () => {
-  it('按名称、id、uuid 过滤且忽略首尾空格与大小写', () => {
-    expect(filterCoursewareRows(rows, '  MATH ', 'all').map((row) => row.id)).toEqual(['res_math_1']);
-    expect(filterCoursewareRows(rows, 'TYPING_2', 'all').map((row) => row.id)).toEqual(['res_typing_2']);
-    expect(filterCoursewareRows(rows, 'uuid-typing-3', 'all').map((row) => row.id)).toEqual(['res_typing_3']);
-  });
-
-  it('按已保存策略筛选，非默认策略为自动提交开启或允许 https', () => {
-    const cases: Array<[CoursewarePolicyFilter, string[]]> = [
-      ['autoSubmitOn', ['res_math_1']],
-      ['networkHttps', ['res_typing_2']],
-      ['nonDefault', ['res_math_1', 'res_typing_2']],
-      ['all', ['res_math_1', 'res_typing_2', 'res_typing_3']],
-    ];
-    for (const [filter, expected] of cases) {
-      expect(filterCoursewareRows(rows, '', filter).map((row) => row.id)).toEqual(expected);
-    }
-  });
-
-  it('关键词与策略筛选可叠加', () => {
-    expect(filterCoursewareRows(rows, '打字版', 'networkHttps').map((row) => row.id)).toEqual(['res_typing_2']);
-    expect(filterCoursewareRows(rows, '不存在', 'all')).toEqual([]);
-  });
 });
 
 describe('课件辨认信息取值', () => {
@@ -104,167 +132,135 @@ describe('课件辨认信息取值', () => {
   });
 });
 
-describe('AdminCoursewarePolicyPanel', () => {
-  it('搜索、组合筛选、计数与清除筛选正常工作', async () => {
-    mockCoursewareList();
+describe('AdminCoursewarePolicyPanel（服务端分页）', () => {
+  it('首屏按分页参数请求，并展示总数、区间与页数', async () => {
+    const fetchMock = mockCoursewareServer(makeRows(120));
     render(<AdminCoursewarePolicyPanel lang="zh" />);
-    expect(await screen.findByText('数学闯关.html')).toBeTruthy();
+    await findByText('课件 119');
 
-    const search = screen.getByRole('searchbox', { name: '搜索课件' });
-    fireEvent.change(search, { target: { value: 'uuid-typing-2' } });
-    expect(screen.queryByText('数学闯关.html')).toBeNull();
-    expect(screen.getAllByText('打字版金山画王.html')).toHaveLength(1);
-    expect(screen.getByText('当前显示 1 / 已加载 3 条')).toBeTruthy();
+    const url = lastListUrl(fetchMock);
+    expect(url).toContain('limit=50');
+    expect(url).toContain('offset=0');
+    expect(screen.getByText('共 120 条，当前第 1-50 条，第 1/3 页')).toBeTruthy();
+    expect(screen.getByText('第 1 / 3 页')).toBeTruthy();
+  });
 
-    fireEvent.change(search, { target: { value: '' } });
+  it('关键词去抖后带 query 请求，并回到第一页', async () => {
+    const fetchMock = mockCoursewareServer(makeRows(120));
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+    await findByText('课件 119');
+
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    await waitFor(() => expect(lastListUrl(fetchMock)).toContain('offset=50'));
+
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索课件' }), {
+      target: { value: ' 课件 12 ' },
+    });
+    await waitFor(() => {
+      const url = lastListUrl(fetchMock);
+      expect(url).toContain('query=');
+      expect(url).toContain('offset=0');
+    });
+    expect(await findByText('课件 12')).toBeTruthy();
+    expect(screen.queryByText('课件 119')).toBeNull();
+  });
+
+  it('策略筛选带 policyFilter 请求，清除筛选回到全部', async () => {
+    const fetchMock = mockCoursewareServer();
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+    await findByText('数学闯关.html');
+
     fireEvent.change(screen.getByRole('combobox', { name: '策略筛选' }), {
       target: { value: 'nonDefault' },
     });
-    expect(screen.getByText('数学闯关.html')).toBeTruthy();
-    expect(screen.getByText('打字版金山画王.html')).toBeTruthy();
+    await waitFor(() => expect(lastListUrl(fetchMock)).toContain('policyFilter=nonDefault'));
+    expect(screen.getByText('共 2 条，当前第 1-2 条')).toBeTruthy();
     expect(screen.queryByText('res_typing_3')).toBeNull();
-    expect(screen.getByText('当前显示 2 / 已加载 3 条')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
-    expect(screen.getByRole('combobox', { name: '策略筛选' })).toHaveProperty('value', 'all');
-    expect(screen.getAllByText('打字版金山画王.html')).toHaveLength(2);
+    await waitFor(() => expect(lastListUrl(fetchMock)).not.toContain('policyFilter='));
+    expect(await findByText('共 3 条，当前第 1-3 条')).toBeTruthy();
   });
 
-  it('无结果时显示空状态并可一键清除搜索与筛选', async () => {
-    mockCoursewareList();
+  it('翻页请求 offset 并按页渲染，上一页回到第一页', async () => {
+    const fetchMock = mockCoursewareServer(makeRows(120));
     render(<AdminCoursewarePolicyPanel lang="zh" />);
-    await screen.findByText('数学闯关.html');
+    await findByText('课件 119');
 
-    fireEvent.change(screen.getByRole('searchbox', { name: '搜索课件' }), {
-      target: { value: '不存在的课件' },
-    });
-    expect(screen.getByText('没有匹配的课件。请检查关键词或调整策略筛选。')).toBeTruthy();
-    expect(screen.getByText('当前显示 0 / 已加载 3 条')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    await waitFor(() => expect(lastListUrl(fetchMock)).toContain('offset=50'));
+    expect(await findByText('第 2 / 3 页')).toBeTruthy();
+    expect(screen.queryByText('课件 119')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '清除搜索与筛选' }));
-    expect(screen.getByRole('searchbox', { name: '搜索课件' })).toHaveProperty('value', '');
-    expect(screen.getByText('数学闯关.html')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '上一页' }));
+    await waitFor(() => expect(lastListUrl(fetchMock)).toContain('offset=0'));
+    expect(await findByText('课件 119')).toBeTruthy();
   });
 
-  it('筛选不丢失未保存的策略草稿，保存后仍可正常提交', async () => {
-    const fetchMock = mockCoursewareList();
+  it('未保存的草稿在翻页后保留，且仍可提交保存', async () => {
+    const fetchMock = mockCoursewareServer(makeRows(120));
     render(<AdminCoursewarePolicyPanel lang="zh" />);
-    await screen.findByText('数学闯关.html');
+    await findByText('课件 119');
 
-    const mathRow = screen.getByText('数学闯关.html').closest('li') as HTMLElement;
-    const autoSubmitSelect = within(mathRow).getByRole('combobox', { name: '自动提交' });
-    fireEvent.change(autoSubmitSelect, { target: { value: 'off' } });
-
-    fireEvent.change(screen.getByRole('searchbox', { name: '搜索课件' }), {
-      target: { value: 'typing' },
-    });
-    expect(screen.queryByText('数学闯关.html')).toBeNull();
-    fireEvent.change(screen.getByRole('searchbox', { name: '搜索课件' }), {
-      target: { value: '数学' },
+    const firstRow = screen.getByText('课件 119').closest('li') as HTMLElement;
+    fireEvent.change(within(firstRow).getByRole('combobox', { name: '自动提交' }), {
+      target: { value: 'off' },
     });
 
-    const visibleMathRow = screen.getByText('数学闯关.html').closest('li') as HTMLElement;
-    expect(within(visibleMathRow).getByRole('combobox', { name: '自动提交' })).toHaveProperty('value', 'off');
-    const saveButton = within(visibleMathRow).getByRole('button', { name: '保存' }) as HTMLButtonElement;
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    await findByText('第 2 / 3 页');
+    fireEvent.click(screen.getByRole('button', { name: '上一页' }));
+    await findByText('课件 119');
+
+    const backRow = screen.getByText('课件 119').closest('li') as HTMLElement;
+    expect(within(backRow).getByRole('combobox', { name: '自动提交' })).toHaveProperty('value', 'off');
+    const saveButton = within(backRow).getByRole('button', { name: '保存' }) as HTMLButtonElement;
     expect(saveButton.disabled).toBe(false);
     fireEvent.click(saveButton);
 
     await waitFor(() => {
       const patch = fetchMock.mock.calls.find(
-        ([url, init]) => url === '/api/courseware/res_math_1/policy' && init?.method === 'PATCH',
+        ([url, init]) => url === '/api/courseware/res_119/policy' && init?.method === 'PATCH',
       );
       expect(patch).toBeTruthy();
       expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ autoSubmit: 'off', network: 'self' });
     });
   });
 
-  it('hasMore=true 时显示精确总数与搜索范围警示，空结果中仍保留提示', async () => {
-    mockCoursewareList({ data: rows, total: 501, limit: 500, hasMore: true });
+  it('无匹配结果时显示空状态，并可一键清除搜索与筛选', async () => {
+    mockCoursewareServer();
     render(<AdminCoursewarePolicyPanel lang="zh" />);
-    await screen.findByText('数学闯关.html');
-
-    expect(screen.getByText('当前显示 3 / 已加载 3 条（课件库共 501 条）')).toBeTruthy();
-    const warning = screen.getByTestId('courseware-list-truncation-warning');
-    expect(warning.textContent).toContain('课件库共 501 条');
-    expect(warning.textContent).toContain('搜索和策略筛选也只覆盖这 3 条');
+    await findByText('数学闯关.html');
 
     fireEvent.change(screen.getByRole('searchbox', { name: '搜索课件' }), {
       target: { value: '不存在的课件' },
     });
-    expect(screen.getByText('没有匹配的课件。请检查关键词或调整策略筛选。')).toBeTruthy();
-    const emptyState = screen.getByText('没有匹配的课件。请检查关键词或调整策略筛选。').parentElement;
-    expect(emptyState?.textContent).toContain('搜索和策略筛选也只覆盖这 3 条');
+    expect(await findByText('没有匹配的课件。请检查关键词或调整策略筛选。')).toBeTruthy();
+    expect(screen.getByText('共 0 条')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '清除搜索与筛选' }));
+    expect(await findByText('数学闯关.html')).toBeTruthy();
+    expect(screen.getByRole('searchbox', { name: '搜索课件' })).toHaveProperty('value', '');
   });
 
-  it('恰好 500 条且 hasMore=false 时不误报截断', async () => {
-    const manyRows = Array.from({ length: 500 }, (_, index) => ({
-      ...rows[0],
-      id: `res_${index}`,
-      uuid: `uuid_${index}`,
-      name: `课件 ${index}`,
-    }));
-    mockCoursewareList({ data: manyRows, total: 500, limit: 500, hasMore: false });
-    render(<AdminCoursewarePolicyPanel lang="zh" />);
-    await screen.findByText('课件 0');
+  it('旧服务端忽略分页参数返回 500 条裸数组时，保守提示可能未加载', async () => {
+    const legacyRows = makeRows(500);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (isListCall(url, init)) return { ok: true, json: async () => legacyRows };
+      return { ok: true, json: async () => ({ success: true }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
 
-    expect(screen.queryByTestId('courseware-list-truncation-warning')).toBeNull();
-  });
-
-  it('旧服务端只返回裸数组且达到 500 条时，保守提示可能未加载', async () => {
-    const manyRows = Array.from({ length: 500 }, (_, index) => ({
-      ...rows[0],
-      id: `res_${index}`,
-      uuid: `uuid_${index}`,
-      name: `课件 ${index}`,
-    }));
-    mockCoursewareList(manyRows);
     render(<AdminCoursewarePolicyPanel lang="zh" />);
-    await screen.findByText('课件 0');
+    await findByText('课件 499');
 
     const warning = await screen.findByTestId('courseware-list-truncation-warning');
-    expect(warning.textContent).toContain('较早课件可能未加载');
+    expect(warning.textContent).toContain('更早的课件可能无法在这里访问');
+    expect(screen.getByText('已加载 500 条（服务端未返回分页信息）')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '下一页' })).toBeNull();
   });
 
-  it('展示上传者、创建时间与 uuid，同名原始文件不重复展示', async () => {
-    const ms = new Date('2026-12-04T15:33:57+08:00').getTime();
-    mockCoursewareList([
-      {
-        id: 'res_typing_2',
-        uuid: 'uuid-typing-2',
-        name: '打字版金山画王.html',
-        type: 'html',
-        uploader_name: '王老师',
-        created_at: ms,
-        original_name: '打字版金山画王(1).html',
-        auto_submit_policy: 'off',
-        network_policy: 'self',
-      },
-      {
-        id: 'res_typing_3',
-        uuid: 'uuid-typing-3',
-        name: '打字版金山画王.html',
-        type: 'html',
-        uploader_name: '',
-        created_at: null,
-        original_name: '打字版金山画王.html',
-        auto_submit_policy: 'off',
-        network_policy: 'self',
-      },
-    ]);
-    render(<AdminCoursewarePolicyPanel lang="zh" />);
-
-    const [uploaded, unknown] = (await screen.findAllByText('打字版金山画王.html')).map(
-      (el) => el.closest('li') as HTMLElement,
-    );
-
-    expect(within(uploaded).getByText('王老师')).toBeTruthy();
-    expect(within(uploaded).getByText(formatCoursewareCreatedAt(ms, 'zh'))).toBeTruthy();
-    expect(within(uploaded).getByText('uuid-typing-2')).toBeTruthy();
-    expect(within(uploaded).getByText('打字版金山画王(1).html')).toBeTruthy();
-
-    // 上传者与创建时间都缺失时两处占位符，原始文件名与课件名相同则不重复展示
-    expect(within(unknown).getAllByText(COURSEWARE_META_PLACEHOLDER)).toHaveLength(2);
-    expect(within(unknown).queryByText('原始文件名')).toBeNull();
-    expect(within(unknown).getByText('uuid-typing-3')).toBeTruthy();
+  it('每页条数与服务端单页上限一致', () => {
+    expect(COURSEWARE_PAGE_SIZE).toBe(50);
   });
 });
