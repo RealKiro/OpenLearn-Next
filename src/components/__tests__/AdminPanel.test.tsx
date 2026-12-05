@@ -408,6 +408,16 @@ describe('AdminPanel (管理后台页面样式规范化与标签切换)', () => 
     }
   });
 
+  it('action 模块（主题管理）未打开弹窗时与未激活页签同样式，不常驻主色高亮', () => {
+    render(<AdminPanel {...defaultProps} />);
+    const action = screen.getByRole('button', { name: '主题管理' });
+    const inactiveTab = screen.getByRole('button', { name: '站点设置' });
+
+    expect(inactiveTab.className).toContain('text-gray-500');
+    expect(action.className).not.toContain('text-primary-theme');
+    expect(action.className).toContain('text-gray-500');
+  });
+
   it('插件 nav.item（group: admin）贡献的管理模块出现在页内目录', () => {
     usePluginHostStore.setState({
       extensionPoints: new Map([

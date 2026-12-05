@@ -32,6 +32,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
   「课件策略」管理页不再一次性拉全部行：以 `limit=50` 分页，搜索输入 300ms 去抖并回到第一页，展示「共 N 条 / 当前第 A-B 条 / 第 X/Y 页」与上一页、下一页；翻页或筛选不会覆盖其他页上未保存的逐行策略草稿。**无参数调用仍返回裸数组**（最多 500 条），AI 工具、课件选择器与已有插件不受影响；旧服务端忽略分页参数时回退为「已加载 N 条（服务端未返回分页信息）」并保留可能不完整的提示。
 
+### Fixes
+
+- **管理后台「主题管理」入口常驻高亮（Issue IL0P8O）**：`AdminPanel` 顶部模块条中 `kind: 'action'` 的入口（当前为「主题管理」）此前固定带 `text-primary-theme` 与 `hover:bg-primary-theme/10`，即使主题中心未打开、鼠标停在别的页签上也保持主色，看起来像一直处于激活态。现改为与未激活页签一致的 `text-gray-500 hover:text-gray-800`，只在悬停时变深，不再常驻主色。`AdminPanel.test.tsx` 增加回归断言，锁定 action 入口不使用主色高亮类。
+
 ## [0.8.1] - 2026-12-04
 
 ### Features

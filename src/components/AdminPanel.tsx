@@ -745,7 +745,7 @@ export function AdminPanel({
                     key={module.id}
                     type="button"
                     onClick={() => setIsThemeCenterOpen(true)}
-                    className="px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer text-primary-theme hover:bg-primary-theme/10"
+                    className="px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer text-gray-500 hover:text-gray-800"
                   >
                     <ActionIcon size={14} />
                     <span>{module.label[lang]}</span>
