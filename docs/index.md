@@ -63,6 +63,7 @@ architecture/file-storage-extension-design
 plugin/plugin-architecture
 plugin/plugin-lifecycle
 plugin/plugin-manifest-spec
+plugin/plugin-platform-compatibility
 plugin/plugin-registry
 plugin/community-plugin-registry
 plugin/extension-registry
