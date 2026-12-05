@@ -54,19 +54,32 @@ interface MockUsage {
   cleanable: boolean;
   lessonRefs?: Array<{ lessonId: string; lessonTitle: string | null; classNames: string[] }>;
 }
-type MockRow = (typeof rows)[number] & { usage?: MockUsage };
+interface MockDuplicate {
+  groupKey: string;
+  basis: 'hash' | 'name_size';
+  hashConflict: boolean;
+}
+type MockRow = (typeof rows)[number] & { usage?: MockUsage; duplicate?: MockDuplicate };
 
-function mockCoursewareServer(allRows: MockRow[] = rows) {
+function mockCoursewareServer(
+  allRows: MockRow[] = rows,
+  duplicates: { totalGroups: number; totalRows: number } = { totalGroups: 0, totalRows: 0 },
+) {
   const sorted = [...allRows].sort((a, b) => b.created_at - a.created_at);
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/courseware/duplicates' && !init?.method) {
+      return { ok: true, json: async () => duplicates };
+    }
     if (isListCall(url, init)) {
       const params = new URL(url, 'http://localhost').searchParams;
       const keyword = (params.get('query') ?? '').toLowerCase();
       const policy = params.get('policyFilter') ?? 'all';
+      const duplicatesOnly = params.get('duplicatesOnly') === 'true';
       const limit = Number(params.get('limit') ?? 500);
       const offset = Number(params.get('offset') ?? 0);
       const matched = sorted.filter((row) => {
         if (keyword && ![row.name, row.id, row.uuid].join('\n').toLowerCase().includes(keyword)) return false;
+        if (duplicatesOnly) return Boolean(row.duplicate);
         if (policy === 'autoSubmitOn') return row.auto_submit_policy === 'on';
         if (policy === 'networkHttps') return row.network_policy === 'https';
         if (policy === 'nonDefault') return row.auto_submit_policy === 'on' || row.network_policy === 'https';
@@ -325,6 +338,40 @@ describe('AdminCoursewarePolicyPanel（服务端分页）', () => {
     const cleanRow = screen.getAllByText('打字版金山画王.html')[0].closest('li') as HTMLElement;
     expect(within(cleanRow).getByText('无引用与作答，可清理')).toBeTruthy();
     expect(within(cleanRow).getByRole('button', { name: /删除课件/ })).toBeTruthy();
+  });
+
+  it('疑似重复汇总条展示组数，点击后只请求重复行并标注依据', async () => {
+    const duplicateRows: MockRow[] = [
+      { ...rows[0], duplicate: { groupKey: 'hash:h1', basis: 'hash', hashConflict: false } },
+      { ...rows[1], duplicate: { groupKey: 'hash:h1', basis: 'hash', hashConflict: false } },
+      { ...rows[2] },
+    ];
+    const fetchMock = mockCoursewareServer(duplicateRows, { totalGroups: 1, totalRows: 2 });
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+    await findByText('数学闯关.html');
+
+    expect(await findByText('疑似重复 1 组 / 2 个课件（只做建议，不自动合并）')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '仅看疑似重复' }));
+    await waitFor(() => expect(lastListUrl(fetchMock)).toContain('duplicatesOnly=true'));
+    expect(await findByText('清理前请确认引用，本页不提供合并')).toBeTruthy();
+    expect(screen.queryByText('res_typing_3')).toBeNull();
+
+    const usedRow = screen.getByText('数学闯关.html').closest('li') as HTMLElement;
+    expect(within(usedRow).getByTestId('courseware-duplicate-res_math_1').textContent).toContain('依据内容哈希');
+  });
+
+  it('兜底分组标注文件名+大小，哈希冲突时提示证据较弱', async () => {
+    const duplicateRows: MockRow[] = [
+      { ...rows[0], duplicate: { groupKey: 'name_size:x', basis: 'name_size', hashConflict: true } },
+      { ...rows[1], duplicate: { groupKey: 'name_size:x', basis: 'name_size', hashConflict: true } },
+    ];
+    mockCoursewareServer(duplicateRows, { totalGroups: 1, totalRows: 2 });
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+
+    const badge = await screen.findByTestId('courseware-duplicate-res_math_1');
+    expect(badge.textContent).toContain('依据文件名+大小');
+    expect(badge.textContent).toContain('哈希不一致，证据较弱');
   });
 
   it('可清理课件确认后调用 DELETE；取消则不发请求', async () => {

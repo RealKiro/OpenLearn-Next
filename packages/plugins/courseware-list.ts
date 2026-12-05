@@ -9,6 +9,11 @@ import path from 'node:path';
 import { resolveProtocolForStorageDir } from '../courseware-adapters/node.js';
 import { resolveDataDir } from '../core/db/backup-paths.js';
 import { collectCoursewareUsage, resolveCoursewareUsage, type CoursewareUsage } from './courseware-usage.js';
+import {
+  buildCoursewareDuplicateIndex,
+  collectCoursewareDuplicateGroups,
+  type CoursewareDuplicateInfo,
+} from './courseware-duplicates.js';
 
 export const COURSEWARE_LIST_LIMIT = 500;
 
@@ -30,6 +35,8 @@ export interface CoursewareListRow {
   network_policy?: string;
   /** 仅 `includeUsage=true` 时返回：课节引用、历史班级、作答统计与可清理标记。 */
   usage?: CoursewareUsage;
+  /** 仅 `duplicatesOnly=true` 时返回：该行所在疑似重复组与判定依据。 */
+  duplicate?: CoursewareDuplicateInfo;
   [key: string]: unknown;
 }
 
@@ -37,6 +44,8 @@ export interface CoursewareListPayload {
   includeTotal?: boolean;
   /** 管理页治理视图：为每行附加 usage（一次性扫描，仅在显式请求时做）。 */
   includeUsage?: boolean;
+  /** P3-b：只返回落在疑似重复分组里的行，并为每行附加 duplicate 元数据。 */
+  duplicatesOnly?: boolean;
   /** 按 name / id / uuid 模糊匹配（大小写不敏感，最多 100 字符）。 */
   query?: string;
   policyFilter?: CoursewarePolicyFilter;
@@ -83,13 +92,25 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
+/** 迁移 092 之前建的库 / 测试夹具没有 content_sha256，按需拼接列。 */
+function contentHashColumnFragment(db: CoursewareListDb): string {
+  try {
+    const columns = db.prepare('PRAGMA table_info(courseware)').all() as Array<{ name?: string }>;
+    return columns.some((column) => column?.name === 'content_sha256') ? ', content_sha256' : '';
+  } catch {
+    return '';
+  }
+}
+
 export function normalizeCoursewareListQuery(payload?: unknown): NormalizedCoursewareListQuery {
   const input = (payload && typeof payload === 'object' ? payload : {}) as CoursewareListPayload;
   const advanced =
     input.query !== undefined ||
     input.policyFilter !== undefined ||
     input.limit !== undefined ||
-    input.offset !== undefined;
+    input.offset !== undefined ||
+    // 只有 true 才需要分页信封；显式 false 与不传等价，不能因此改变裸数组契约。
+    input.duplicatesOnly === true;
 
   const query = typeof input.query === 'string' ? input.query.trim().slice(0, MAX_QUERY_LENGTH) : '';
   const filter = input.policyFilter;
@@ -122,21 +143,45 @@ export function normalizeCoursewareListQuery(payload?: unknown): NormalizedCours
 export function listCoursewareRows(db: CoursewareListDb, payload?: unknown): CoursewareListRow[] | CoursewareListPage {
   const normalized = normalizeCoursewareListQuery(payload);
   const includeMeta = wantsCoursewareListMeta(payload) || normalized.advanced;
+  const duplicatesOnly = Boolean(
+    payload && typeof payload === 'object' && (payload as CoursewareListPayload).duplicatesOnly === true,
+  );
+
+  // P3-b：疑似重复是聚合结果，先算分组再把 uuid 收敛进 WHERE；没有重复时直接返回空页。
+  let whereSql = normalized.whereSql;
+  let whereParams = normalized.whereParams;
+  let duplicateIndex: Map<string, CoursewareDuplicateInfo> | null = null;
+  if (duplicatesOnly) {
+    duplicateIndex = buildCoursewareDuplicateIndex(collectCoursewareDuplicateGroups(db));
+    const duplicateUuids = [...duplicateIndex.keys()];
+    if (duplicateUuids.length === 0) {
+      const empty = {
+        data: [] as CoursewareListRow[],
+        total: 0,
+        limit: normalized.limit,
+        offset: normalized.offset,
+        hasMore: false,
+      };
+      return includeMeta ? empty : empty.data;
+    }
+    whereSql = `${whereSql}${whereSql ? ' AND' : ' WHERE'} uuid IN (${duplicateUuids.map(() => '?').join(',')})`;
+    whereParams = [...whereParams, ...duplicateUuids];
+  }
 
   const rows = db
     .prepare(
       `SELECT id, uuid, name, type, entry, created_at, auto_submit_policy, network_policy,
-              original_name, size_bytes, mime, uploader_id, uploader_name
-       FROM courseware${normalized.whereSql}
+              original_name, size_bytes, mime, uploader_id, uploader_name${contentHashColumnFragment(db)}
+       FROM courseware${whereSql}
        ORDER BY created_at DESC, id DESC
        LIMIT ? OFFSET ?`,
     )
-    .all(...normalized.whereParams, normalized.limit, normalized.offset) as CoursewareListRow[];
+    .all(...whereParams, normalized.limit, normalized.offset) as CoursewareListRow[];
 
   const dataDir = resolveDataDir();
-  const includeUsage = Boolean(
-    payload && typeof payload === 'object' && (payload as CoursewareListPayload).includeUsage === true,
-  );
+  const includeUsage =
+    duplicatesOnly ||
+    Boolean(payload && typeof payload === 'object' && (payload as CoursewareListPayload).includeUsage === true);
   // 引用与作答是全量扫描：只在管理页显式请求时做，且一次扫描供整页复用。
   const usageByUuid = includeUsage ? collectCoursewareUsage(db) : null;
   const data = rows.map((row) => {
@@ -150,14 +195,14 @@ export function listCoursewareRows(db: CoursewareListDb, payload?: unknown): Cou
       ...row,
       protocol,
       ...(usageByUuid ? { usage: resolveCoursewareUsage(usageByUuid, row.uuid) } : {}),
+      ...(duplicateIndex?.has(row.uuid) ? { duplicate: duplicateIndex.get(row.uuid) } : {}),
     };
   });
 
   if (!includeMeta) return data;
 
-  const countRow = db
-    .prepare(`SELECT COUNT(*) AS total FROM courseware${normalized.whereSql}`)
-    .get(...normalized.whereParams) as { total?: number } | undefined;
+  const countRow = db.prepare(`SELECT COUNT(*) AS total FROM courseware${whereSql}`).get(...whereParams) as
+    { total?: number } | undefined;
   const total = Number(countRow?.total ?? 0);
   return {
     data,

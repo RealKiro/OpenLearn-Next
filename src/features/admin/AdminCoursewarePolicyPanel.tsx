@@ -35,6 +35,12 @@ interface CoursewareUsage {
   lessonRefs?: Array<{ lessonId: string; lessonTitle: string | null; classNames: string[] }>;
 }
 
+interface CoursewareDuplicateInfo {
+  groupKey: string;
+  basis: 'hash' | 'name_size';
+  hashConflict: boolean;
+}
+
 interface CoursewareRow {
   id: string;
   uuid: string;
@@ -46,6 +52,7 @@ interface CoursewareRow {
   auto_submit_policy?: string;
   network_policy?: string;
   usage?: CoursewareUsage;
+  duplicate?: CoursewareDuplicateInfo;
 }
 
 interface PolicyDraft {
@@ -60,7 +67,7 @@ interface CoursewareListMeta {
   hasMore: boolean;
 }
 
-export type CoursewarePolicyFilter = 'all' | 'autoSubmitOn' | 'networkHttps' | 'nonDefault';
+export type CoursewarePolicyFilter = 'all' | 'autoSubmitOn' | 'networkHttps' | 'nonDefault' | 'duplicatesOnly';
 
 /** 管理页单页条数：搜索、策略筛选与分页全部下沉到服务端，前端不再一次性渲染全部行。 */
 export const COURSEWARE_PAGE_SIZE = 50;
@@ -117,6 +124,8 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [policyFilter, setPolicyFilter] = useState<CoursewarePolicyFilter>('all');
   const [offset, setOffset] = useState(0);
+  // P3-b：疑似重复汇总（只做建议，不自动合并）
+  const [duplicateSummary, setDuplicateSummary] = useState<{ totalGroups: number; totalRows: number } | null>(null);
   const [resultAnnouncement, setResultAnnouncement] = useState('');
   const searchId = useId();
   const filterId = useId();
@@ -151,6 +160,21 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
     setOffset(0);
   };
 
+  /** 疑似重复汇总只在首屏/回到第一页时拉取，翻页不重复全表扫描。 */
+  const loadDuplicateSummary = useCallback(async () => {
+    try {
+      const res = await fetch('/api/courseware/duplicates');
+      if (!res.ok) return;
+      const body = (await res.json()) as { totalGroups?: number; totalRows?: number };
+      setDuplicateSummary({
+        totalGroups: Number(body.totalGroups ?? 0),
+        totalRows: Number(body.totalRows ?? 0),
+      });
+    } catch {
+      // 汇总失败不影响主列表
+    }
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -162,7 +186,10 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
       });
       const keyword = debouncedQuery.trim();
       if (keyword) params.set('query', keyword);
-      if (policyFilter !== 'all') params.set('policyFilter', policyFilter);
+      // P3-b：疑似重复是独立维度，与策略筛选互斥（由同一个下拉表达）。
+      if (policyFilter === 'duplicatesOnly') params.set('duplicatesOnly', 'true');
+      else if (policyFilter !== 'all') params.set('policyFilter', policyFilter);
+      if (offset === 0) void loadDuplicateSummary();
       const res = await fetch(`/api/courseware?${params.toString()}`);
       const body = res.ok ? await res.json() : null;
       if (!res.ok) throw new Error(zh ? '课件列表加载失败' : 'Failed to load courseware');
@@ -196,7 +223,7 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
     } finally {
       setLoading(false);
     }
-  }, [debouncedQuery, policyFilter, offset, zh]);
+  }, [debouncedQuery, policyFilter, offset, zh, loadDuplicateSummary]);
 
   useEffect(() => {
     void load();
@@ -369,9 +396,38 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
                   <option value="autoSubmitOn">{zh ? '仅看自动提交开启' : 'Auto-submit on'}</option>
                   <option value="networkHttps">{zh ? '仅看允许 https 外网' : 'External https allowed'}</option>
                   <option value="nonDefault">{zh ? '仅看非默认策略' : 'Non-default policy'}</option>
+                  <option value="duplicatesOnly">{zh ? '仅看疑似重复' : 'Possible duplicates'}</option>
                 </select>
               </label>
             </div>
+
+            {duplicateSummary && duplicateSummary.totalGroups > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                <span>
+                  {zh
+                    ? `疑似重复 ${duplicateSummary.totalGroups} 组 / ${duplicateSummary.totalRows} 个课件（只做建议，不自动合并）`
+                    : `${duplicateSummary.totalGroups} possible duplicate group(s) / ${duplicateSummary.totalRows} items (suggestions only, never auto-merged)`}
+                </span>
+                {policyFilter !== 'duplicatesOnly' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPolicyFilter('duplicatesOnly');
+                      setOffset(0);
+                    }}
+                    className="font-semibold text-amber-900 underline cursor-pointer"
+                  >
+                    {zh ? '仅看疑似重复' : 'Show duplicates'}
+                  </button>
+                ) : (
+                  <span>
+                    {zh
+                      ? '清理前请确认引用，本页不提供合并'
+                      : 'Check references before cleanup; merging is not offered here'}
+                  </span>
+                )}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p id={resultCountId} className="text-xs text-gray-500" aria-live="off">
@@ -566,6 +622,23 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
                       {zh
                         ? '该课件的 CSP 会放行 https 外网请求，学生作答数据可能离开本平台。'
                         : 'This courseware CSP allows external https requests; student data may leave the platform.'}
+                    </p>
+                  )}
+
+                  {row.duplicate && (
+                    <p data-testid={`courseware-duplicate-${row.id}`} className="text-xs text-amber-700">
+                      {row.duplicate.basis === 'hash'
+                        ? zh
+                          ? '疑似重复 · 依据内容哈希'
+                          : 'Possible duplicate · same content hash'
+                        : zh
+                          ? '疑似重复 · 依据文件名+大小'
+                          : 'Possible duplicate · same file name and size'}
+                      {row.duplicate.hashConflict
+                        ? zh
+                          ? '（哈希不一致，证据较弱）'
+                          : ' (hash mismatch, weaker evidence)'
+                        : ''}
                     </p>
                   )}
 

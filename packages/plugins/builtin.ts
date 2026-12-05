@@ -52,6 +52,7 @@ import { actorUserId, insertCoursewareRow, resolveUploaderName } from '../core/d
 import { hashCoursewareDirectory, hashCoursewareFile, hashCoursewareZipEntries } from '../core/db/courseware-hash.js';
 import { COURSEWARE_LIST_LIMIT, listCoursewareRows } from './courseware-list.js';
 import { collectCoursewareUsage, resolveCoursewareUsage } from './courseware-usage.js';
+import { collectCoursewareDuplicateGroups } from './courseware-duplicates.js';
 
 /** 平台原生课件运行时脚本注册表的引用（供 deactivate 声明式回收） */
 let nativeRuntimeScriptRegistry: any = null;
@@ -2584,6 +2585,22 @@ export const BuiltinPlugin = {
     await commandBus.registerHandler(listCoursewareCmdType, {
       async execute(command) {
         return listCoursewareRows(db, command.payload);
+      },
+    });
+
+    // --- COURSEWARE DUPLICATE GROUPS (P3-b, 只读建议) ---
+    const listCoursewareDuplicatesCmdType = 'courseware.list_duplicates';
+    await actionRegistry.register({
+      id: 'core-courseware-list-duplicates',
+      commandType: listCoursewareDuplicatesCmdType,
+      description: '列出疑似重复课件分组（优先内容哈希，其次文件名+大小；只做建议，不自动合并）',
+      capabilityRequired: 'lesson:read',
+      inputSchema: { type: 'OBJECT', properties: {} },
+    });
+
+    await commandBus.registerHandler(listCoursewareDuplicatesCmdType, {
+      async execute() {
+        return collectCoursewareDuplicateGroups(db);
       },
     });
 

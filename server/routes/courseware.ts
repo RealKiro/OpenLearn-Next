@@ -122,6 +122,8 @@ export function registerCoursewareRoutes(ctx: ServerContext) {
         includeTotal: req.query.include === 'total' || req.query.include === 'usage',
         includeUsage: req.query.include === 'usage',
       };
+      // 只有显式 true 才进入疑似重复视图；传 false 等价于不传，避免破坏裸数组契约。
+      if (req.query.duplicatesOnly === 'true') payload.duplicatesOnly = true;
       if (typeof req.query.query === 'string') payload.query = req.query.query;
       if (typeof req.query.policyFilter === 'string') payload.policyFilter = req.query.policyFilter;
       // 命令 schema 里 limit/offset 是 NUMBER：query string 必须显式转数字，否则被 PayloadValidationError 拒成 400。
@@ -133,6 +135,19 @@ export function registerCoursewareRoutes(ctx: ServerContext) {
       const result = await kernelContainer.commandBus.execute(cmd);
       res.json(result);
     } catch (e: any) {
+      sendSafeError(res, e);
+    }
+  });
+
+  // P3-b：疑似重复分组（只读建议，不自动合并）。必须在 `/api/courseware/:id` 之前注册。
+  app.get('/api/courseware/duplicates', requireScopedAuth('authenticated'), async (req, res) => {
+    try {
+      const actorId = getActorId(req) || 'system';
+      const cmd = kernelContainer.commandBus.createCommand('courseware.list_duplicates', {}, actorId, {
+        silent: true,
+      });
+      res.json(await kernelContainer.commandBus.execute(cmd));
+    } catch (e: unknown) {
       sendSafeError(res, e);
     }
   });

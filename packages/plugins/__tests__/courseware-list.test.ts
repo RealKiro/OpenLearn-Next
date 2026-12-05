@@ -21,7 +21,8 @@ describe('listCoursewareRows', () => {
         size_bytes INTEGER,
         mime TEXT,
         uploader_id TEXT,
-        uploader_name TEXT
+        uploader_name TEXT,
+        content_sha256 TEXT
       );
     `);
   });
@@ -48,11 +49,12 @@ describe('listCoursewareRows', () => {
     createdAt: number;
     autoSubmit?: 'on' | 'off';
     network?: 'self' | 'https';
+    hash?: string | null;
   }) {
     db.prepare(
-      `INSERT INTO courseware (id, uuid, name, type, entry, created_at, auto_submit_policy, network_policy)
-       VALUES (?, ?, ?, 'html', 'index.html', ?, ?, ?)`,
-    ).run(row.id, row.uuid, row.name, row.createdAt, row.autoSubmit ?? 'off', row.network ?? 'self');
+      `INSERT INTO courseware (id, uuid, name, type, entry, created_at, auto_submit_policy, network_policy, content_sha256)
+       VALUES (?, ?, ?, 'html', 'index.html', ?, ?, ?, ?)`,
+    ).run(row.id, row.uuid, row.name, row.createdAt, row.autoSubmit ?? 'off', row.network ?? 'self', row.hash ?? null);
   }
 
   it.each([499, 500, 501])('total=%s 时默认仍返回裸数组且最多 500 条', (total) => {
@@ -171,6 +173,40 @@ describe('listCoursewareRows', () => {
     const result = listCoursewareRows(db, { limit: 2 });
     expect(Array.isArray(result)).toBe(false);
     expect(result).toMatchObject({ total: 3, limit: 2, offset: 0, hasMore: true });
+  });
+
+  it('duplicatesOnly 只返回疑似重复行，并附带 duplicate 依据与 usage', () => {
+    insertRow({ id: 'res_a', uuid: 'uuid-a', name: 'A.html', createdAt: 1, hash: 'hash-1' });
+    insertRow({ id: 'res_b', uuid: 'uuid-b', name: 'B.html', createdAt: 2, hash: 'hash-1' });
+    insertRow({ id: 'res_c', uuid: 'uuid-c', name: 'C.html', createdAt: 3 });
+
+    const result = listCoursewareRows(db, { duplicatesOnly: true }) as {
+      data: Array<{
+        id: string;
+        duplicate?: { groupKey: string; basis: string; hashConflict: boolean };
+        usage?: { cleanable: boolean };
+      }>;
+      total: number;
+    };
+    expect(result.total).toBe(2);
+    expect(result.data.map((row) => row.id).sort()).toEqual(['res_a', 'res_b']);
+    for (const row of result.data) {
+      expect(row.duplicate).toMatchObject({ groupKey: 'hash:hash-1', basis: 'hash', hashConflict: false });
+      expect(row.usage?.cleanable).toBe(true);
+    }
+  });
+
+  it('duplicatesOnly 没有疑似重复时返回空页，而不是退回全量列表', () => {
+    insertRow({ id: 'res_a', uuid: 'uuid-a', name: 'A.html', createdAt: 1 });
+    insertRow({ id: 'res_b', uuid: 'uuid-b', name: 'B.html', createdAt: 2, hash: 'hash-1' });
+
+    const result = listCoursewareRows(db, { duplicatesOnly: true, limit: 50 }) as {
+      data: unknown[];
+      total: number;
+      hasMore: boolean;
+    };
+    expect(result).toMatchObject({ total: 0, hasMore: false });
+    expect(result.data).toEqual([]);
   });
 
   it('非法 policyFilter 抛出 400', () => {

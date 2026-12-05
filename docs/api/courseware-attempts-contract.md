@@ -32,6 +32,7 @@
 | POST   | `/api/courseware/upload`                       | 教师/管理员            | 上传课件（base64）→ 落 VFS                |
 | POST   | `/api/courseware/confirm`                      | 教师/管理员            | 上传后登记 `courseware` 行                |
 | GET    | `/api/courseware`                              | 任意登录               | 课件列表（**无 `/list` 后缀**）           |
+| GET    | `/api/courseware/duplicates`                   | 任意登录               | 疑似重复课件汇总（只做建议，不合并）      |
 | DELETE | `/api/courseware/:id`                          | 教师/管理员            | 删除课件（**不是 POST**）                 |
 | POST   | `/api/courseware/attempts/:attemptId/log`      | 学生/教师              | 学生答题过程事件流                        |
 | POST   | `/api/courseware/attempts/:attemptId/submit`   | 学生/教师              | 学生最终提交分数                          |
@@ -49,7 +50,7 @@
 
 > **路由顺序陷阱**：`/api/courseware/attempts/:attemptId/promote` 等 `:attemptId` 形态的路由与 `/api/courseware/attempts/mark-absent`、`/api/courseware/attempts/auto-record` 这类**字面量**路径共存时，Express 按注册顺序匹配。新增 `/api/courseware/attempts/<字面量>` 端点时必须注册在 `attempts/:attemptId/*` 之前，否则会被当作 attemptId 吞掉。
 >
-> `GET /api/courseware/:id` 与 `GET /api/courseware/:id/access-token` 靠注册顺序区分（`access-token` 在前），同理不可调换。
+> `GET /api/courseware/:id` 与 `GET /api/courseware/:id/access-token` 靠注册顺序区分（`access-token` 在前），同理不可调换。`GET /api/courseware/duplicates` 是字面量路径，必须注册在 `GET /api/courseware/:id` 之前，否则会被 `:id` 吞掉。
 
 ---
 
@@ -666,8 +667,30 @@ HTTP 409
   - `attemptCount` / `lastAttemptAt`：真实学生作答次数与最近时间（毫秒）。`learning_surface_attempts` 为权威，`is_preview=0` 且排除 guest/teacher 哨兵；仅未关联 Surface 的 legacy `courseware_attempt` 才计入，避免一次作答重复计算。
   - `cleanable`：`lessonCount === 0 && attemptCount === 0`，仅此时允许物理删除。
   - `lessonRefs`：最多返回全部引用课节的 `{ lessonId, lessonTitle, classIds, classNames }`（前端展示前再截取前 5 条）。
+- `?duplicatesOnly=true`：只返回落在疑似重复分组里的行（IL0AY5 P3-b），并强制附带 `usage`、每行附加 `duplicate`：
+  - `duplicate.groupKey`：组键（`hash:<sha256>` 或 `name_size:<original_name>\u0000<size>`）。
+  - `duplicate.basis`：`hash`（同一内容哈希）或 `name_size`（哈希缺失时的文件名+大小兜底）。
+  - `duplicate.hashConflict`：兜底组内存在 ≥2 个不同非空哈希，说明同名同大小但内容不同，证据较弱。
+  - 没有任何疑似重复时返回空页（`data: []`、`total: 0`、`hasMore: false`），**不会**退回全量列表。
 
-`total` 是**筛选后**总数，`hasMore = offset + data.length < total`。参数归一与 SQL 拼装在 `packages/plugins/courseware-list.ts` 的 `normalizeCoursewareListQuery`，使用统计在 `packages/plugins/courseware-usage.ts`，由 `packages/plugins/builtin.ts` 注册的 `courseware.list` handler 调用。管理页「课件策略」以 `limit=50` 做服务端分页；`page` / `pageSize` 这两个参数名仍不支持。
+`total` 是**筛选后**总数，`hasMore = offset + data.length < total`。参数归一与 SQL 拼装在 `packages/plugins/courseware-list.ts` 的 `normalizeCoursewareListQuery`，使用统计在 `packages/plugins/courseware-usage.ts`，分组口径在 `packages/plugins/courseware-duplicates.ts`，由 `packages/plugins/builtin.ts` 注册的 `courseware.list` handler 调用。管理页「课件策略」以 `limit=50` 做服务端分页；`page` / `pageSize` 这两个参数名仍不支持。
+
+#### `GET /api/courseware/duplicates` — 疑似重复汇总（IL0AY5 P3-b）
+
+**角色**：任意登录（`requireScopedAuth('authenticated')`，命令侧要求 `lesson:read`）。转发 `courseware.list_duplicates` 命令，**只读**：
+
+```json
+{ "totalGroups": 2, "totalRows": 5, "groups": [{ "key": "...", "basis": "hash", "hashConflict": false, "rows": [] }] }
+```
+
+分组口径：
+
+1. `content_sha256` 非空且同哈希的 ≥2 行成一组（`basis='hash'`）；已在哈希组里的行不再进入兜底分组。
+2. 其余行按 `original_name + size_bytes` 兜底，要求 `size_bytes > 0` 且 `original_name` 非空，≥2 行成组（`basis='name_size'`）。
+3. 组内排序：有课节引用或真实作答的行优先，其余按 `created_at` 升序；组之间哈希组优先。
+4. 旧库没有 `content_sha256` 列时整体退化为第 2 条，不报错。
+
+本端点与管理页**只给出建议**：不提供合并、批量删除或解除引用入口。合并需要人工确认引用迁移，属于后续独立设计。
 
 ### 11.4 `DELETE /api/courseware/:id` — 删除课件
 
