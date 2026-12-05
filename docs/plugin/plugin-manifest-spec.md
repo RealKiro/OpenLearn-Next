@@ -107,6 +107,30 @@
 
 > **重要注意**：在 SemVer 规范中，零主版本（如 `"^0.2.9"`）严格等价于 `">=0.2.9 <0.3.0"`，当宿主升级到 `0.3.x` 时会被判定为不兼容而拒载。因此推荐使用 `">=0.2.5"` 进行向前兼容声明。
 
+**判定结果与影响面（Issue IL0HAI）**。判定只有一份实现：
+`packages/core/plugin-host/platform-compat.ts`。结论是四态之一，安装、启用、热重载、
+重启恢复四条路径**共用同一判定**：
+
+| 声明情况                   | 结论            | 安装 / 升级 / 启用 / 热重载 / 重启恢复         |
+| -------------------------- | --------------- | ---------------------------------------------- |
+| 未声明 `engines.openlearn` | `undeclared`    | **放行**（插件中心显示「未声明适配版本」提示） |
+| 声明了且当前平台在区间内   | 兼容            | 放行                                           |
+| 声明了但当前平台不在区间内 | `incompatible`  | **拒绝**，抛 `PlatformIncompatibleError`       |
+| 声明值不是合法 semver 区间 | `invalid-range` | **拒绝**（fail-closed，坏配置不当通配）        |
+
+不兼容时抛出的 `PlatformIncompatibleError` 携带 `code = 'PLUGIN_ENGINE_INCOMPATIBLE'`
+与 HTTP 语义 `status = 400`，前端按错误码分支处理，不必嗅探文案。消息文本为
+`Plugin "<id>" requires OpenLearn <range>, but host is running <ver>.`
+
+> **未声明 ≠ 兼容**。宿主不会因缺少声明而拦截（保证存量第三方包仍可安装），
+> 但插件中心会以中性提示标出「无法校验兼容性」——不要把它当成「已验证通过」。
+
+**前端拿到的结论**：`GET /api/plugins` 的每一项、`GET /api/plugins/:id` 的响应、
+社区市场条目都带 `platformCompat`（`{ declared, range, platformVersion, compatible, reason }`，
+`compatible` 为 `true` / `false` / `null` 三态）。安装向导另可用
+`GET /api/plugins/platform-compat?range=<urlencoded>` 预检，**不要在浏览器里自行
+`semver.satisfies`**。
+
 #### `requires`
 
 声明插件**强依赖**的宿主服务接口与版本范围。如果宿主环境缺少对应服务或服务版本不满足范围，插件激活将直接抛出 `SemverMismatchError` 并终止。

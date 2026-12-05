@@ -14,6 +14,7 @@ import {
   History,
 } from 'lucide-react';
 import { LegacyPluginBadge } from '../../LegacyPluginBadge';
+import { PlatformCompatBadge } from '../PlatformCompatBadge';
 import { usePluginHostStore } from '../../../plugin-host/plugin-host-store';
 import type { PluginType } from '../types';
 import type { Language } from '../../../i18n';
@@ -201,6 +202,8 @@ export function PluginStorePanel({
                       {lang === 'zh' ? '进程内' : 'IN-PROCESS'}
                     </span>
                   )}
+                  {/* Issue IL0HAI：声明的平台版本适配范围（服务端判定后下发）。 */}
+                  <PlatformCompatBadge compat={plugin.platformCompat} lang={lang} variant="badge" />
                 </div>
 
                 {/* 右侧状态与升级标签 */}
@@ -284,6 +287,15 @@ export function PluginStorePanel({
 
               {/* 3. Description */}
               <p className="text-xs text-gray-500 line-clamp-2 leading-relaxed">{manifestInfo.description}</p>
+
+              {/*
+                Issue IL0HAI：超出适配范围时给出**不可关闭**的醒目警告。
+                不做成可 dismiss 的提示 —— 这条信息是「启用后会出问题」的前置条件，
+                关掉就等于把病因藏起来，正是 Issue 要消除的场景。
+              */}
+              {plugin.platformCompat?.compatible === false && (
+                <PlatformCompatBadge compat={plugin.platformCompat} lang={lang} variant="banner" />
+              )}
 
               {/* 4. Contribution points */}
               {(manifestInfo.toolCount > 0 ||

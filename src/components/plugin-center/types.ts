@@ -1,4 +1,5 @@
 import type { Language } from '../../i18n';
+import type { PlatformCompat } from '../../types/platform-compat';
 export type { Language };
 
 export interface PluginType {
@@ -12,6 +13,8 @@ export interface PluginType {
   isolation_mode?: string;
   version?: string;
   has_frontend?: boolean;
+  /** 平台版本适配结论（Issue IL0HAI）—— 服务端判定后下发。 */
+  platformCompat?: PlatformCompat | null;
 }
 
 export interface ParsedManifest {
@@ -21,6 +24,8 @@ export interface ParsedManifest {
   description?: string;
   author?: string;
   capabilitiesProposed?: string[];
+  /** 插件声明的平台版本适配区间（manifest.engines.openlearn）。 */
+  engines?: { openlearn?: string };
 }
 
 export interface ParsedAction {

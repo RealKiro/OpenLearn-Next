@@ -119,6 +119,44 @@ export class SemverMismatchError extends PluginHostError {
   }
 }
 
+/**
+ * PlatformIncompatibleError — 插件声明的平台版本适配范围与当前平台不符（Issue IL0HAI）。
+ *
+ * 与 `SemverMismatchError` 的分工：后者针对**宿主服务 Token** 的版本
+ * （`requires` / `optional`），本错误针对**平台自身版本**（`engines.openlearn`）。
+ *
+ * 为什么要有错误码：`sendSafeError` 只对 4xx 透传 `err.code`，此前安装期抛的是
+ * 裸 `Error`，前端只能靠 message 文本嗅探才知道是「版本不匹配」而不是别的故障。
+ * 现在带上 `code = 'PLUGIN_ENGINE_INCOMPATIBLE'` 与 `status = 400`，
+ * 前端可按错误码分支处理。
+ *
+ * 消息文本保持与旧实现逐字一致（`requires OpenLearn <range>, but host is running <ver>`），
+ * 既有断言、运维习惯与 canary 毒丸矩阵的错误签名都继续成立。
+ */
+export class PlatformIncompatibleError extends PluginHostError {
+  /** 机器可读错误码 —— 前端按此分支，不做字符串嗅探。 */
+  readonly code = 'PLUGIN_ENGINE_INCOMPATIBLE';
+
+  /** HTTP 语义：插件声明与当前平台不匹配，属于请求本身不满足前置条件。 */
+  readonly status = 400;
+
+  constructor(
+    public readonly pluginId: string,
+    public readonly requiredRange: string,
+    public readonly actualVersion: string,
+    public readonly reason: 'incompatible' | 'invalid-range' | 'invalid-platform-version' = 'incompatible',
+  ) {
+    super(
+      reason === 'invalid-range'
+        ? `Plugin "${pluginId}" declares an invalid engines.openlearn range "${requiredRange}".`
+        : reason === 'invalid-platform-version'
+          ? `Plugin "${pluginId}" cannot be checked against platform version "${actualVersion}".`
+          : `Plugin "${pluginId}" requires OpenLearn ${requiredRange}, but host is running ${actualVersion}.`,
+    );
+    this.name = 'PlatformIncompatibleError';
+  }
+}
+
 // ── Phase 7: Hot Reload Errors ───────────────────────────────────────────
 
 /**

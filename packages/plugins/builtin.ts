@@ -28,6 +28,10 @@ import { resolveDataDir } from '../core/db/backup-paths.js';
 import { resolveCourseDeliveryMode } from '../core/plugin-host/course-delivery-mode.js';
 import { resolvePluginCommandType } from '../core/plugin-host/plugin-namespace.js';
 import {
+  evaluateManifestPlatformCompatibility,
+  type PlatformCompatVerdict,
+} from '../core/plugin-host/platform-compat.js';
+import {
   aggregateAttemptScore,
   describeAggregation,
   listScoreConfigs,
@@ -1296,10 +1300,20 @@ export const BuiltinPlugin = {
         const resolvedId = pluginHost.resolvePluginUuid(rawId);
         const row = db
           .prepare(
-            "SELECT id, name, status, created_at, loader_version, execution_mode, json_extract(manifest, '$.id') as manifest_id, json_extract(manifest, '$.version') as version FROM plugins WHERE id = ?",
+            "SELECT id, name, status, created_at, loader_version, execution_mode, manifest, json_extract(manifest, '$.id') as manifest_id, json_extract(manifest, '$.version') as version FROM plugins WHERE id = ?",
           )
           .get(resolvedId) as any;
         if (!row) throw new Error(`Plugin not found: ${rawId}`);
+        // Issue IL0HAI：插件详情附带平台版本适配结论（前端展示 + 超范围警告）。
+        // 清单解析失败时返回 null（无法判定），不把它误报成「不兼容」。
+        const platformCompat: PlatformCompatVerdict | null = (() => {
+          if (!row.manifest) return null;
+          try {
+            return evaluateManifestPlatformCompatibility(JSON.parse(row.manifest));
+          } catch {
+            return null;
+          }
+        })();
         return {
           id: row.id,
           manifestId: row.manifest_id,
@@ -1309,6 +1323,7 @@ export const BuiltinPlugin = {
           executionMode: row.execution_mode,
           loaderVersion: row.loader_version,
           createdAt: row.created_at,
+          platformCompat,
         };
       },
     });
@@ -2466,9 +2481,11 @@ export const BuiltinPlugin = {
       );
       if (collectors.size === 0) return summary;
 
+      // 解析失败与「没有注册表」等价：都当作无法判分，直接返回原摘要。
+      // 不写初始值：catch 分支必然 return，初值永远不会被读取（ESLint no-useless-assignment）。
       let registry: {
         get?: (owner: string, id: string) => { probe?: { graderCommand?: string } } | null;
-      } | null = null;
+      } | null;
       try {
         registry = await ctx.resolve(ICoursewareRuntimeScriptRegistryToken);
       } catch {

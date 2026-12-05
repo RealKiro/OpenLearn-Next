@@ -55,6 +55,16 @@ export interface CommunityPluginEntry {
   tags: string[];
   capabilities: string[];
   minPlatformVersion: string | null;
+  /**
+   * 声明的平台版本适配区间（semver range）。
+   *
+   * 与 manifest 的 `engines.openlearn` **同词汇** —— 插件作者在两处写的是同一个
+   * 概念，不该出现「注册表用 min/max、清单用 range」两套语言。
+   *
+   * 归一化规则：优先取注册表显式声明的区间；没有区间时用 `minPlatformVersion`
+   * 派生出 `>=x.y.z` 下界（兼容旧注册表）；两者都缺失或非法时为 null（= 未声明）。
+   */
+  platformVersionRange: string | null;
   publishedAt: string | null;
   packageSize: number | null;
   downloads: number | null;
@@ -139,6 +149,24 @@ function asBoolean(value: unknown): boolean {
  * 任何缺少合法 id 或不安全 downloadUrl 的记录一律丢弃（返回 null），
  * 因为 downloadUrl 最终会成为服务端出站请求的目标。
  */
+/**
+ * 归一化注册表条目声明的平台版本适配区间（Issue IL0HAI）。
+ *
+ * 非法区间**降级为 null（未声明）**而不是报错：注册表是外部数据源，
+ * 一条脏数据不该让整个市场页 500。未声明的插件由前端显示中性提示，
+ * 真正的拦截发生在安装期（宿主读的是插件包自己的 manifest）。
+ */
+function resolvePlatformVersionRange(declaredRange: string | null, minPlatformVersion: string | null): string | null {
+  if (declaredRange && semver.validRange(declaredRange) !== null) {
+    return semver.validRange(declaredRange) ?? declaredRange;
+  }
+  const min = minPlatformVersion ? semver.valid(minPlatformVersion) : null;
+  if (min) {
+    return `>=${min}`;
+  }
+  return null;
+}
+
 export function normalizeCommunityEntry(raw: unknown): CommunityPluginEntry | null {
   if (!raw || typeof raw !== 'object') return null;
   const record = raw as Record<string, unknown>;
@@ -168,6 +196,16 @@ export function normalizeCommunityEntry(raw: unknown): CommunityPluginEntry | nu
     tags: asStringArray(record.tags, 8, 32),
     capabilities: asStringArray(record.capabilities ?? record.capabilitiesProposed, 24, 64),
     minPlatformVersion: asTrimmedString(record.minPlatformVersion ?? record.min_platform_version, 64),
+    platformVersionRange: resolvePlatformVersionRange(
+      asTrimmedString(
+        record.platformVersionRange ??
+          record.platform_version_range ??
+          record.openlearnVersionRange ??
+          record.openlearn_version_range,
+        128,
+      ),
+      asTrimmedString(record.minPlatformVersion ?? record.min_platform_version, 64),
+    ),
     publishedAt: asTrimmedString(
       record.publishedAt ?? record.published_at ?? record.releasedAt ?? record.released_at,
       64,

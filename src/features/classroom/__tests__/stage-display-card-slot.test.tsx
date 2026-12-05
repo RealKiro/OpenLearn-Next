@@ -5,10 +5,10 @@ import { render } from '@testing-library/react';
 import { StageDisplayPanel } from '../stage-display/StageDisplayPanel';
 import { EMPTY_STAGE_DATA } from '../stage-display/useStageDisplayFeed';
 
-const { slotPropsSeen } = vi.hoisted(() => ({ slotPropsSeen: {} as Record<string, any> }));
+const { slotPropsSeen } = vi.hoisted(() => ({ slotPropsSeen: {} as Record<string, unknown> }));
 
 vi.mock('../../../plugin-host/extension-point-renderer', () => ({
-  ExtensionPointRenderer: ({ slot, slotProps }: { slot: string; slotProps: any }) => {
+  ExtensionPointRenderer: ({ slot, slotProps }: { slot: string; slotProps: unknown }) => {
     slotPropsSeen[slot] = slotProps;
     return <div data-testid={`slot-${slot}`} />;
   },

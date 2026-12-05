@@ -26,7 +26,7 @@ import semver from 'semver';
 import { PluginState } from './types.js';
 import { ICapabilityServiceToken } from '../di/interfaces.js';
 import type { ICapabilityService } from '../di/interfaces.js';
-import { OPENLEARN_VERSION } from '../version.js';
+import { assertPlatformCompatibility } from './platform-compat.js';
 import { createPluginStaticMiddleware } from './base.js';
 import {
   createPluginUpdateSnapshot,
@@ -123,14 +123,10 @@ export abstract class PluginHostInstall extends PluginHostReload {
     // Return value discarded: no buildContext at install time
 
     // 2b. engines.openlearn 平台版本兼容性检查
-    if (manifest.engines?.openlearn) {
-      if (!semver.satisfies(OPENLEARN_VERSION, manifest.engines.openlearn)) {
-        throw new Error(
-          `[PluginHost] Plugin "${manifest.id}" requires OpenLearn ${manifest.engines.openlearn}, ` +
-            `but host is running ${OPENLEARN_VERSION}.`,
-        );
-      }
-    }
+    // Issue IL0HAI：平台版本适配判定收敛到单一真相源（platform-compat.ts）。
+    // 未声明 engines.openlearn 时放行（兼容存量第三方包）；声明但不兼容时抛
+    // PlatformIncompatibleError（带 code=PLUGIN_ENGINE_INCOMPATIBLE）。
+    assertPlatformCompatibility(manifest, manifest.id);
 
     // 2c. V3.0: 注册声明式贡献点（classroomTools → contributes 自动桥接）
     this.warnIfBaseRouteDeclared(manifest);
@@ -304,14 +300,10 @@ export abstract class PluginHostInstall extends PluginHostReload {
     this.ensureUniqueManifestId(manifest.id);
 
     // 2a. engines.openlearn 平台版本兼容性检查
-    if (manifest.engines?.openlearn) {
-      if (!semver.satisfies(OPENLEARN_VERSION, manifest.engines.openlearn)) {
-        throw new Error(
-          `[PluginHost] Plugin "${manifest.id}" requires OpenLearn ${manifest.engines.openlearn}, ` +
-            `but host is running ${OPENLEARN_VERSION}.`,
-        );
-      }
-    }
+    // Issue IL0HAI：平台版本适配判定收敛到单一真相源（platform-compat.ts）。
+    // 未声明 engines.openlearn 时放行（兼容存量第三方包）；声明但不兼容时抛
+    // PlatformIncompatibleError（带 code=PLUGIN_ENGINE_INCOMPATIBLE）。
+    assertPlatformCompatibility(manifest, manifest.id);
 
     // 2b. V3.0: 注册声明式贡献点（classroomTools → contributes 自动桥接）
     this.warnIfBaseRouteDeclared(manifest);
@@ -714,14 +706,10 @@ export abstract class PluginHostInstall extends PluginHostReload {
     }
 
     // engines.openlearn check
-    if (manifest.engines?.openlearn) {
-      if (!semver.satisfies(OPENLEARN_VERSION, manifest.engines.openlearn)) {
-        throw new Error(
-          `[PluginHost] Plugin "${manifest.id}" requires OpenLearn ${manifest.engines.openlearn}, ` +
-            `but host is running ${OPENLEARN_VERSION}.`,
-        );
-      }
-    }
+    // Issue IL0HAI：平台版本适配判定收敛到单一真相源（platform-compat.ts）。
+    // 未声明 engines.openlearn 时放行（兼容存量第三方包）；声明但不兼容时抛
+    // PlatformIncompatibleError（带 code=PLUGIN_ENGINE_INCOMPATIBLE）。
+    assertPlatformCompatibility(manifest, manifest.id);
 
     const pluginDir = this.getPluginDir(pluginId);
     const filePath = this.getPluginFilePath(pluginId);

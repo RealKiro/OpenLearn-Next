@@ -2,6 +2,8 @@ import React, { useMemo, useState, useEffect } from 'react';
 import { Shield, Sparkles, AlertTriangle, ChevronLeft, ChevronRight, X, Loader2, CheckCircle, Zap } from 'lucide-react';
 import JSZip from 'jszip';
 import { classifyNetHostProposals } from '../../packages/core/plugin-host/plugin-grants';
+import { PlatformCompatBadge } from './plugin-center/PlatformCompatBadge';
+import type { PlatformCompat } from '../types/platform-compat';
 
 export type ZipInstallOptions = {
   mode: 'install' | 'update';
@@ -264,11 +266,19 @@ export function PluginInstallWizard({
   const [zipHasSignature, setZipHasSignature] = useState(false);
   const [allowUnsignedByDefault, setAllowUnsignedByDefault] = useState(true);
   const [acknowledgeUnsigned, setAcknowledgeUnsigned] = useState(false);
+  /**
+   * 平台版本适配结论（Issue IL0HAI）。
+   *
+   * `null` = 还没问到 / 问失败 —— 视为「无法判定」，**不阻断安装**
+   * （真正的拦截发生在安装接口，前端不替服务端做决定）。
+   */
+  const [platformCompat, setPlatformCompat] = useState<PlatformCompat | null>(null);
 
   useEffect(() => {
     if (isOpen && file) {
       setStep(0);
       setManifest(null);
+      setPlatformCompat(null);
       setCapabilities([]);
       setContributes(null);
       setHasFrontend(false);
@@ -327,7 +337,11 @@ export function PluginInstallWizard({
       setExecutionMode('process');
 
       // Detect same-id install for upgrade path
-      await Promise.all([detectExistingInstall(parsed), resolveIsolationTrust(parsed.id)]);
+      await Promise.all([
+        detectExistingInstall(parsed),
+        resolveIsolationTrust(parsed.id),
+        resolvePlatformCompat(parsed.engines?.openlearn),
+      ]);
     } catch (err: any) {
       setError(err.message || 'ZIP parse error');
     } finally {
@@ -373,6 +387,39 @@ export function PluginInstallWizard({
       setIsolationTrust(data?.success === true && data?.trusted === true ? 'trusted' : 'untrusted');
     } catch {
       /* 保留 unknown → 按不可信展示 */
+    }
+  };
+
+  /**
+   * 问服务端：这个包声明的平台版本范围，当前平台满足吗（Issue IL0HAI）。
+   *
+   * 判定只在服务端做（`packages/core/plugin-host/platform-compat.ts` 是唯一真相源）：
+   * 前端自行 semver.satisfies 会变成第二份实现，还得把 semver 打进浏览器包。
+   *
+   * 任何失败（403 / 网络错误 / 字段缺失）一律留 `null`（无法判定）——
+   * 不阻断安装，真正的拦截在安装接口（`PLUGIN_ENGINE_INCOMPATIBLE`）。
+   * range 为空时也会问一次，好把「未声明适配版本」这件事显式展示出来，
+   * 而不是让它静默看起来「没问题」。
+   */
+  const resolvePlatformCompat = async (range: unknown) => {
+    setPlatformCompat(null);
+    const declared = typeof range === 'string' && range.trim().length > 0 ? range.trim() : '';
+    try {
+      const qs = declared ? `?range=${encodeURIComponent(declared)}` : '';
+      const res = await fetch(`/api/plugins/platform-compat${qs}`);
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (data?.success !== true) return;
+      setPlatformCompat({
+        declared: data.declared === true,
+        range: typeof data.range === 'string' ? data.range : null,
+        platformVersion: typeof data.platformVersion === 'string' ? data.platformVersion : '',
+        compatible: data.compatible === true ? true : data.compatible === false ? false : null,
+        reason: data.reason,
+        message: typeof data.message === 'string' ? data.message : undefined,
+      });
+    } catch {
+      /* 保留 null —— 无法判定不等于不兼容 */
     }
   };
 
@@ -528,6 +575,8 @@ export function PluginInstallWizard({
   const canProceedInstall = (() => {
     if (!file || !manifest) return false;
     if (existingInstall?.isSystem) return false;
+    // Issue IL0HAI：超出声明的适配范围时服务端必然拒绝，不该让用户走完流程才失败。
+    if (platformCompat?.compatible === false) return false;
     if (isDowngrade && !allowDowngrade) return false;
     if (isInUse && !confirmInUse) return false;
     if (needsUnsignedAck && !acknowledgeUnsigned) return false;
@@ -581,6 +630,11 @@ export function PluginInstallWizard({
   const handleExpressInstall = async () => {
     if (!file || processing || installing) return;
     if (needsUnsignedAck && !acknowledgeUnsigned) {
+      return;
+    }
+    // Issue IL0HAI：极速安装同样不能绕过平台版本适配判定。
+    // 服务端必然拒绝不兼容的包，让用户「一路点到底才失败」是纯损失。
+    if (platformCompat?.compatible === false) {
       return;
     }
     setAgreedToTerms(true);
@@ -849,6 +903,9 @@ export function PluginInstallWizard({
                     </div>
                   )}
 
+                  {/* Issue IL0HAI：平台版本适配结论（服务端判定）。 */}
+                  <PlatformCompatBadge compat={platformCompat} lang={lang} variant="banner" />
+
                   {needsUnsignedAck && (
                     <div
                       className="rounded-xl border border-red-200 bg-red-50/70 p-3"
@@ -1116,6 +1173,9 @@ export function PluginInstallWizard({
               {/* Step 5: Sandbox config */}
               {step === 4 && (
                 <div className="flex flex-col gap-4">
+                  {/* Issue IL0HAI：平台版本适配结论（服务端判定）。 */}
+                  <PlatformCompatBadge compat={platformCompat} lang={lang} variant="banner" />
+
                   {needsUnsignedAck && (
                     <div
                       className="rounded-xl border border-red-200 bg-red-50/70 p-3"
@@ -1434,16 +1494,20 @@ export function PluginInstallWizard({
               <button
                 type="button"
                 onClick={handleExpressInstall}
-                disabled={needsUnsignedAck && !acknowledgeUnsigned}
+                disabled={platformCompat?.compatible === false || (needsUnsignedAck && !acknowledgeUnsigned)}
                 className="flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white rounded-lg text-xs font-bold shadow-xs transition-all cursor-pointer disabled:from-gray-300 disabled:to-gray-300 disabled:cursor-not-allowed"
                 title={
-                  needsUnsignedAck && !acknowledgeUnsigned
+                  platformCompat?.compatible === false
                     ? lang === 'zh'
-                      ? '请先确认未签名风险，一键极速安装不能跳过此项'
-                      : 'Confirm the unsigned-package risk first; express install cannot skip it'
-                    : lang === 'zh'
-                      ? '同意全套权限与提示，直接安装完成'
-                      : 'Approve terms and install directly'
+                      ? '当前平台版本不在该插件声明的适配范围内，安装会被宿主拒绝'
+                      : 'The current platform is outside this plugin’s declared range; the host will reject the install'
+                    : needsUnsignedAck && !acknowledgeUnsigned
+                      ? lang === 'zh'
+                        ? '请先确认未签名风险，一键极速安装不能跳过此项'
+                        : 'Confirm the unsigned-package risk first; express install cannot skip it'
+                      : lang === 'zh'
+                        ? '同意全套权限与提示，直接安装完成'
+                        : 'Approve terms and install directly'
                 }
               >
                 <Zap size={13} className="fill-amber-200" />

@@ -732,7 +732,8 @@ export function collectScoreSamplesWithSource(
     }
   }
 
-  let rawSamples: ScoreSample[] = [];
+  // 两个分支都会赋值，初值不会被读取 —— 直接声明避免无用赋值。
+  let rawSamples: ScoreSample[];
   try {
     const rows =
       (db

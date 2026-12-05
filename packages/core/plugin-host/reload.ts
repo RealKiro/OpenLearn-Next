@@ -9,8 +9,8 @@ import { v7 as uuidv7 } from 'uuid';
 import fs from 'fs';
 import JSZip from 'jszip';
 import path from 'path';
-import semver from 'semver';
 import { OPENLEARN_VERSION } from '../version.js';
+import { assertPlatformCompatibility, evaluateManifestPlatformCompatibility } from './platform-compat.js';
 import type { PluginModule } from '../esm-loader/esm-loader.js';
 import type { Manifest } from '../esm-loader/manifest-schema.js';
 import { ResourceTracker } from './resource-tracker.js';
@@ -37,27 +37,6 @@ import { IEventBusServiceToken } from '../di/interfaces.js';
 import type { IEventBusService } from '../di/interfaces.js';
 import { DEACTIVATION_TIMEOUT_MS, PluginInstance } from './base.js';
 import type { PluginHost } from './index.js';
-
-/**
- * 与安装路径同一判定。非法 range 让 `semver.satisfies` 返回 false 或抛错，
- * 两种都当成不兼容，避免一条坏记录中断整次恢复。
- */
-function hostSatisfiesOpenlearnEngine(range: string): boolean {
-  try {
-    return semver.satisfies(OPENLEARN_VERSION, range);
-  } catch {
-    return false;
-  }
-}
-
-/** 存储的 manifest 里若没有 engines.openlearn，返回 undefined（恢复时仍允许激活）。 */
-function storedOpenlearnRange(manifest: Manifest | undefined): string | undefined {
-  const engines = manifest?.engines as { openlearn?: unknown } | undefined;
-  if (!engines || !Object.prototype.hasOwnProperty.call(engines, 'openlearn')) return undefined;
-  const range = engines.openlearn;
-  if (range == null) return undefined;
-  return typeof range === 'string' ? range : String(range);
-}
 
 export abstract class PluginHostReload extends PluginHostLifecycle {
   /**
@@ -184,12 +163,15 @@ export abstract class PluginHostReload extends PluginHostLifecycle {
         continue;
       }
 
-      const range = storedOpenlearnRange(manifests.get(p.id));
-      if (range !== undefined && !hostSatisfiesOpenlearnEngine(range)) {
+      // Issue IL0HAI：与安装路径共用同一判定（未声明放行 / 非法 fail-closed）。
+      const verdict = evaluateManifestPlatformCompatibility(manifests.get(p.id), OPENLEARN_VERSION);
+      if (verdict.compatible === false) {
         const label = manifests.get(p.id)?.id ?? p.name ?? p.id;
         console.error(
           `[PluginHost] Skipping restore of "${label}" (${p.id}): ` +
-            `requires OpenLearn ${range}, but host is running ${OPENLEARN_VERSION}. ` +
+            (verdict.reason === 'invalid-range'
+              ? `declares an invalid engines.openlearn range "${verdict.range ?? ''}". `
+              : `requires OpenLearn ${verdict.range}, but host is running ${OPENLEARN_VERSION}. `) +
             `Status set to error; plugin files left on disk.`,
         );
         this.setPluginState(p.id, PluginState.ERROR, { persistDb: true });
@@ -345,6 +327,13 @@ export abstract class PluginHostReload extends PluginHostLifecycle {
 
     // 2b. SemVer 兼容检查
     const skipTokens = this.checkSemVerCompatibility(newManifest, pluginId, 'activate');
+
+    // 2c. 平台版本适配范围复查（Issue IL0HAI）
+    //
+    // 热重载是「装上了但跑不动」的高发路径：平台升级后，热重载会把新代码换上，
+    // 此前完全不查 engines.openlearn —— 于是插件在错误的平台版本上被热更新，
+    // 现象是运行期诡异报错，而病因在几天前的平台升级。
+    assertPlatformCompatibility(newManifest, pluginId);
 
     // 3. 快照旧资源 — 在构建新 Context 之前（防止 disposeAll 误伤新资源）
     const oldDisposables = this.resourceTracker.snapshot(pluginId);

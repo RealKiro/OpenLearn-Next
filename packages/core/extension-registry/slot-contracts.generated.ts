@@ -803,9 +803,9 @@ export const SLOT_PROPS_CONTRACTS: Readonly<Record<string, SlotPropsContract>> =
   'peer_review.showcase.widget': {
     propsType: 'PeerReviewShowcaseWidgetSlotProps',
     fields: [
-      { name: 'workA', type: 'any', optional: true },
-      { name: 'workB', type: 'any', optional: true },
-      { name: 'annotations', type: 'any[]', optional: true },
+      { name: 'workA', type: 'unknown', optional: true },
+      { name: 'workB', type: 'unknown', optional: true },
+      { name: 'annotations', type: 'unknown[]', optional: true },
       { name: 'isAnonymous', type: 'boolean', optional: true },
       { name: 'lang', type: 'string', optional: true },
       { name: 'dispatcher', type: 'IHostActionDispatcher', optional: true },

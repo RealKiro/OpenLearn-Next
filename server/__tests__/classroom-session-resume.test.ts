@@ -210,9 +210,9 @@ describe('课堂会话保存与恢复', () => {
     const res = await fetch(`${baseUrl}/api/classroom/sessions/${lessonId}`, {
       headers: { Cookie: `edu_os_token=${teacherToken}` },
     });
-    const data = await res.json();
-    expect(data.feedReplay.some((f: any) => f.message?.includes('完成第 3 题'))).toBe(true);
-    expect(data.feedReplay.some((f: any) => f.actorId === teacherId)).toBe(true);
+    const data = (await res.json()) as { feedReplay?: Array<{ message?: string; actorId?: string }> };
+    expect(data.feedReplay?.some((f) => f.message?.includes('完成第 3 题'))).toBe(true);
+    expect(data.feedReplay?.some((f) => f.actorId === teacherId)).toBe(true);
   });
 
   it('view-state 校验：非法页码 400；无会话课时 404', async () => {

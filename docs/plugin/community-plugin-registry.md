@@ -64,7 +64,7 @@ PLUGIN_COMMUNITY_REGISTRY_URL="https://example.com/community-plugins.json"
       "license": "MIT",
       "tags": ["作业", "评价"],
       "capabilities": ["student:read"],
-      "minPlatformVersion": "0.3.0",
+      "platformVersionRange": ">=0.8.0",
       "publishedAt": "2026-01-02T03:04:05Z",
       "downloads": 1200,
       "stars": 45,
@@ -79,21 +79,23 @@ PLUGIN_COMMUNITY_REGISTRY_URL="https://example.com/community-plugins.json"
 
 ### 字段说明
 
-| 字段                      | 必填   | 说明                                                                                                                                                                                         |
-| ------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                      | ✅     | 插件逻辑 id，必须与插件 `manifest.json` 的 `id` 完全一致，用于识别「已安装 / 可更新」。允许 `@scope/name` 形式。                                                                             |
-| `downloadUrl`             | ✅     | 插件 ZIP 包地址。**必须为公网 HTTP(S)**，否则整条记录被丢弃。服务端与浏览器均会访问该地址。                                                                                                  |
-| `name`                    | —      | 展示名称，缺失时回落为 `id`。                                                                                                                                                                |
-| `author`                  | —      | 作者，缺失时回落为 `Community`。                                                                                                                                                             |
-| `version`                 | —      | 语义化版本。与本地已安装版本比较以决定是否显示「更新」。非 semver 的值仍会展示，但永不判定为可更新。                                                                                         |
-| `icon`                    | —      | 图片 URL 或 emoji（如 `"📚"`）。                                                                                                                                                             |
-| `homepage` / `repository` | —      | 仅接受公网 HTTP(S) 地址；不安全时置空但保留记录。                                                                                                                                            |
-| `tags`                    | —      | 数组或逗号分隔字符串，最多保留 8 个标签，用于前端筛选。                                                                                                                                      |
-| `capabilities`            | —      | 插件申请的权限，用于在卡片上提示权限数量（悬停查看完整列表）。                                                                                                                               |
-| `downloads` / `stars`     | —      | 非负数字或数字字符串，用于展示与默认排序。                                                                                                                                                   |
-| `integrity` / `signature` | 安装时 | `integrity` 是 ZIP 的 sha256 十六进制或 `sha256-` base64。`signature` 是对结构化元数据载荷（或哈希原文）的 Ed25519 签名（base64）。社区来源强制要求同时存在 `integrity` 与有效 `signature`。 |
-| `publisher`               | —      | 发布者标识或公钥 ID，与签名元数据保持一致。                                                                                                                                                  |
-| `verified` / `featured`   | —      | `featured` 仍由注册表布尔值决定。`verified` 会被服务端忽略，不再把条目标成已认证。                                                                                                           |
+| 字段                      | 必填   | 说明                                                                                                                                                                                                    |
+| ------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                      | ✅     | 插件逻辑 id，必须与插件 `manifest.json` 的 `id` 完全一致，用于识别「已安装 / 可更新」。允许 `@scope/name` 形式。                                                                                        |
+| `downloadUrl`             | ✅     | 插件 ZIP 包地址。**必须为公网 HTTP(S)**，否则整条记录被丢弃。服务端与浏览器均会访问该地址。                                                                                                             |
+| `name`                    | —      | 展示名称，缺失时回落为 `id`。                                                                                                                                                                           |
+| `author`                  | —      | 作者，缺失时回落为 `Community`。                                                                                                                                                                        |
+| `version`                 | —      | 语义化版本。与本地已安装版本比较以决定是否显示「更新」。非 semver 的值仍会展示，但永不判定为可更新。                                                                                                    |
+| `icon`                    | —      | 图片 URL 或 emoji（如 `"📚"`）。                                                                                                                                                                        |
+| `homepage` / `repository` | —      | 仅接受公网 HTTP(S) 地址；不安全时置空但保留记录。                                                                                                                                                       |
+| `tags`                    | —      | 数组或逗号分隔字符串，最多保留 8 个标签，用于前端筛选。                                                                                                                                                 |
+| `capabilities`            | —      | 插件申请的权限，用于在卡片上提示权限数量（悬停查看完整列表）。                                                                                                                                          |
+| `downloads` / `stars`     | —      | 非负数字或数字字符串，用于展示与默认排序。                                                                                                                                                              |
+| `platformVersionRange`    | —      | 插件适配的平台版本区间（semver range，与 `manifest.engines.openlearn` **同词汇**），如 `">=0.8.0 <0.9.0"`。卡片会展示该区间；当前平台不在区间内时给出醒目警告。非法值降级为「未声明」，不会丢整条记录。 |
+| `minPlatformVersion`      | —      | 旧式单一**下界**。未声明 `platformVersionRange` 时据其派生 `>=x.y.z` 区间（兼容旧注册表）；两者都缺或非法时为「未声明」。                                                                               |
+| `integrity` / `signature` | 安装时 | `integrity` 是 ZIP 的 sha256 十六进制或 `sha256-` base64。`signature` 是对结构化元数据载荷（或哈希原文）的 Ed25519 签名（base64）。社区来源强制要求同时存在 `integrity` 与有效 `signature`。            |
+| `publisher`               | —      | 发布者标识或公钥 ID，与签名元数据保持一致。                                                                                                                                                             |
+| `verified` / `featured`   | —      | `featured` 仍由注册表布尔值决定。`verified` 会被服务端忽略，不再把条目标成已认证。                                                                                                                      |
 
 ### 签名载荷与 SDK 签名工具
 
@@ -123,6 +125,7 @@ npx @openlearn/plugin-sdk sign --key publisher-private.pem --publisher "Alice De
 - 缺少 `id`、`id` 含非法字符、缺少 `downloadUrl`、或 `downloadUrl` 未通过出站安全校验 ⇒ **整条记录被丢弃**，并在响应中以 `skipped` 计数返回，前端提示「N 条记录被忽略」。
 - 同名 `id` 重复 ⇒ 保留**首次出现**的记录，避免安装目标歧义。
 - 单条记录字段超长、类型不符 ⇒ 字段级截断或回落，不影响同批复其他记录。
+- `platformVersionRange` 非法 ⇒ 降级为「未声明」（若有合法 `minPlatformVersion` 则改用它派生的 `>=x.y.z`），**不丢弃记录**：注册表是外部数据源，一条脏数据不该让整个市场页失败。
 - 条目上限 500 条；响应体超过 5MB 直接拒绝解析。
 
 ---

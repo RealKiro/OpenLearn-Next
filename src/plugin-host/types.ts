@@ -1590,9 +1590,11 @@ export interface PeerReviewWorkPreviewSlotProps {
 
 /** Props passed to peer_review.showcase.widget extensions */
 export interface PeerReviewShowcaseWidgetSlotProps {
-  workA?: any;
-  workB?: any;
-  annotations?: any[];
+  // 作品形状由宿主的互评数据决定（SpotlightWorkItem），插件侧不应假定字段存在；
+  // 宿主自身（ClassroomModalsHost）也是按 unknown 传入的，这里与之一致。
+  workA?: unknown;
+  workB?: unknown;
+  annotations?: unknown[];
   isAnonymous?: boolean;
   lang?: string;
   dispatcher?: IHostActionDispatcher;

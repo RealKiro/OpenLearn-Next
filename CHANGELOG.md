@@ -12,6 +12,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Features
 
+- **第三方插件标注适配平台版本，超范围时在插件页醒目警告（Issue IL0HAI）**：`manifest.engines.openlearn` 此前只有安装/升级/重启恢复会校验，**启用路径完全不查** —— 平台升级后不兼容的插件仍能被启用，运行时才炸，而重启后又被打成 ERROR，同一份插件在两条路径上结论相反。现在把判定收敛到单一实现 `packages/core/plugin-host/platform-compat.ts`（四态：兼容 / 未声明 / 超范围 / 声明非法），安装、升级、**启用**、热重载、重启恢复五条路径共用同一结论；不兼容时抛带错误码的 `PlatformIncompatibleError`（`PLUGIN_ENGINE_INCOMPATIBLE`，HTTP 400），消息文本保持与原实现一致。
+
+  `GET /api/plugins`、`GET /api/plugins/:id`、`GET /api/plugins/community` 的每一项新增 `platformCompat`（`compatible` 为 `true` / `false` / `null` 三态，`null` 表示**未声明**且**不等于兼容**），并新增只读预检端点 `GET /api/plugins/platform-compat?range=`（仅管理员）。前端不在浏览器里引 semver：已安装卡片与社区卡片新增适配范围徽标、超范围时给出不可关闭的 `role="alert"` 横幅，安装向导在步骤 0/4 展示结论并禁止安装不兼容的包（**一键极速安装同样不能绕过**，此前只校验未签名确认）；未声明时显示中性提示而非静默放行。
+
+  社区注册表新增 `platformVersionRange`（与 manifest 同词汇），缺失时由旧 `minPlatformVersion` 派生 `>=x.y.z`，非法值降级为「未声明」而不丢整条记录。**未声明仍不拦截安装**，以保持存量第三方包可用；本次不加数据库列、不改 `plugins.manifest` 存储形态（判定为读时计算）。
+
 - **课件疑似重复分组建议（Issue IL0AY5 P3-b）**：新增 `packages/plugins/courseware-duplicates.ts`，只读聚合存量「疑似重复」分组：`content_sha256` 非空且同哈希的 ≥2 行成组（`basis='hash'`），其余行按 `original_name + size_bytes` 兜底（要求 `size_bytes > 0` 且 `original_name` 非空，≥2 行成组），已进入哈希组的行不再进入兜底组；兜底组内存在 ≥2 个不同非空哈希时置 `hashConflict=true`（同名同大小但内容不同，证据较弱）。组内排序「有课节引用或真实作答优先，其余按 `created_at` 升序」，组间哈希组优先。新增命令 `courseware.list_duplicates` 与 `GET /api/courseware/duplicates`（`totalGroups` / `totalRows` / `groups`），`courseware.list` 新增 `duplicatesOnly`（只返回重复行并附加 `duplicate` 元数据，无重复时返回空页而非全量）。管理页「课件策略」策略筛选新增「仅看疑似重复」，首屏显示「疑似重复 N 组 / M 个课件（只做建议，不自动合并）」汇总条，行内标注判定依据。**本期完全只读**：不提供合并、批量删除或解除引用入口——合并需要人工确认引用迁移，留作后续独立设计。
 
 - **课件上传内容哈希去重（Issue IL0AY5 P3-a）**：迁移 `092_courseware_content_hash.sql` 为 `courseware` 新增 `content_sha256`（NULL 表示未计算）与普通索引（不加唯一约束——存量已存在重复内容，唯一索引会让迁移失败）。新增 `packages/core/db/courseware-hash.ts` 统一「解包后文件树」哈希口径：条目按相对路径排序，逐条喂入 `路径\0长度\0` + 内容，忽略 `__MACOSX/`、`.DS_Store`、`Thumbs.db` 与空目录，路径保留大小写；单 HTML 视为只含上传文件名的单条目树，因此与「只含同名文件的 ZIP」算出同一哈希。`courseware.upload` 新增 `allowDuplicate`，命中已有课件时**在落盘前**返回 409 `COURSEWARE_DUPLICATE` 与 `duplicate` 元数据（id/uuid/name/type/entry/uploaderName/createdAt）；`CoursewarePicker` 改为内联提示「复用已有课件 / 仍然上传新副本 / 取消」，复用直接回填已有 uuid 且不新建 `courseware` 或 `system_resources` 行。ZIP 走「先算哈希再解包落盘」，避免重复内容留下孤儿目录；AI 派生版本与 `allowDuplicate` 新建的副本同样写入哈希，便于后续疑似重复分组。新增 `pnpm exec tsx scripts/backfill-courseware-hashes.ts [--apply]` 回填存量（默认 dry-run，目录缺失或无可比对条目的行保持 NULL）。

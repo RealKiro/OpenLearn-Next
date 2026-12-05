@@ -84,6 +84,12 @@ import {
   type OrphanDataRecord,
 } from '../../packages/core/plugin-host/orphan-data.js';
 import { listAllowedPluginTablePrefixes } from '../../packages/core/plugin-host/plugin-tables.js';
+import {
+  evaluateManifestPlatformCompatibility,
+  evaluatePlatformCompatibility,
+  type PlatformCompatVerdict,
+} from '../../packages/core/plugin-host/platform-compat.js';
+import { OPENLEARN_VERSION } from '../../packages/core/version.js';
 import { getPluginsDir } from '../utils/paths.js';
 import {
   approveDeclaredPublicRoutes,
@@ -122,6 +128,32 @@ function manifestOutboundHosts(manifest: unknown): string[] {
   const outbound = network?.outbound;
   if (!Array.isArray(outbound)) return [];
   return outbound.filter((h): h is string => typeof h === 'string' && h.trim().length > 0);
+}
+
+/**
+ * 计算插件声明的平台版本适配结论（Issue IL0HAI）。
+ *
+ * 内核 `PluginInfo.manifest` 是**原始 JSON 字符串**，engines 藏在里面。
+ * 这里解析后交给内核的共享判定（单一真相源），前端只按 `reason` 本地化文案，
+ * 绝不在浏览器里再实现一遍 semver 判定。
+ *
+ * 清单解析失败时按「未声明」处理（compatible=null）：读不出清单不等于不兼容，
+ * 更不能因此把插件误判成「不兼容」而拦死管理员。
+ */
+function platformCompatOf(manifest: unknown): PlatformCompatVerdict {
+  try {
+    const parsed = typeof manifest === 'string' ? JSON.parse(manifest) : manifest;
+    return evaluateManifestPlatformCompatibility(parsed);
+  } catch {
+    return {
+      declared: false,
+      range: null,
+      platformVersion: OPENLEARN_VERSION,
+      compatible: null,
+      reason: 'undeclared',
+      message: '插件清单无法解析，无法校验与当前平台的兼容性',
+    };
+  }
 }
 
 function installationSecurityFields(
@@ -164,6 +196,13 @@ function installationSecurityFields(
     networkHostsRejected: networkVerdicts.filter((v) => !v.approvable).map((v) => ({ host: v.raw, reason: v.reason })),
     /** 本次安装/更新实际写入授权表的域名。 */
     networkHostsApproved,
+    /**
+     * 平台版本适配结论（Issue IL0HAI）。
+     *
+     * 安装期已对不兼容的声明做了硬拒绝，所以这里通常是「兼容」或「未声明」；
+     * 带上它是为了让「未声明适配版本」这件事在安装结果里也**可见**，而不是静默。
+     */
+    platformCompat: evaluateManifestPlatformCompatibility(manifest),
   };
 }
 
@@ -608,7 +647,11 @@ export function registerPluginsRoutes(ctx: ServerContext) {
     const list = kernelContainer.pluginLifecycleManager.listPlugins() as ReadonlyArray<Record<string, any>>;
     res.json(
       list.map((plugin) => {
-        if (Array.isArray(plugin.capabilitiesProposed)) return plugin;
+        // Issue IL0HAI：附带平台版本适配结论（前端按 reason 本地化，不自行 semver）。
+        const platformCompat = platformCompatOf(plugin.manifest);
+        if (Array.isArray(plugin.capabilitiesProposed)) {
+          return { ...plugin, platformCompat };
+        }
         let caps: string[] = [];
         try {
           const parsed = typeof plugin.manifest === 'string' ? JSON.parse(plugin.manifest) : plugin.manifest;
@@ -618,7 +661,7 @@ export function registerPluginsRoutes(ctx: ServerContext) {
         } catch {
           // manifest 解析失败 —— 回退为空数组（前端按只读处理）
         }
-        return { ...plugin, capabilitiesProposed: caps };
+        return { ...plugin, capabilitiesProposed: caps, platformCompat };
       }),
     );
   });
@@ -652,6 +695,33 @@ export function registerPluginsRoutes(ctx: ServerContext) {
       resolvedMode: decision.mode,
       coerced: decision.coerced,
       allowlistSize: trustedInlineAllowlist().size,
+    });
+  });
+
+  /**
+   * 平台版本适配预检（Issue IL0HAI）。
+   *
+   * 安装向导在用户点「安装」之前就要知道「这个包声明的适配范围，当前平台满足吗」。
+   * 判定**必须在服务端做**：前端自行 semver.satisfies 会变成第二份实现（也违背
+   * 「内核单一真相源」的约定），还得把 semver 打进浏览器包。
+   *
+   * range 省略时只回平台版本，供前端展示当前平台版本号。
+   *
+   * 只对管理员开放：与同区的 isolation-policy 端点保持一致（插件中心本就是
+   * 管理员界面），前端对该接口的任何失败一律按「无法判定」处理，不阻断安装。
+   */
+  app.get('/api/plugins/platform-compat', requireAuth('administrator'), (req, res) => {
+    const raw = req.query.range;
+    const range = typeof raw === 'string' ? raw.trim() : '';
+    const verdict = evaluatePlatformCompatibility(range.length > 0 ? range : null);
+    res.json({
+      success: true,
+      platformVersion: verdict.platformVersion,
+      declared: verdict.declared,
+      range: verdict.range,
+      compatible: verdict.compatible,
+      reason: verdict.reason,
+      message: verdict.message,
     });
   });
 
@@ -770,7 +840,13 @@ export function registerPluginsRoutes(ctx: ServerContext) {
         storedInstallEnabled: isAdmin ? install.storedValue : null,
         publicKeysConfigured: isAdmin ? install.publicKeysConfigured : null,
         ...result,
-        plugins: enrichedPlugins,
+        // Issue IL0HAI：社区条目的平台版本适配结论由服务端算好下发，
+        // 前端不再自行 semver（也顺带让此前只声明 minPlatformVersion 的旧条目
+        // 能显示真实的「超出适配范围」提示）。
+        plugins: enrichedPlugins.map((entry) => ({
+          ...entry,
+          platformCompat: evaluatePlatformCompatibility(entry.platformVersionRange),
+        })),
       });
     } catch (e: any) {
       sendSafeError(res, e);

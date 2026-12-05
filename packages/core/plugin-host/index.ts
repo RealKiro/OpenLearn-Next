@@ -22,7 +22,15 @@ export { validatePluginStateTransition } from './base.js';
 // ── Re-exports ────────────────────────────────────────────────────────────
 
 // ── Re-exports ───────────────────────────────────────────────────────────────
-export { SemverMismatchError } from './errors.js';
+export { SemverMismatchError, PlatformIncompatibleError } from './errors.js';
+export {
+  evaluatePlatformCompatibility,
+  evaluateManifestPlatformCompatibility,
+  assertPlatformCompatibility,
+  extractEngineRange,
+  type PlatformCompatVerdict,
+  type PlatformCompatReason,
+} from './platform-compat.js';
 export { PluginRuntimeAdapter, type IPluginRuntime } from './plugin-runtime-adapter.js';
 export { PluginRuntimeComposition } from './plugin-runtime-composition.js';
 export { PluginContextAdapter, type IUnifiedPluginContext } from './plugin-context-adapter.js';

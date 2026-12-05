@@ -28,6 +28,7 @@ import { compose } from './middleware.js';
 import { PluginState } from './types.js';
 import type { PluginContext, MiddlewareContext } from './types.js';
 import { IllegalStateTransitionError, PluginActivateError, PluginDeactivateTimeoutError } from './errors.js';
+import { assertPlatformCompatibility } from './platform-compat.js';
 import {
   IActionRegistryServiceToken,
   IAIServiceToken,
@@ -996,8 +997,8 @@ export abstract class PluginHostLifecycle extends PluginHostHttp {
    */
   async togglePlugin(pluginId: string): Promise<string> {
     pluginId = this.resolvePluginUuid(pluginId);
-    const row = this.db.prepare('SELECT status FROM plugins WHERE id = ?').get(pluginId) as
-      { status: string } | undefined;
+    const row = this.db.prepare('SELECT status, manifest FROM plugins WHERE id = ?').get(pluginId) as
+      { status: string; manifest?: string } | undefined;
     if (!row) {
       throw new Error(`Plugin not found: ${pluginId}`);
     }
@@ -1038,6 +1039,25 @@ export abstract class PluginHostLifecycle extends PluginHostHttp {
     if (newStatus === 'disabled') {
       await this.deactivatePlugin(pluginId);
     } else {
+      // Issue IL0HAI：启用前复查平台版本适配范围。
+      //
+      // 此前启用路径**完全不查** engines.openlearn：平台升级后，一个声明了
+      // `>=0.9.0` 的旧插件仍能被启用，运行时才炸；而重启恢复时它又会被打成
+      // ERROR —— 同一份插件在「启用」与「重启」两条路径上结论相反，正是
+      // 「难以排查」的根源。这里与安装/恢复路径共用同一判定。
+      //
+      // manifest 读不出来时**放行**（fail-open）：读不出清单不等于不兼容，
+      // 真正的兼容性问题应由 activatePlugin 自身暴露，而不是在这里猜。
+      let storedManifest: unknown;
+      try {
+        storedManifest = row.manifest ? JSON.parse(row.manifest) : null;
+      } catch {
+        storedManifest = null;
+      }
+      if (storedManifest) {
+        assertPlatformCompatibility(storedManifest, pluginId);
+      }
+
       await this.activatePlugin(pluginId);
     }
 

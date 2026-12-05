@@ -1347,7 +1347,7 @@ export class AssessmentService {
             continue;
           }
           uploadedAssetIds.push(stored.assetId);
-          const alt = image.name.replace(/[\[\]\r\n]/g, '_');
+          const alt = image.name.replace(/[[\]\r\n]/g, '_');
           const markdown = `![${alt}](${stored.fileUrl})`;
           if (image.col === optionsCol && options && options.length > 0) {
             options[0] = `${options[0]}\n\n${markdown}`;

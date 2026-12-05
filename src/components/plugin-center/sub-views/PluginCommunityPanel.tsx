@@ -28,6 +28,7 @@ import {
   resolveGiteeStarUrl,
   type CommunityPlugin,
 } from './community-format';
+import { PlatformCompatBadge } from '../PlatformCompatBadge';
 
 export type { CommunityPlugin };
 
@@ -1877,6 +1878,10 @@ export function PluginCommunityPanel({
                         </>
                       )}
                     </div>
+                    {/* Issue IL0HAI：社区的适配范围由服务端按注册表声明判定后下发。 */}
+                    <div className="mt-1.5">
+                      <PlatformCompatBadge compat={plugin.platformCompat} lang={zh ? 'zh' : 'en'} variant="badge" />
+                    </div>
                   </div>
                 </div>
 
@@ -1884,6 +1889,11 @@ export function PluginCommunityPanel({
                 <p className="text-sm text-gray-600 leading-relaxed line-clamp-3 min-h-[3.6rem]">
                   {plugin.description || (zh ? '该插件未提供描述。' : 'No description provided.')}
                 </p>
+
+                {/* Issue IL0HAI：超出适配范围时给出醒目警告（不可关闭）。 */}
+                {plugin.platformCompat?.compatible === false && (
+                  <PlatformCompatBadge compat={plugin.platformCompat} lang={zh ? 'zh' : 'en'} variant="banner" />
+                )}
 
                 {/* 标签与权限 */}
                 {(plugin.tags.length > 0 || plugin.capabilities.length > 0) && (

@@ -179,6 +179,45 @@ describe('normalizeCommunityEntry', () => {
     expect(normalizeCommunityEntry(raw)).toBeNull();
   });
 
+  // ── Issue IL0HAI：平台版本适配区间归一化 ────────────────────────────────
+  //
+  // 注册表是外部数据源：字段可能缺失、可能写错。这里锁定「缺失/非法一律降级
+  // 为 null（未声明）而不是让整页 500」这一行为。
+
+  it('keeps an explicitly declared platform version range', () => {
+    const entry = normalizeCommunityEntry(validRaw({ platformVersionRange: '>=0.7.0 <0.9.0' }));
+    expect(entry?.platformVersionRange).toBe('>=0.7.0 <0.9.0');
+  });
+
+  it('accepts snake_case and openlearn* aliases for the range', () => {
+    expect(normalizeCommunityEntry(validRaw({ platform_version_range: '>=0.8.0' }))?.platformVersionRange).toBe(
+      '>=0.8.0',
+    );
+    expect(normalizeCommunityEntry(validRaw({ openlearnVersionRange: '>=0.8.0' }))?.platformVersionRange).toBe(
+      '>=0.8.0',
+    );
+  });
+
+  it('derives a >= lower bound from a legacy minPlatformVersion', () => {
+    // 旧注册表只有下界：派生成 semver 区间，前端才能显示「适配范围」而不是一个裸数字
+    expect(normalizeCommunityEntry(validRaw({ minPlatformVersion: '0.8.0' }))?.platformVersionRange).toBe('>=0.8.0');
+  });
+
+  it('falls back to the derived bound when the declared range is invalid', () => {
+    const entry = normalizeCommunityEntry(
+      validRaw({ platformVersionRange: 'not a range', minPlatformVersion: '0.8.0' }),
+    );
+    expect(entry?.platformVersionRange).toBe('>=0.8.0');
+  });
+
+  it('reports null when neither a range nor a usable min version is declared', () => {
+    expect(normalizeCommunityEntry(validRaw())?.platformVersionRange).toBeNull();
+    expect(
+      normalizeCommunityEntry(validRaw({ platformVersionRange: 'garbage', minPlatformVersion: 'garbage' }))
+        ?.platformVersionRange,
+    ).toBeNull();
+  });
+
   it('drops unsafe homepage/repository but keeps the entry itself', () => {
     const entry = normalizeCommunityEntry(
       validRaw({ homepage: 'http://192.168.0.10/admin', repository: 'file:///tmp/repo' }),

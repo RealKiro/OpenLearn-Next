@@ -1,3 +1,5 @@
+import type { PlatformCompat } from '../../../types/platform-compat';
+
 export interface CommunityPlugin {
   id: string;
   name: string;
@@ -13,6 +15,10 @@ export interface CommunityPlugin {
   tags: string[];
   capabilities: string[];
   minPlatformVersion: string | null;
+  /** 声明的平台版本适配区间（Issue IL0HAI）—— 与 manifest.engines.openlearn 同词汇。 */
+  platformVersionRange?: string | null;
+  /** 平台版本适配结论（服务端判定后下发）。 */
+  platformCompat?: PlatformCompat | null;
   publishedAt: string | null;
   packageSize?: number | null;
   downloads: number | null;

@@ -15,7 +15,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ServiceRegistry } from '../../di/service-registry.js';
 import { EsmLoader } from '../../esm-loader/esm-loader.js';
 import type { PluginModule } from '../../esm-loader/esm-loader.js';
-import { PluginHost, SemverMismatchError, OPENLEARN_VERSION } from '../index.js';
+import { PluginHost, SemverMismatchError, PlatformIncompatibleError, OPENLEARN_VERSION } from '../index.js';
 import { PluginState } from '../types.js';
 import {
   ICommandBusServiceToken,
@@ -830,6 +830,58 @@ describe('PluginHost — 完整生命周期', () => {
       expect(badRow.status).toBe('error');
       expect(goodActivate).toHaveBeenCalled();
       expect(host.getPluginState('eng-good-id')).toBe(PluginState.ACTIVE);
+    });
+
+    // ── Issue IL0HAI：启用路径必须与安装/恢复路径结论一致 ──────────────────
+    //
+    // 修复前 togglePlugin 完全不查 engines.openlearn：平台升级后，声明了
+    // `>=99.0.0` 的插件仍能被启用，运行时才炸；而重启恢复又会把它打成 ERROR。
+    // 同一份插件在两条路径上结论相反，正是 Issue 说的「难以排查」。
+
+    it('togglePlugin 在声明范围外时拒绝启用，状态维持 disabled', async () => {
+      db.prepare(
+        'INSERT INTO plugins (id, name, manifest, source_code, status, created_at, loader_version) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      ).run(
+        'eng-toggle-bad-id',
+        'Toggle Bad',
+        JSON.stringify({
+          id: 'eng-toggle-bad',
+          name: 'Toggle Bad',
+          version: '1.0.0',
+          main: 'index.ts',
+          engines: { openlearn: '>=99.0.0' },
+        }),
+        'src-eng-toggle-bad',
+        'disabled',
+        Date.now(),
+        'esm',
+      );
+
+      await expect(host.togglePlugin('eng-toggle-bad-id')).rejects.toThrow(PlatformIncompatibleError);
+
+      const row = db.prepare('SELECT status FROM plugins WHERE id = ?').get('eng-toggle-bad-id') as {
+        status: string;
+      };
+      expect(row?.status).toBe('disabled');
+      expect(host.getPluginState('eng-toggle-bad-id')).not.toBe(PluginState.ACTIVE);
+    });
+
+    it('togglePlugin 在未声明 engines 时仍可启用（不拦存量插件）', async () => {
+      const activate = vi.fn(async () => {});
+      insertActive(
+        'eng-toggle-absent-id',
+        { id: 'eng-toggle-absent', name: 'No Engines Toggle', version: '1.0.0', main: 'index.ts' },
+        'src-eng-toggle-absent',
+      );
+      // insertActive 写入的是 active；改回 disabled 才能走「启用」分支
+      db.prepare("UPDATE plugins SET status = 'disabled' WHERE id = ?").run('eng-toggle-absent-id');
+      loadMap.set('src-eng-toggle-absent', makePluginModule('eng-toggle-absent', 'No Engines Toggle', activate));
+
+      const newStatus = await host.togglePlugin('eng-toggle-absent-id');
+
+      expect(newStatus).toBe('active');
+      expect(activate).toHaveBeenCalled();
+      expect(host.getPluginState('eng-toggle-absent-id')).toBe(PluginState.ACTIVE);
     });
   });
 

@@ -25,6 +25,7 @@ function makeEntry(overrides: Partial<CommunityPluginEntry> = {}): CommunityPlug
     tags: [],
     capabilities: [],
     minPlatformVersion: null,
+    platformVersionRange: null,
     publishedAt: '2026-11-14T10:00:00+08:00',
     packageSize: 12000,
     downloads: null,

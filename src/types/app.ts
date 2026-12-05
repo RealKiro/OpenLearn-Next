@@ -1,3 +1,5 @@
+import type { PlatformCompat } from './platform-compat';
+
 /**
  * Shared type definitions for the OpenLearnV2 application.
  *
@@ -51,6 +53,12 @@ export type PluginType = {
   execution_mode?: string;
   version?: string;
   has_frontend?: boolean;
+  /**
+   * 平台版本适配结论（Issue IL0HAI）。
+   *
+   * 由服务端判定后下发 —— 前端不自行 semver，避免出现第二份判定实现。
+   */
+  platformCompat?: PlatformCompat | null;
 };
 
 export type VFSNode = {

@@ -406,7 +406,7 @@ describe('courseware-score helpers', () => {
     it('describeAggregation 输出可序列化摘要', () => {
       seedAttempt('att-6', 'cw-6');
       seedSample('att-6', { score: 60 }, 1000);
-      const agg = aggregateAttemptScore(db as any, 'att-6');
+      const agg = aggregateAttemptScore(db, 'att-6');
       const summary = describeAggregation(agg);
       expect(summary.policy).toBe('LATEST');
       expect(summary.sample_count).toBe(1);

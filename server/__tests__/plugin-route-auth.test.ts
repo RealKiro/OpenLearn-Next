@@ -101,6 +101,33 @@ describe('R-02：出站域名授权接口仅管理员可用', () => {
   });
 });
 
+describe('Issue IL0HAI：平台版本适配预检端点', () => {
+  it('GET /api/plugins/platform-compat 限定 administrator', () => {
+    // 与同区的 isolation-policy 一致：判定结论会暴露部署的平台版本细节，
+    // 且插件中心本就是管理员界面。
+    const decl = declaration('get', '/api/plugins/platform-compat');
+    expect(decl).toContain("requireAuth('administrator')");
+  });
+
+  it('必须注册在 /api/plugins/:id(*) 通配路由之前', () => {
+    // 否则 'platform-compat' 会被当成插件 id 吃进通配路由，
+    // 端点静默失效（返回「插件不存在」而不是判定结论）。
+    const preview = src.indexOf("'/api/plugins/platform-compat'");
+    const wildcard = src.indexOf("'/api/plugins/:id(*)'");
+    expect(preview).toBeGreaterThan(-1);
+    expect(wildcard).toBeGreaterThan(-1);
+    expect(preview).toBeLessThan(wildcard);
+  });
+
+  it('预检只做判定，不落库、不改插件状态', () => {
+    const idx = src.indexOf("'/api/plugins/platform-compat'");
+    const block = src.slice(idx, idx + 900);
+    expect(block).toContain('evaluatePlatformCompatibility');
+    // 写操作痕迹：出现即说明这个只读端点被塞进了副作用
+    expect(block).not.toMatch(/UPDATE\s+plugins|INSERT\s+INTO|togglePlugin|installPlugin/);
+  });
+});
+
 describe('G-2：execute-command 不做后缀模糊匹配', () => {
   it('路由仍保留认证且不限制角色（本端点由学生端宿主共用）', () => {
     const decl = declaration('post', '/api/plugins/execute-command');

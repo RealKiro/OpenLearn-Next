@@ -614,10 +614,12 @@ describe('Golden Journey 4: Courseware Sandbox & Bridge SDK Lifecycle', () => {
         { headers: teacherCookie },
       );
       expect(res.status).toBe(200);
-      const envelope: any = await res.json();
-      const updatedRecord = envelope.data.find((item: any) => item.attemptId === attemptId);
+      const envelope = (await res.json()) as {
+        data: Array<{ attemptId: string; isPromoted?: number }>;
+      };
+      const updatedRecord = envelope.data.find((item) => item.attemptId === attemptId);
       expect(updatedRecord).toBeDefined();
-      expect(updatedRecord.isPromoted).toBeGreaterThanOrEqual(1);
+      expect(updatedRecord?.isPromoted ?? 0).toBeGreaterThanOrEqual(1);
     });
   });
 

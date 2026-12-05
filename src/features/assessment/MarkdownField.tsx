@@ -71,7 +71,7 @@ export function MarkdownField({
       });
       const body = (await res.json().catch(() => ({}))) as { fileUrl?: string; error?: string };
       if (!res.ok || !body.fileUrl) throw new Error(body.error ?? (zh ? '图片上传失败' : 'Image upload failed'));
-      const alt = file.name.replace(/[\[\]\r\n]/g, '_');
+      const alt = file.name.replace(/[[\]\r\n]/g, '_');
       onChange(`${value}${value && !value.endsWith('\n') ? '\n' : ''}![${alt}](${body.fileUrl})\n`);
       setPreview(true);
     } catch (err) {
