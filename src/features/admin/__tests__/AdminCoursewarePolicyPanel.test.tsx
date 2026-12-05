@@ -4,7 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import {
   AdminCoursewarePolicyPanel,
+  COURSEWARE_META_PLACEHOLDER,
+  coursewareOriginalName,
+  coursewareUploaderLabel,
   filterCoursewareRows,
+  formatCoursewareCreatedAt,
   type CoursewarePolicyFilter,
 } from '../AdminCoursewarePolicyPanel';
 
@@ -74,6 +78,29 @@ describe('filterCoursewareRows', () => {
   it('关键词与策略筛选可叠加', () => {
     expect(filterCoursewareRows(rows, '打字版', 'networkHttps').map((row) => row.id)).toEqual(['res_typing_2']);
     expect(filterCoursewareRows(rows, '不存在', 'all')).toEqual([]);
+  });
+});
+
+describe('课件辨认信息取值', () => {
+  it('formatCoursewareCreatedAt 格式化毫秒时间戳，缺失或非法值显示占位符', () => {
+    const ms = new Date('2026-12-04T15:33:57+08:00').getTime();
+    expect(formatCoursewareCreatedAt(ms, 'zh')).toContain('2026');
+    expect(formatCoursewareCreatedAt(String(ms), 'en')).toContain('2026');
+    for (const value of [undefined, null, 0, -1, Number.NaN, '', 'abc']) {
+      expect(formatCoursewareCreatedAt(value, 'zh')).toBe(COURSEWARE_META_PLACEHOLDER);
+    }
+  });
+
+  it('上传者缺失时不拿 uploader_id 冒充姓名', () => {
+    expect(coursewareUploaderLabel({ ...rows[0], uploader_name: ' 王老师 ' })).toBe('王老师');
+    expect(coursewareUploaderLabel({ ...rows[0], uploader_name: '' })).toBe(COURSEWARE_META_PLACEHOLDER);
+    expect(coursewareUploaderLabel({ ...rows[0], uploader_name: null })).toBe(COURSEWARE_META_PLACEHOLDER);
+  });
+
+  it('原始文件名与课件名相同时不返回', () => {
+    expect(coursewareOriginalName({ ...rows[0], original_name: 'monthly(1).html' })).toBe('monthly(1).html');
+    expect(coursewareOriginalName({ ...rows[0], original_name: rows[0].name })).toBeNull();
+    expect(coursewareOriginalName({ ...rows[0], original_name: '' })).toBeNull();
   });
 });
 
@@ -196,5 +223,48 @@ describe('AdminCoursewarePolicyPanel', () => {
 
     const warning = await screen.findByTestId('courseware-list-truncation-warning');
     expect(warning.textContent).toContain('较早课件可能未加载');
+  });
+
+  it('展示上传者、创建时间与 uuid，同名原始文件不重复展示', async () => {
+    const ms = new Date('2026-12-04T15:33:57+08:00').getTime();
+    mockCoursewareList([
+      {
+        id: 'res_typing_2',
+        uuid: 'uuid-typing-2',
+        name: '打字版金山画王.html',
+        type: 'html',
+        uploader_name: '王老师',
+        created_at: ms,
+        original_name: '打字版金山画王(1).html',
+        auto_submit_policy: 'off',
+        network_policy: 'self',
+      },
+      {
+        id: 'res_typing_3',
+        uuid: 'uuid-typing-3',
+        name: '打字版金山画王.html',
+        type: 'html',
+        uploader_name: '',
+        created_at: null,
+        original_name: '打字版金山画王.html',
+        auto_submit_policy: 'off',
+        network_policy: 'self',
+      },
+    ]);
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+
+    const [uploaded, unknown] = (await screen.findAllByText('打字版金山画王.html')).map(
+      (el) => el.closest('li') as HTMLElement,
+    );
+
+    expect(within(uploaded).getByText('王老师')).toBeTruthy();
+    expect(within(uploaded).getByText(formatCoursewareCreatedAt(ms, 'zh'))).toBeTruthy();
+    expect(within(uploaded).getByText('uuid-typing-2')).toBeTruthy();
+    expect(within(uploaded).getByText('打字版金山画王(1).html')).toBeTruthy();
+
+    // 上传者与创建时间都缺失时两处占位符，原始文件名与课件名相同则不重复展示
+    expect(within(unknown).getAllByText(COURSEWARE_META_PLACEHOLDER)).toHaveLength(2);
+    expect(within(unknown).queryByText('原始文件名')).toBeNull();
+    expect(within(unknown).getByText('uuid-typing-3')).toBeTruthy();
   });
 });

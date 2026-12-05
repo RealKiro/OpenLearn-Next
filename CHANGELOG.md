@@ -10,7 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
-_（下一版本待补充）_
+### Features
+
+- **课件策略页补充辨认信息（Issue IL0BHW / P0-3）**：每条课件策略行在原有名称、`id`、`type` 之外，新增上传者（仅认 `uploader_name`，缺失显示 `-`，不拿 `uploader_id` 冒充姓名）、创建时间（毫秒时间戳按当前语言格式化）与 `uuid`；`original_name` 与课件名不同时才展示，避免重复信息。长文本一律 CSS 单行省略，完整值仍留在 DOM 中可选中复制；保存按钮不参与收缩，窄屏下一列排布、不产生横向溢出。仅展示 `courseware.list` 已返回的字段，不改接口、不新增数据库字段、不做引用与重复分析。
 
 ## [0.8.1] - 2026-12-04
 

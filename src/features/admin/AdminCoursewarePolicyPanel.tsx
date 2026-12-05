@@ -20,7 +20,9 @@ interface CoursewareRow {
   uuid: string;
   name: string;
   type?: string;
-  created_at?: number;
+  created_at?: number | string | null;
+  original_name?: string | null;
+  uploader_name?: string | null;
   auto_submit_policy?: string;
   network_policy?: string;
 }
@@ -65,6 +67,36 @@ function toAutoSubmit(value: unknown): AutoSubmit {
 
 function toNetwork(value: unknown): Network {
   return String(value ?? '').toLowerCase() === 'https' ? 'https' : 'self';
+}
+
+/** 辨认信息的统一占位符：缺失或非法时显示，避免把空串或 id 当成姓名/时间。 */
+export const COURSEWARE_META_PLACEHOLDER = '-';
+
+/** `courseware.created_at` 是毫秒时间戳，按当前语言格式化成本地可读时间；缺失或非法显示占位符。 */
+export function formatCoursewareCreatedAt(value: unknown, lang: Lang = 'zh'): string {
+  const ms = typeof value === 'string' ? Number(value) : value;
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return COURSEWARE_META_PLACEHOLDER;
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) return COURSEWARE_META_PLACEHOLDER;
+  return date.toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+/** 上传者只认 `uploader_name`：缺失时显示占位符，不拿 `uploader_id` 冒充姓名。 */
+export function coursewareUploaderLabel(row: CoursewareRow): string {
+  const name = typeof row.uploader_name === 'string' ? row.uploader_name.trim() : '';
+  return name || COURSEWARE_META_PLACEHOLDER;
+}
+
+/** 原始文件名与课件名相同则不重复展示，仅在两者有差异时返回。 */
+export function coursewareOriginalName(row: CoursewareRow): string | null {
+  const original = typeof row.original_name === 'string' ? row.original_name.trim() : '';
+  return original && original !== row.name ? original : null;
 }
 
 export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
@@ -350,6 +382,9 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
                 draft.autoSubmit !== toAutoSubmit(row.auto_submit_policy) ||
                 draft.network !== toNetwork(row.network_policy);
               const saving = savingId === row.id;
+              const uploader = coursewareUploaderLabel(row);
+              const createdAt = formatCoursewareCreatedAt(row.created_at, lang);
+              const originalName = coursewareOriginalName(row);
               return (
                 <li key={row.id} className="border border-gray-100 rounded-lg p-4 space-y-3">
                   <div className="flex items-start justify-between gap-3">
@@ -359,12 +394,36 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
                         {row.id}
                         {row.type ? ` · ${row.type}` : ''}
                       </p>
+                      <dl className="mt-1 grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-1 text-xs text-gray-500 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+                        <div className="flex min-w-0 items-baseline gap-1.5">
+                          <dt className="shrink-0 text-gray-400">{zh ? '上传者' : 'Uploaded by'}</dt>
+                          <dd className="min-w-0 truncate text-gray-600">{uploader}</dd>
+                        </div>
+                        <div className="flex min-w-0 items-baseline gap-1.5">
+                          <dt className="shrink-0 text-gray-400">{zh ? '创建时间' : 'Created'}</dt>
+                          <dd className="min-w-0 truncate text-gray-600">{createdAt}</dd>
+                        </div>
+                        <div className="flex min-w-0 items-baseline gap-1.5">
+                          <dt className="shrink-0 text-gray-400">uuid</dt>
+                          <dd className="min-w-0 truncate font-mono text-gray-600" title={row.uuid}>
+                            {row.uuid}
+                          </dd>
+                        </div>
+                        {originalName && (
+                          <div className="flex min-w-0 items-baseline gap-1.5">
+                            <dt className="shrink-0 text-gray-400">{zh ? '原始文件名' : 'Original file'}</dt>
+                            <dd className="min-w-0 truncate text-gray-600" title={originalName}>
+                              {originalName}
+                            </dd>
+                          </div>
+                        )}
+                      </dl>
                     </div>
                     <button
                       type="button"
                       onClick={() => void save(row)}
                       disabled={saving || !dirty}
-                      className="px-3 py-1.5 text-xs font-semibold rounded-lg text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1.5"
+                      className="shrink-0 px-3 py-1.5 text-xs font-semibold rounded-lg text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1.5"
                     >
                       {saving ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
                       {zh ? '保存' : 'Save'}
