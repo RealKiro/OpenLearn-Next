@@ -64,11 +64,34 @@ type MockRow = (typeof rows)[number] & { usage?: MockUsage; duplicate?: MockDupl
 function mockCoursewareServer(
   allRows: MockRow[] = rows,
   duplicates: { totalGroups: number; totalRows: number } = { totalGroups: 0, totalRows: 0 },
+  batch?: (body: { ids: string[]; action: string; confirmEscalation?: boolean }) => {
+    ok: boolean;
+    status?: number;
+    body: unknown;
+  },
 ) {
   const sorted = [...allRows].sort((a, b) => b.created_at - a.created_at);
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/courseware/duplicates' && !init?.method) {
       return { ok: true, json: async () => duplicates };
+    }
+    if (url === '/api/courseware/policies/batch' && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body ?? '{}')) as { ids: string[]; action: string };
+      const handled = batch?.(body);
+      if (handled) {
+        return {
+          ok: handled.ok,
+          status: handled.status ?? (handled.ok ? 200 : 400),
+          json: async () => handled.body,
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          data: { ids: body.ids, updatedIds: body.ids, unchangedIds: [], changes: [] },
+        }),
+      };
     }
     if (isListCall(url, init)) {
       const params = new URL(url, 'http://localhost').searchParams;
@@ -140,6 +163,7 @@ function findByText(text: string) {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -395,5 +419,80 @@ describe('AdminCoursewarePolicyPanel（服务端分页）', () => {
       ).toBe(true);
     });
     expect(await screen.findByText('已删除：数学闯关.html')).toBeTruthy();
+  });
+
+  it('勾选后出现批量工具栏，一键收紧带全部选中 id 并清空选中', async () => {
+    const fetchMock = mockCoursewareServer();
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+    await findByText('数学闯关.html');
+
+    expect(screen.queryByTestId('courseware-batch-toolbar')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择课件 数学闯关.html' }));
+    expect(await screen.findByTestId('courseware-batch-toolbar')).toBeTruthy();
+    expect(screen.getByText('已选 1 项')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '选择本页全部' }));
+    await waitFor(() => expect(screen.getByText('已选 3 项')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: '一键收紧' }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([url, init]) => url === '/api/courseware/policies/batch' && init?.method === 'POST',
+      );
+      expect(call).toBeTruthy();
+      const body = JSON.parse(String(call?.[1]?.body)) as { ids: string[]; action: string };
+      expect(body.action).toBe('tighten');
+      expect([...body.ids].sort()).toEqual(['res_math_1', 'res_typing_2', 'res_typing_3']);
+      expect(body).not.toHaveProperty('confirmEscalation');
+    });
+
+    expect(await screen.findByText('已更新 3 个课件（0 个已是目标值）')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId('courseware-batch-toolbar')).toBeNull());
+  });
+
+  it('放开 https 需要确认：取消不发请求，确认后带 confirmEscalation', async () => {
+    const fetchMock = mockCoursewareServer();
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+    await findByText('数学闯关.html');
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择课件 数学闯关.html' }));
+    fireEvent.click(screen.getByRole('button', { name: '放开 https' }));
+    expect(confirmSpy).toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([url]) => url === '/api/courseware/policies/batch')).toBe(false);
+
+    confirmSpy.mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: '放开 https' }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([url, init]) => url === '/api/courseware/policies/batch' && init?.method === 'POST',
+      );
+      expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+        action: 'network-https',
+        confirmEscalation: true,
+      });
+    });
+  });
+
+  it('批量失败时展示服务端错误与缺失 id，选中态保留', async () => {
+    mockCoursewareServer(rows, { totalGroups: 0, totalRows: 0 }, () => ({
+      ok: false,
+      status: 409,
+      body: {
+        success: false,
+        code: 'COURSEWARE_BATCH_MISSING_IDS',
+        error: '1 courseware id(s) no longer exist: ghost',
+        missing: ['ghost'],
+      },
+    }));
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+    await findByText('数学闯关.html');
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择课件 数学闯关.html' }));
+    fireEvent.click(screen.getByRole('button', { name: '一键收紧' }));
+
+    expect(await screen.findByText(/缺失：ghost/)).toBeTruthy();
+    expect(screen.getByTestId('courseware-batch-toolbar')).toBeTruthy();
+    expect(screen.getByText('已选 1 项')).toBeTruthy();
   });
 });

@@ -33,6 +33,8 @@
 | POST   | `/api/courseware/confirm`                      | 教师/管理员            | 上传后登记 `courseware` 行                |
 | GET    | `/api/courseware`                              | 任意登录               | 课件列表（**无 `/list` 后缀**）           |
 | GET    | `/api/courseware/duplicates`                   | 任意登录               | 疑似重复课件汇总（只做建议，不合并）      |
+| PATCH  | `/api/courseware/:id/policy`                   | 管理员                 | 单条课件策略（自动提交 / 网络范围）       |
+| POST   | `/api/courseware/policies/batch`               | 管理员                 | 批量策略操作（全有或全无，见 §11.11）     |
 | DELETE | `/api/courseware/:id`                          | 教师/管理员            | 删除课件（**不是 POST**）                 |
 | POST   | `/api/courseware/attempts/:attemptId/log`      | 学生/教师              | 学生答题过程事件流                        |
 | POST   | `/api/courseware/attempts/:attemptId/submit`   | 学生/教师              | 学生最终提交分数                          |
@@ -760,3 +762,36 @@ HTTP 409
 - **xAPI**：包装 `ADL.XAPIWrapper` 并拦截发往 `/statements` 的 fetch/XHR，原始语句写入 `submission_result.extra_json.xapi_statement`，不自建完整 LRS。
 - **H5P**：监听 `postMessage` 的 xAPI / `setFinished` 与 `H5P.externalDispatcher.on('xAPI')`，只翻译不打包完整运行时。
 - **终态**：只有 `LMS.submit` 或 SCORM 终态（`completed` / `passed` / `failed`）才会把 attempt 标为完成；`saveProgress`、日志、监视器与 Hook 永不单独标记完成。
+
+### 11.11 `POST /api/courseware/policies/batch` — 批量策略操作（Issue IL0P7A / IL0AY5 P3-c）
+
+**角色**：管理员（`requireAuth('administrator')`，命令侧要求 `lesson:write`）。转发 `courseware.batch_update_policy`。
+
+**Body**：
+
+```json
+{
+  "ids": ["res_math_1", "res_math_2"],
+  "action": "tighten",
+  "confirmEscalation": false
+}
+```
+
+`action` 只有 4 个固定值（不做「任意字段任意值」）：
+
+| action            | 效果                                             | 需要 `confirmEscalation` |
+| ----------------- | ------------------------------------------------ | ------------------------ |
+| `auto-submit-off` | `auto_submit_policy = 'off'`，网络范围保持原值   | 否                       |
+| `network-self`    | `network_policy = 'self'`，自动提交保持原值      | 否                       |
+| `tighten`         | 两者同时收紧（治理默认动作）                     | 否                       |
+| `network-https`   | `network_policy = 'https'`（CSP 放行外网 https） | **是**                   |
+
+**响应**：`{ ok: true, data: { ids, changes, updatedIds, unchangedIds } }`。`changes` 为全部命中行的 `{ id, name, before, after }`；`updatedIds` 与 `unchangedIds` 区分「真实变化」与「已是目标值」。
+
+**错误**：`400 COURSEWARE_INVALID_BATCH_IDS`（空数组 / 非数组 / 超过 200 条）、`400 COURSEWARE_INVALID_BATCH_ACTION`、`400 COURSEWARE_ESCALATION_CONFIRMATION_REQUIRED`、`409 COURSEWARE_BATCH_MISSING_IDS`（响应体额外带 `missing` 数组，**一行都不写**）、`403`（非管理员）。
+
+**审计**：一批只发一条 `courseware.policy_batch_updated`（`payload` 含 `action / actorId / ids / updatedIds / unchangedIds / changes`，`changes` 只含真实变化行）；全批无变化时不发事件。单条 `PATCH /api/courseware/:id/policy` 复用同一写入实现并同样发该事件（`action: 'single'`，`changes` 只有一项），因此「单条改策略」不再游离于审计之外。
+
+实现：校验与写库在 `packages/plugins/courseware-policy-batch.ts`，命令与 inputSchema 由 `packages/plugins/builtin.ts` 注册，路由在 `server/routes/courseware.ts`。
+
+**为什么不用 `isHighRisk`**：内核的 `isHighRisk` 对 administrator 是直接放行（只对非管理员排队等人工审批），标了在当前权限模型下不产生任何拦截，只会制造「有审批闸」的错觉。真正的约束点是 administrator 路由 + `lesson:write` capability + 上述事件审计，外加 `network-https` 的 `confirmEscalation` 硬校验。

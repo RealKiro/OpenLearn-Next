@@ -1,4 +1,5 @@
 import { kernelContainer } from '../../packages/core/kernel/index.js';
+import { v7 as uuidv7 } from 'uuid';
 import { insertCoursewareRow } from '../../packages/core/db/courseware-meta.js';
 import { getCookieToken, getValidSession, getActorId, requireAuth } from '../middleware/auth.js';
 import { requireScopedAuth } from '../middleware/data-scope.js';
@@ -271,19 +272,80 @@ export function registerCoursewareRoutes(ctx: ServerContext) {
 
   // 管理员修改课件策略（自动提交 / 网络范围）。网络策略只能在这里改，
   // 课件 HTML 自身无法放大。
-  app.patch('/api/courseware/:id/policy', requireAuth('administrator'), (req, res) => {
-    const policy = updateCoursewarePolicy(kernelContainer.db, req.params.id, {
-      autoSubmit: req.body?.autoSubmit,
-      network: req.body?.network,
-    });
-    res.json({
-      ok: true,
-      data: {
-        coursewareId: policy.coursewareId,
-        autoSubmit: policy.autoSubmit,
-        network: policy.network,
-      },
-    });
+  // IL0AY5 P3-c：写入与批量共用同一实现，并同样发一条策略事件（changes 只有一项）。
+  app.patch('/api/courseware/:id/policy', requireAuth('administrator'), async (req, res) => {
+    try {
+      const before = resolveCoursewarePolicy(kernelContainer.db, req.params.id);
+      const policy = updateCoursewarePolicy(kernelContainer.db, req.params.id, {
+        autoSubmit: req.body?.autoSubmit,
+        network: req.body?.network,
+      });
+      if (before.autoSubmit !== policy.autoSubmit || before.network !== policy.network) {
+        await kernelContainer.eventBus.publish({
+          id: uuidv7(),
+          type: 'courseware.policy_batch_updated',
+          source: 'builtin.courseware',
+          payload: {
+            action: 'single',
+            actorId: getActorId(req) || 'administrator',
+            ids: [policy.coursewareId],
+            updatedIds: [policy.coursewareId],
+            unchangedIds: [],
+            changes: [
+              {
+                id: policy.coursewareId,
+                before: { autoSubmit: before.autoSubmit, network: before.network },
+                after: { autoSubmit: policy.autoSubmit, network: policy.network },
+              },
+            ],
+          },
+          timestamp: Date.now(),
+        });
+      }
+      res.json({
+        ok: true,
+        data: {
+          coursewareId: policy.coursewareId,
+          autoSubmit: policy.autoSubmit,
+          network: policy.network,
+        },
+      });
+    } catch (e: unknown) {
+      sendSafeError(res, e);
+    }
+  });
+
+  // IL0AY5 P3-c：批量策略操作（仅管理员，全有或全无）。
+  // 放开 https 必须显式 confirmEscalation，避免只靠前端确认就能放大 CSP 放行面。
+  app.post('/api/courseware/policies/batch', requireAuth('administrator'), async (req, res) => {
+    try {
+      const actorId = getActorId(req) || 'administrator';
+      const cmd = kernelContainer.commandBus.createCommand(
+        'courseware.batch_update_policy',
+        {
+          ids: req.body?.ids,
+          action: req.body?.action,
+          confirmEscalation: req.body?.confirmEscalation,
+        },
+        actorId,
+        { silent: true },
+      );
+      const result = await kernelContainer.commandBus.execute(cmd);
+      res.json({ ok: true, data: result });
+    } catch (e: unknown) {
+      // 缺失 id 需要把 missing 列表带回前端，sendSafeError 只透传 code / error。
+      const error = e as { code?: string; missing?: unknown };
+      if (error?.code === 'COURSEWARE_BATCH_MISSING_IDS' && Array.isArray(error.missing)) {
+        res.status(409).json({
+          success: false,
+          code: error.code,
+          error: e instanceof Error ? e.message : String(e),
+          missing: error.missing,
+        });
+        return;
+      }
+      sendSafeError(res, e);
+    }
   });
 
   // 诊断事件查询：管理员看全部；教师只看自己班级；默认最近 7 天（与清理窗口一致）。

@@ -10,6 +10,10 @@
  * 列缺失（迁移未完成的旧库）按默认值处理，避免启动顺序改变行为。
  */
 import type Database from 'better-sqlite3';
+import {
+  normalizeCoursewarePolicyPatch,
+  updateCoursewarePolicies,
+} from '../../packages/plugins/courseware-policy-batch.js';
 
 export type CoursewareAutoSubmitPolicy = 'on' | 'off';
 export type CoursewareNetworkPolicy = 'self' | 'https';
@@ -80,28 +84,17 @@ export interface CoursewarePolicyPatch {
   network?: unknown;
 }
 
-/** 管理员更新课件策略。非法值 400，课件不存在 404；返回更新后的策略。 */
+/**
+ * 管理员更新单个课件策略。非法值 400，课件不存在 404；返回更新后的策略。
+ *
+ * 写入复用到 `updateCoursewarePolicies` —— 单条与批量共用同一份校验与 UPDATE 逻辑，
+ * 避免两条写路径各自漂移（IL0AY5 P3-c）。
+ */
 export function updateCoursewarePolicy(
   db: Database.Database,
   coursewareIdOrUuid: string,
   patch: CoursewarePolicyPatch,
 ): CoursewarePolicy {
-  const sets: string[] = [];
-  const args: string[] = [];
-  if (patch.autoSubmit !== undefined) {
-    const value = parseAutoSubmit(typeof patch.autoSubmit === 'string' ? patch.autoSubmit : null);
-    if (!value) throw policyError(400, 'autoSubmit must be "on" or "off"');
-    sets.push('auto_submit_policy = ?');
-    args.push(value);
-  }
-  if (patch.network !== undefined) {
-    const value = parseNetwork(typeof patch.network === 'string' ? patch.network : null);
-    if (!value) throw policyError(400, 'network must be "self" or "https"');
-    sets.push('network_policy = ?');
-    args.push(value);
-  }
-  if (!sets.length) throw policyError(400, 'Nothing to update: provide autoSubmit and/or network');
-
   const key = typeof coursewareIdOrUuid === 'string' ? coursewareIdOrUuid.trim() : '';
   const row = key
     ? (db.prepare('SELECT id FROM courseware WHERE id = ? OR uuid = ? LIMIT 1').get(key, key) as
@@ -109,7 +102,7 @@ export function updateCoursewarePolicy(
     : undefined;
   if (!row) throw policyError(404, 'Courseware not found');
 
-  db.prepare(`UPDATE courseware SET ${sets.join(', ')} WHERE id = ?`).run(...args, row.id);
+  updateCoursewarePolicies(db, [row.id], normalizeCoursewarePolicyPatch(patch));
   return resolveCoursewarePolicy(db, row.id);
 }
 

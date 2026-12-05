@@ -69,6 +69,16 @@ interface CoursewareListMeta {
 
 export type CoursewarePolicyFilter = 'all' | 'autoSubmitOn' | 'networkHttps' | 'nonDefault' | 'duplicatesOnly';
 
+/** P3-c：批量动作与后端 `courseware.batch_update_policy` 的 action 一一对应。 */
+export type CoursewarePolicyBatchAction = 'auto-submit-off' | 'network-self' | 'tighten' | 'network-https';
+
+const BATCH_ACTIONS: Array<{ action: CoursewarePolicyBatchAction; zh: string; en: string }> = [
+  { action: 'auto-submit-off', zh: '关闭自动提交', en: 'Auto-submit off' },
+  { action: 'network-self', zh: '网络仅同源', en: 'Same-origin only' },
+  { action: 'tighten', zh: '一键收紧', en: 'Tighten all' },
+  { action: 'network-https', zh: '放开 https', en: 'Allow https' },
+];
+
 /** 管理页单页条数：搜索、策略筛选与分页全部下沉到服务端，前端不再一次性渲染全部行。 */
 export const COURSEWARE_PAGE_SIZE = 50;
 
@@ -126,6 +136,9 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
   const [offset, setOffset] = useState(0);
   // P3-b：疑似重复汇总（只做建议，不自动合并）
   const [duplicateSummary, setDuplicateSummary] = useState<{ totalGroups: number; totalRows: number } | null>(null);
+  // P3-c：本页多选与批量策略操作
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchAction, setBatchAction] = useState<CoursewarePolicyBatchAction | null>(null);
   const [resultAnnouncement, setResultAnnouncement] = useState('');
   const searchId = useId();
   const filterId = useId();
@@ -218,6 +231,13 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
         }
         return next;
       });
+      // 选中态只保留本页仍可见的行：翻页/筛选后不允许出现「选了看不见的课件」。
+      setSelectedIds((prev) => {
+        if (prev.size === 0) return prev;
+        const visible = new Set(list.map((row) => row.id));
+        const next = new Set([...prev].filter((id) => visible.has(id)));
+        return next.size === prev.size ? prev : next;
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -299,6 +319,67 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectAllVisible = () => setSelectedIds(new Set(rows.map((row) => row.id)));
+  const clearSelection = () => setSelectedIds(new Set());
+
+  /**
+   * 批量策略写入：服务端全有或全无；成功后清空选中并重拉当前页（以服务端值为准）。
+   * 「放开 https」在前端再确认一次，服务端另有 confirmEscalation 硬约束。
+   */
+  const runBatch = async (action: CoursewarePolicyBatchAction) => {
+    const ids = [...selectedIds];
+    if (ids.length === 0 || batchAction) return;
+    if (action === 'network-https') {
+      const confirmed = window.confirm(
+        zh
+          ? `确认对选中的 ${ids.length} 个课件放开 https？\n\n这些课件的 CSP 将放行外部 https 请求，学生作答数据可能离开本平台。`
+          : `Allow external https for ${ids.length} selected courseware item(s)?\n\nTheir CSP will accept external https requests; student data may leave this platform.`,
+      );
+      if (!confirmed) return;
+    }
+    setBatchAction(action);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/courseware/policies/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ids,
+          action,
+          ...(action === 'network-https' ? { confirmEscalation: true } : {}),
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        const missing = Array.isArray(body?.missing) ? `（缺失：${body.missing.join(', ')}）` : '';
+        throw new Error(`${body?.error || (zh ? '批量更新失败' : 'Batch update failed')}${missing}`);
+      }
+      const updated = Number(body?.data?.updatedIds?.length ?? 0);
+      const unchanged = Number(body?.data?.unchangedIds?.length ?? 0);
+      setNotice(
+        zh
+          ? `已更新 ${updated} 个课件（${unchanged} 个已是目标值）`
+          : `Updated ${updated} item(s) (${unchanged} already at target)`,
+      );
+      clearSelection();
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBatchAction(null);
     }
   };
 
@@ -469,6 +550,46 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
           </search>
         )}
 
+        {selectedIds.size > 0 && (
+          <div
+            data-testid="courseware-batch-toolbar"
+            role="group"
+            aria-label={zh ? '批量策略操作' : 'Batch policy actions'}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-900"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold">
+                {zh ? `已选 ${selectedIds.size} 项` : `${selectedIds.size} selected`}
+              </span>
+              <button
+                type="button"
+                onClick={selectAllVisible}
+                disabled={rows.length === 0 || selectedIds.size === rows.length}
+                className="underline cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {zh ? '选择本页全部' : 'Select page'}
+              </button>
+              <button type="button" onClick={clearSelection} className="underline cursor-pointer">
+                {zh ? '清除选择' : 'Clear'}
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {BATCH_ACTIONS.map((item) => (
+                <button
+                  key={item.action}
+                  type="button"
+                  onClick={() => void runBatch(item.action)}
+                  disabled={batchAction !== null || loading || savingId !== null || deletingId !== null}
+                  className="flex items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 font-semibold hover:bg-indigo-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {batchAction === item.action && <Loader2 size={12} className="animate-spin" />}
+                  {zh ? item.zh : item.en}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {loading ? (
           <p className="text-xs text-gray-400 flex items-center gap-1.5">
             <Loader2 size={12} className="animate-spin" /> {zh ? '加载中...' : 'Loading...'}
@@ -513,36 +634,45 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
               return (
                 <li key={row.id} className="border border-gray-100 rounded-lg p-4 space-y-3">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-gray-800 truncate">{row.name}</p>
-                      <p className="text-xs text-gray-400 truncate">
-                        {row.id}
-                        {row.type ? ` · ${row.type}` : ''}
-                      </p>
-                      <dl className="mt-1 grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-1 text-xs text-gray-500 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
-                        <div className="flex min-w-0 items-baseline gap-1.5">
-                          <dt className="shrink-0 text-gray-400">{zh ? '上传者' : 'Uploaded by'}</dt>
-                          <dd className="min-w-0 truncate text-gray-600">{uploader}</dd>
-                        </div>
-                        <div className="flex min-w-0 items-baseline gap-1.5">
-                          <dt className="shrink-0 text-gray-400">{zh ? '创建时间' : 'Created'}</dt>
-                          <dd className="min-w-0 truncate text-gray-600">{createdAt}</dd>
-                        </div>
-                        <div className="flex min-w-0 items-baseline gap-1.5">
-                          <dt className="shrink-0 text-gray-400">uuid</dt>
-                          <dd className="min-w-0 truncate font-mono text-gray-600" title={row.uuid}>
-                            {row.uuid}
-                          </dd>
-                        </div>
-                        {originalName && (
+                    <div className="flex min-w-0 items-start gap-2">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(row.id)}
+                        onChange={() => toggleSelected(row.id)}
+                        aria-label={zh ? `选择课件 ${row.name}` : `Select ${row.name}`}
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer accent-indigo-600"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-gray-800 truncate">{row.name}</p>
+                        <p className="text-xs text-gray-400 truncate">
+                          {row.id}
+                          {row.type ? ` · ${row.type}` : ''}
+                        </p>
+                        <dl className="mt-1 grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-1 text-xs text-gray-500 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
                           <div className="flex min-w-0 items-baseline gap-1.5">
-                            <dt className="shrink-0 text-gray-400">{zh ? '原始文件名' : 'Original file'}</dt>
-                            <dd className="min-w-0 truncate text-gray-600" title={originalName}>
-                              {originalName}
+                            <dt className="shrink-0 text-gray-400">{zh ? '上传者' : 'Uploaded by'}</dt>
+                            <dd className="min-w-0 truncate text-gray-600">{uploader}</dd>
+                          </div>
+                          <div className="flex min-w-0 items-baseline gap-1.5">
+                            <dt className="shrink-0 text-gray-400">{zh ? '创建时间' : 'Created'}</dt>
+                            <dd className="min-w-0 truncate text-gray-600">{createdAt}</dd>
+                          </div>
+                          <div className="flex min-w-0 items-baseline gap-1.5">
+                            <dt className="shrink-0 text-gray-400">uuid</dt>
+                            <dd className="min-w-0 truncate font-mono text-gray-600" title={row.uuid}>
+                              {row.uuid}
                             </dd>
                           </div>
-                        )}
-                      </dl>
+                          {originalName && (
+                            <div className="flex min-w-0 items-baseline gap-1.5">
+                              <dt className="shrink-0 text-gray-400">{zh ? '原始文件名' : 'Original file'}</dt>
+                              <dd className="min-w-0 truncate text-gray-600" title={originalName}>
+                                {originalName}
+                              </dd>
+                            </div>
+                          )}
+                        </dl>
+                      </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
                       {usage?.cleanable && (

@@ -57,6 +57,7 @@ import { hashCoursewareDirectory, hashCoursewareFile, hashCoursewareZipEntries }
 import { COURSEWARE_LIST_LIMIT, listCoursewareRows } from './courseware-list.js';
 import { collectCoursewareUsage, resolveCoursewareUsage } from './courseware-usage.js';
 import { collectCoursewareDuplicateGroups } from './courseware-duplicates.js';
+import { applyCoursewarePolicyBatch, COURSEWARE_POLICY_BATCH_ACTIONS } from './courseware-policy-batch.js';
 
 /** 平台原生课件运行时脚本注册表的引用（供 deactivate 声明式回收） */
 let nativeRuntimeScriptRegistry: any = null;
@@ -2618,6 +2619,60 @@ export const BuiltinPlugin = {
     await commandBus.registerHandler(listCoursewareDuplicatesCmdType, {
       async execute() {
         return collectCoursewareDuplicateGroups(db);
+      },
+    });
+
+    // --- COURSEWARE BATCH POLICY UPDATE (P3-c, 全有或全无) ---
+    const batchPolicyCmdType = 'courseware.batch_update_policy';
+    await actionRegistry.register({
+      id: 'core-courseware-batch-update-policy',
+      commandType: batchPolicyCmdType,
+      description: `批量修改课件策略（动作：${COURSEWARE_POLICY_BATCH_ACTIONS.join(' / ')}）。放开 https 必须带 confirmEscalation=true；任一课件不存在则整批不写。`,
+      capabilityRequired: 'lesson:write',
+      inputSchema: {
+        type: 'OBJECT',
+        properties: {
+          ids: {
+            type: 'ARRAY',
+            description: '课件 id 列表（1–200，重复自动去重）',
+            items: { type: 'STRING' },
+          },
+          action: {
+            type: 'STRING',
+            description: `操作动作：${COURSEWARE_POLICY_BATCH_ACTIONS.join(' / ')}`,
+          },
+          confirmEscalation: {
+            type: 'BOOLEAN',
+            description: 'action=network-https 时必须为 true（课件 CSP 将放行外网 https）',
+          },
+        },
+        required: ['ids', 'action'],
+      },
+    });
+
+    await commandBus.registerHandler(batchPolicyCmdType, {
+      async execute(command) {
+        const payload = command.payload as { ids?: unknown; action?: unknown; confirmEscalation?: unknown };
+        const result = applyCoursewarePolicyBatch(db, payload);
+        // 一批只发一条事件；没有任何行发生变化时不留噪点。
+        if (result.updatedIds.length > 0) {
+          await eventBus.publish({
+            id: uuidv7(),
+            type: 'courseware.policy_batch_updated',
+            source: 'builtin.courseware',
+            payload: {
+              action: payload.action,
+              actorId: command.actorId,
+              ids: result.ids,
+              updatedIds: result.updatedIds,
+              unchangedIds: result.unchangedIds,
+              changes: result.changes.filter((change) => result.updatedIds.includes(change.id)),
+            },
+            timestamp: Date.now(),
+            correlationId: command.id,
+          });
+        }
+        return { success: true, ...result };
       },
     });
 

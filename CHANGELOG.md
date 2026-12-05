@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Features
 
+- **课件策略批量操作（Issue IL0P7A / IL0AY5 P3-c）**：管理页「课件策略」新增本页多选与批量策略写入，动作收敛为 4 个固定值：`auto-submit-off`（只关自动提交）、`network-self`（只收回同源）、`tighten`（两者同时收紧）、`network-https`（放开外网 https）。新增命令 `courseware.batch_update_policy` 与 `POST /api/courseware/policies/batch`（仅管理员，`lesson:write`）：`ids` 去重后必须 1–200 条，**全有或全无**——任一 id 已不存在则整批不写并返回 409 + `missing`；返回区分 `updatedIds`（真实变化，带 before/after）与 `unchangedIds`（已是目标值）。`network-https` 必须带 `confirmEscalation: true`，否则 400，避免只靠前端确认就放大课件 CSP 放行面；前端在原生 `confirm` 中文案写明影响数量与「学生作答数据可能离开本平台」。一批只发一条 `courseware.policy_batch_updated` 事件（payload 含 action / actorId / 更新前后快照）；单条 `PATCH /:id/policy` 改为复用同一写实现并同样发事件，结束「单条改策略无审计」的历史。刻意不标 `isHighRisk`（该标记对 administrator 直接放行，标了只制造「有审批闸」的错觉）。界面无选中时不渲染工具栏，有选中时出现「已选 N 项 / 选择本页全部 / 清除选择」+ 4 个动作按钮；成功后清空选中并重拉当前页，失败复用现有错误区展示服务端返回与缺失 id。
+
 - **第三方插件标注适配平台版本，超范围时在插件页醒目警告（Issue IL0HAI）**：`manifest.engines.openlearn` 此前只有安装/升级/重启恢复会校验，**启用路径完全不查** —— 平台升级后不兼容的插件仍能被启用，运行时才炸，而重启后又被打成 ERROR，同一份插件在两条路径上结论相反。现在把判定收敛到单一实现 `packages/core/plugin-host/platform-compat.ts`（四态：兼容 / 未声明 / 超范围 / 声明非法），安装、升级、**启用**、热重载、重启恢复五条路径共用同一结论；不兼容时抛带错误码的 `PlatformIncompatibleError`（`PLUGIN_ENGINE_INCOMPATIBLE`，HTTP 400），消息文本保持与原实现一致。
 
   `GET /api/plugins`、`GET /api/plugins/:id`、`GET /api/plugins/community` 的每一项新增 `platformCompat`（`compatible` 为 `true` / `false` / `null` 三态，`null` 表示**未声明**且**不等于兼容**），并新增只读预检端点 `GET /api/plugins/platform-compat?range=`（仅管理员）。前端不在浏览器里引 semver：已安装卡片与社区卡片新增适配范围徽标、超范围时给出不可关闭的 `role="alert"` 横幅，安装向导在步骤 0/4 展示结论并禁止安装不兼容的包（**一键极速安装同样不能绕过**，此前只校验未签名确认）；未声明时显示中性提示而非静默放行。
