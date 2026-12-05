@@ -353,7 +353,7 @@ export function LiveClassroomMiddleWorkspace(props: LiveClassroomMiddleWorkspace
               )}
             </div>
           ) : effectiveMiddleTab === 'control' ? (
-            <ClassroomToolbarControlPage lang={lang === 'zh' ? 'zh' : 'en'} />
+            <ClassroomToolbarControlPage lang={lang === 'zh' ? 'zh' : 'en'} lessonId={selectedLesson} />
           ) : (
             <TeacherAssignmentGradePanel
               lessonId={selectedLesson || ''}

@@ -158,6 +158,22 @@ PRE_CLASS_READY → IN_CLASS_TEACHING → WRAP_UP_EXIT_TICKET → ARCHIVED_REPOR
 
 `registerActivityProvider(owner, descriptor)` / `unregisterActivityProvider(owner, id)` / `listActivityProviders()`，`QuickActivityDescriptor` 带 `id` / `name` / `category` / `icon?` / `description?` / `supportedRoles?`。第三方插件通过它注册自定义互动组件（极速投票、抢答、结课通票等）。
 
+### 2.5 学生进入默认锁定（Issue IL0P8P）
+
+教师可在「开课前功能设置」与「课堂面板 → 控制」里设置本节课学生进入时的默认锁定，存 `lessons.default_lock_mode`：
+
+| 值           | 含义                                         |
+| ------------ | -------------------------------------------- |
+| `none`       | 不锁定（默认，等同升级前行为）               |
+| `full`       | 专注锁定：停留本课节，白板只读跟随           |
+| `navigation` | 仅导航锁定：不能切走页面，但可以正常作答交互 |
+
+生效链路：学生 Socket `enter-lesson` → 校验课节房间归属 → 仅当本课存在进行中的课堂会话（`IN_CLASS_TEACHING` / `WRAP_UP_EXIT_TICKET`）时，按默认值写一次 `students.locked_lesson_id / lock_mode / lock_target`，再向该学生的用户私有房间下发 `class-lock-status-changed`。因此：
+
+1. **只作用于本课**，不写课节之外的任何配置；课前进入课节不会锁。
+2. **教师手动锁定/解锁优先级更高**：`unlock_lesson` 放开的是当前在场学生，学生离开后重新进入仍按课节默认值锁定。
+3. **修改默认值不影响已在课内的学生**（需要立刻锁全班请用「专注锁定」按钮）。
+
 ---
 
 ## 3. 在 Layer-2 中的位置

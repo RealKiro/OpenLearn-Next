@@ -22,6 +22,8 @@ export type Lesson = {
   delivery_mode?: string | null;
   /** 课时绑定的模式包 id（第三方插件可扩展）；优先于 delivery_mode。 */
   mode_pack_id?: string | null;
+  /** 本节课学生进入时的默认锁定（IL0P8P）：none / full / navigation。 */
+  default_lock_mode?: string | null;
 };
 
 export type TimelineSegment = {

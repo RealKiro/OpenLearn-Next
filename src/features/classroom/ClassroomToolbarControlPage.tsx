@@ -1,13 +1,21 @@
 import React from 'react';
 import { RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { ClassroomToolbarFeatureSettings } from './ClassroomToolbarFeatureSettings';
+import { LessonDefaultLockSetting } from './LessonDefaultLockSetting';
 import { useClassroomToolbarVisibility } from './classroomToolbarVisibility';
 
 /**
  * 白板课「控制」tab：用开关决定顶栏「课堂工具」与「更多」里哪些按钮显示。
  * 开关即时生效并持久化，关闭的按钮不会再被渲染。
  */
-export function ClassroomToolbarControlPage({ lang = 'zh' }: { lang?: 'zh' | 'en' }) {
+export function ClassroomToolbarControlPage({
+  lang = 'zh',
+  lessonId,
+}: {
+  lang?: 'zh' | 'en';
+  /** 当前授课课节：用于读写本节课「学生进入默认锁定」 */
+  lessonId?: string | null;
+}) {
   const { resetAll } = useClassroomToolbarVisibility();
 
   return (
@@ -37,7 +45,8 @@ export function ClassroomToolbarControlPage({ lang = 'zh' }: { lang?: 'zh' | 'en
         </button>
       </div>
 
-      <div className="pt-3">
+      <div className="pt-3 space-y-3">
+        <LessonDefaultLockSetting lessonId={lessonId} lang={lang} />
         <ClassroomToolbarFeatureSettings lang={lang} />
       </div>
     </div>

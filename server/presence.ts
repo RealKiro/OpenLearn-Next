@@ -6,6 +6,7 @@ import { randomId } from './utils/id.js';
 import { createLogger } from '../packages/core/observability/logger.js';
 import { kernelContainer } from '../packages/core/kernel/index.js';
 import { CLASS_LOCK_MESSAGE, loadInProgressSessionClass, loadLessonClassId } from './services/classroom-class-lock.js';
+import { applyLessonDefaultLockOnEnter } from './services/lesson-default-lock.js';
 import { authorizeClass, authorizeClassroomControl, authorizeClassroomRead } from './services/class-access.js';
 import type { ClassroomFeedService } from './services/classroom-feed-service.js';
 
@@ -649,6 +650,29 @@ export function setupPresence({
       socket.join(data.lessonId);
       plog.info(`[Presence] Student ${data.studentId} entered lesson ${data.lessonId}`);
       broadcastPresence();
+
+      // IL0P8P：课节设置了「学生进入默认锁定」时，学生在课中进入即按该值锁定。
+      // 只对课中（有进行中的课堂会话）生效；教师/管理员视角不锁；
+      // 应用失败只记日志，不影响进入课节本身。
+      if (!isTeacherOrAdmin) {
+        try {
+          const appliedMode = applyLessonDefaultLockOnEnter(kernelContainer.db, {
+            studentId: data.studentId,
+            lessonId: data.lessonId,
+          });
+          if (appliedMode) {
+            io.to(userRoom(String(data.studentId))).emit('class-lock-status-changed', {
+              lessonId: data.lessonId,
+              classId: loadInProgressSessionClass(kernelContainer.db, data.lessonId),
+              locked: true,
+              mode: appliedMode,
+              target: null,
+            });
+          }
+        } catch (err) {
+          plog.warn({ err }, `[Presence] Failed to apply default lock for ${data.studentId} on ${data.lessonId}`);
+        }
+      }
 
       // Send current active segment if it exists
       const activeSeg = lessonActiveSegments.get(data.lessonId);

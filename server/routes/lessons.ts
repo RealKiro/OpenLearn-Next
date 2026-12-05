@@ -343,6 +343,23 @@ export function registerLessonsRoutes(ctx: ServerContext) {
     }
   });
 
+  // IL0P8P：设置本节课学生进入时的默认锁定状态（none / full / navigation）
+  app.put('/api/lessons/:id/default-lock-mode', requireAuth('teacher', 'administrator'), async (req, res) => {
+    try {
+      const { id } = req.params;
+      const ownership = checkLessonOwnership(req, id);
+      if (!ownership.allowed) {
+        return res.status(ownership.status).json({ success: false, error: ownership.error });
+      }
+
+      const { defaultLockMode } = req.body ?? {};
+      const result = lessonService.updateDefaultLockMode(id, defaultLockMode);
+      res.json(result);
+    } catch (e) {
+      sendSafeError(res, e);
+    }
+  });
+
   // ── 交互白板 API ──────────────────────────────────────────────────────────
   app.get('/api/lessons/:id/whiteboard', requireScopedAuth('class-member'), (req, res) => {
     try {

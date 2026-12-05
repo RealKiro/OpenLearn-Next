@@ -1,7 +1,7 @@
 {
   "_comment": "数据库结构金样（自动生成，勿手改）：空库跑完 migrations/ 全部迁移后的表→列快照。启动时 assertSchemaMatchesGolden 以子集校验（实际库缺金样结构即拒绝启动；多出的表/列不报错）。改迁移后请运行 pnpm db:gen-golden 再生成。",
-  "migrationCount": 92,
-  "generatedAt": "2026-12-05T03:05:40.301Z",
+  "migrationCount": 93,
+  "generatedAt": "2026-12-05T14:56:55.582Z",
   "tables": {
     "_academic_year_backfill": ["backfilled_at", "id"],
     "_class_passcode_encryption": ["id", "note"],
@@ -605,6 +605,7 @@
       "course_id",
       "created_at",
       "creator_id",
+      "default_lock_mode",
       "delivery_mode",
       "id",
       "mode_pack_id",

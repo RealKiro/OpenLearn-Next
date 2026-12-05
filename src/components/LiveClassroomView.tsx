@@ -1639,6 +1639,7 @@ export function LiveClassroomView({
       <ClassroomToolbarSetupDialog
         open={showToolbarSetup}
         lang={lang === 'zh' ? 'zh' : 'en'}
+        lessonId={selectedLesson}
         onDismiss={() => setToolbarSetupLessonId(selectedLesson)}
       />
     </div>

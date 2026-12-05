@@ -14,6 +14,7 @@ import { lessonActiveSegments, clearLessonRuntimeState } from '../shared-state.j
 import type { Pagination } from '../utils/pagination.js';
 import { buildLessonVisibilityClause, isAdministrator, type LessonVisibilityScope } from './class-access.js';
 import { resolveLessonModeBinding } from './mode-pack-catalog.js';
+import { normalizeLessonDefaultLockMode } from './lesson-default-lock.js';
 
 export interface LessonOwnershipResult {
   allowed: boolean;
@@ -269,6 +270,25 @@ export class LessonService {
       message:
         'progress_mode / progress_conditions 已废弃。进入条件请写在 lessons.timeline 每个环节的 gates 上。gated 模式仅在环节没有 gates 时作为兼容回退。',
     };
+  }
+
+  /**
+   * 设置本节课「学生进入默认锁定」模式（IL0P8P）。
+   *
+   * 只写课节自身，不动任何 student 行；学生进入课节时由 presence 的
+   * enter-lesson 处理器按此值落一次学生级锁定。
+   */
+  public updateDefaultLockMode(lessonId: string, defaultLockMode: unknown) {
+    const mode = normalizeLessonDefaultLockMode(defaultLockMode);
+    if (!mode) {
+      throw Object.assign(new Error('defaultLockMode 必须是 none / full / navigation 之一'), { status: 400 });
+    }
+
+    this.db
+      .prepare('UPDATE lessons SET default_lock_mode = ?, updated_at = ? WHERE id = ?')
+      .run(mode, Date.now(), lessonId);
+
+    return { success: true, lessonId, defaultLockMode: mode };
   }
 
   /**

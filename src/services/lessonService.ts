@@ -33,6 +33,27 @@ export async function postCloneLesson(lessonId: string): Promise<{ ok: boolean; 
   return { ok: true, data: await res.json().catch(() => ({})) };
 }
 
+/** 读取单个课节（含 default_lock_mode 等 per-lesson 设置）。 */
+export async function getLesson(lessonId: string): Promise<{ ok: boolean; data?: Record<string, unknown> }> {
+  const res = await fetch(`/api/lessons/${encodeURIComponent(lessonId)}`);
+  if (!res.ok) return { ok: false, data: await res.json().catch(() => ({})) };
+  return { ok: true, data: await res.json().catch(() => ({})) };
+}
+
+/** 设置本节课「学生进入默认锁定」（IL0P8P）：none / full / navigation。 */
+export async function updateLessonDefaultLockMode(
+  lessonId: string,
+  defaultLockMode: 'none' | 'full' | 'navigation',
+): Promise<{ ok: boolean; data?: Record<string, unknown> }> {
+  const res = await fetch(`/api/lessons/${encodeURIComponent(lessonId)}/default-lock-mode`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ defaultLockMode }),
+  });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, data };
+}
+
 export async function getLessonWhiteboard(lessonId: string): Promise<{ ok: boolean; data?: any }> {
   const res = await fetch(`/api/lessons/${lessonId}/whiteboard`);
   if (!res.ok) return { ok: false };

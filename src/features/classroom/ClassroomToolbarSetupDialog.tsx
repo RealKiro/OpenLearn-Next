@@ -8,6 +8,7 @@ import AccessibleDialog, {
   DialogTitle,
 } from '../../components/AccessibleDialog';
 import { ClassroomToolbarFeatureSettings } from './ClassroomToolbarFeatureSettings';
+import { LessonDefaultLockSetting } from './LessonDefaultLockSetting';
 import { useClassroomToolbarVisibility } from './classroomToolbarVisibility';
 
 /**
@@ -17,10 +18,13 @@ import { useClassroomToolbarVisibility } from './classroomToolbarVisibility';
 export function ClassroomToolbarSetupDialog({
   open,
   lang = 'zh',
+  lessonId,
   onDismiss,
 }: {
   open: boolean;
   lang?: 'zh' | 'en';
+  /** 当前授课课节：用于读写本节课「学生进入默认锁定」 */
+  lessonId?: string | null;
   onDismiss: () => void;
 }) {
   const titleId = useId();
@@ -54,7 +58,10 @@ export function ClassroomToolbarSetupDialog({
         </DialogHeader>
 
         <DialogBody>
-          <ClassroomToolbarFeatureSettings lang={lang} />
+          <div className="space-y-3">
+            <LessonDefaultLockSetting lessonId={lessonId} lang={lang} />
+            <ClassroomToolbarFeatureSettings lang={lang} />
+          </div>
         </DialogBody>
 
         <DialogFooter className="justify-between">
