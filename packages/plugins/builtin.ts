@@ -14,6 +14,7 @@ import {
 } from '../core/di/interfaces.js';
 import type { PluginContext } from '@openlearn/plugin-sdk';
 import { hasDataSubmission, hasScoreDisplay, injectScoreSubmissionUsingAI } from './ai-submit-injector.js';
+import { insertCoursewareWithImportPolicy, resolveCoursewareImportPolicy } from './courseware-policy-import.js';
 import { SCORE_MONITOR_SCRIPT, SCORE_MONITOR_SCRIPT_ID, SCORE_MONITOR_SCRIPT_OWNER } from './score-monitor-script.js';
 import {
   ANSWER_DETAIL_PROBE_ID,
@@ -1619,6 +1620,20 @@ export const BuiltinPlugin = {
             type: 'BOOLEAN',
             description: '命中相同内容时仍然上传（默认 false，返回 409 COURSEWARE_DUPLICATE）',
           },
+          policy: {
+            type: 'OBJECT',
+            description:
+              '导入期课件策略（IL0P8S）：与系统设置「课件策略」同语义。不传则按系统默认值（自动提交 off + 网络 self）落地',
+            properties: {
+              autoSubmit: { type: 'STRING', description: '自动提交："on" 或 "off"（默认 off）' },
+              network: { type: 'STRING', description: '网络范围："self" 或 "https"（默认 self）' },
+            },
+          },
+          confirmEscalation: {
+            type: 'BOOLEAN',
+            description:
+              'network 为 "https" 时必须显式传 true（放开外网会让学生作答数据离开本平台，与批量策略接口同口径）',
+          },
         },
         required: ['name', 'filename', 'base64Data'],
       },
@@ -1627,7 +1642,11 @@ export const BuiltinPlugin = {
     await commandBus.registerHandler(uploadCoursewareCmdType, {
       async execute(command) {
         const payload = command.payload as any;
-        const { name, filename, base64Data, allowDuplicate } = payload;
+        const { name, filename, base64Data, allowDuplicate, policy, confirmEscalation } = payload;
+
+        // IL0P8S：导入期策略。**必须在落盘前**完成校验 —— 非法值、
+        // 未显式确认的「放开 https」都要在写文件之前失败，避免留下孤儿目录。
+        const importPolicy = resolveCoursewareImportPolicy(policy, confirmEscalation);
 
         // IL00IP：上传者快照在这里算一次，四个分支（HTML / ZIP / 两个 AI 派生版本）共用。
         const uploaderId = actorUserId(command.actorId);
@@ -1672,19 +1691,22 @@ export const BuiltinPlugin = {
           writeProtocolSidecar(storageDir, protocol);
 
           const coursewareId = 'cw_' + crypto.randomBytes(8).toString('hex');
-          insertCoursewareRow(db, {
-            id: coursewareId,
-            uuid,
-            name,
-            type: 'html',
-            entry: entryName,
-            createdAt: Date.now(),
-            originalName: filename,
-            sizeBytes: fileBuffer.length,
-            uploaderId,
-            uploaderName,
-            contentHash,
-          });
+          // IL0P8S：建行与落策略在同一事务里 —— 课件一出现就带着策略。
+          insertCoursewareWithImportPolicy(db, coursewareId, importPolicy, () =>
+            insertCoursewareRow(db, {
+              id: coursewareId,
+              uuid,
+              name,
+              type: 'html',
+              entry: entryName,
+              createdAt: Date.now(),
+              originalName: filename,
+              sizeBytes: fileBuffer.length,
+              uploaderId,
+              uploaderName,
+              contentHash,
+            }),
+          );
 
           // 同步登记到系统资源库（原生表，随平台持久化，不受插件卸载影响）
           try {
@@ -1725,20 +1747,23 @@ export const BuiltinPlugin = {
                 }
                 writeProtocolSidecar(newStorageDir, protocol);
 
-                insertCoursewareRow(db, {
-                  id: newCwId,
-                  uuid: newUuid,
-                  name: `[自动提交版] ${name}`,
-                  type: 'html',
-                  entry: entryName,
-                  createdAt: Date.now() + 10,
-                  originalName: filename,
-                  sizeBytes: Buffer.byteLength(modified, 'utf8'),
-                  uploaderId,
-                  uploaderName,
-                  // 派生版本内容已注入自动提交，与源课件不同；仍写哈希供后续分组使用。
-                  contentHash: hashCoursewareFile(entryName, Buffer.from(modified, 'utf8')),
-                });
+                // 派生版本继承导入期策略：它和源课件是同一份课件的两个版本。
+                insertCoursewareWithImportPolicy(db, newCwId, importPolicy, () =>
+                  insertCoursewareRow(db, {
+                    id: newCwId,
+                    uuid: newUuid,
+                    name: `[自动提交版] ${name}`,
+                    type: 'html',
+                    entry: entryName,
+                    createdAt: Date.now() + 10,
+                    originalName: filename,
+                    sizeBytes: Buffer.byteLength(modified, 'utf8'),
+                    uploaderId,
+                    uploaderName,
+                    // 派生版本内容已注入自动提交，与源课件不同；仍写哈希供后续分组使用。
+                    contentHash: hashCoursewareFile(entryName, Buffer.from(modified, 'utf8')),
+                  }),
+                );
 
                 await eventBus.publish({
                   id: uuidv7(),
@@ -1754,7 +1779,7 @@ export const BuiltinPlugin = {
             console.error('Failed to create AI auto-submit version for html upload:', aiErr);
           }
 
-          return { success: true, id: coursewareId, uuid, name, entry: entryName, protocol };
+          return { success: true, id: coursewareId, uuid, name, entry: entryName, protocol, policy: importPolicy };
         } else {
           // Zip file unzipping - using direct load since JSZip is required
           const JSZip = (await import('jszip')).default;
@@ -1852,20 +1877,23 @@ export const BuiltinPlugin = {
 
           if (entry) {
             const coursewareId = 'cw_' + crypto.randomBytes(8).toString('hex');
-            insertCoursewareRow(db, {
-              id: coursewareId,
-              uuid,
-              name,
-              type: 'folder',
-              entry,
-              createdAt: Date.now(),
-              originalName: filename,
-              // 解包后写入磁盘的字节总和即预检阶段累加的 uncompressedSize。
-              sizeBytes: totalUncompressedBytes,
-              uploaderId,
-              uploaderName,
-              contentHash,
-            });
+            // IL0P8S：建行与落策略在同一事务里 —— 课件一出现就带着策略。
+            insertCoursewareWithImportPolicy(db, coursewareId, importPolicy, () =>
+              insertCoursewareRow(db, {
+                id: coursewareId,
+                uuid,
+                name,
+                type: 'folder',
+                entry,
+                createdAt: Date.now(),
+                originalName: filename,
+                // 解包后写入磁盘的字节总和即预检阶段累加的 uncompressedSize。
+                sizeBytes: totalUncompressedBytes,
+                uploaderId,
+                uploaderName,
+                contentHash,
+              }),
+            );
 
             // 同步登记到系统资源库（folder 型：文件数组 JSON，二进制走 base64）
             try {
@@ -1913,20 +1941,23 @@ export const BuiltinPlugin = {
                     fs.writeFileSync(path.join(newStorageDir, entry), modified);
                     writeProtocolSidecar(newStorageDir, protocol);
 
-                    insertCoursewareRow(db, {
-                      id: newCwId,
-                      uuid: newUuid,
-                      name: `[自动提交版] ${name}`,
-                      type: 'folder',
-                      entry,
-                      createdAt: Date.now() + 10,
-                      originalName: filename,
-                      sizeBytes: totalUncompressedBytes,
-                      uploaderId,
-                      uploaderName,
-                      // 复制目录后只替换了入口页，哈希必须按新目录重算。
-                      contentHash: hashCoursewareDirectory(newStorageDir),
-                    });
+                    // 派生版本继承导入期策略：它和源课件是同一份课件的两个版本。
+                    insertCoursewareWithImportPolicy(db, newCwId, importPolicy, () =>
+                      insertCoursewareRow(db, {
+                        id: newCwId,
+                        uuid: newUuid,
+                        name: `[自动提交版] ${name}`,
+                        type: 'folder',
+                        entry,
+                        createdAt: Date.now() + 10,
+                        originalName: filename,
+                        sizeBytes: totalUncompressedBytes,
+                        uploaderId,
+                        uploaderName,
+                        // 复制目录后只替换了入口页，哈希必须按新目录重算。
+                        contentHash: hashCoursewareDirectory(newStorageDir),
+                      }),
+                    );
 
                     await eventBus.publish({
                       id: uuidv7(),
@@ -1943,7 +1974,7 @@ export const BuiltinPlugin = {
               console.error('Failed to create AI auto-submit version for zip auto-confirm:', aiErr);
             }
 
-            return { success: true, id: coursewareId, uuid, name, entry, protocol };
+            return { success: true, id: coursewareId, uuid, name, entry, protocol, policy: importPolicy };
           } else {
             if (allHtmlCandidates.length === 0) {
               throw new Error('No HTML entry page found in ZIP archive');
@@ -1955,6 +1986,8 @@ export const BuiltinPlugin = {
               uuid,
               name,
               protocol,
+              // ZIP 尚未建行：策略随这次上传的请求带下去，在 confirm 落库时生效。
+              policy: importPolicy,
             };
           }
         }
@@ -1974,6 +2007,20 @@ export const BuiltinPlugin = {
           uuid: { type: 'STRING', description: '上传课件的已生成 UUID' },
           name: { type: 'STRING', description: '课件名称' },
           entry: { type: 'STRING', description: '选定的入口 HTML 文件路径' },
+          policy: {
+            type: 'OBJECT',
+            description:
+              '导入期课件策略（IL0P8S）：ZIP 多入口时随上传请求一起带下来，在建行时生效；不传则按系统默认值落地',
+            properties: {
+              autoSubmit: { type: 'STRING', description: '自动提交："on" 或 "off"（默认 off）' },
+              network: { type: 'STRING', description: '网络范围："self" 或 "https"（默认 self）' },
+            },
+          },
+          confirmEscalation: {
+            type: 'BOOLEAN',
+            description:
+              'network 为 "https" 时必须显式传 true（放开外网会让学生作答数据离开本平台，与批量策略接口同口径）',
+          },
         },
         required: ['uuid', 'name', 'entry'],
       },
@@ -1982,17 +2029,17 @@ export const BuiltinPlugin = {
     await commandBus.registerHandler(confirmCoursewareCmdType, {
       async execute(command) {
         const payload = command.payload as any;
-        const { uuid, name, entry } = payload;
+        const { uuid, name, entry, policy, confirmEscalation } = payload;
+
+        // IL0P8S：策略随上传请求带下来，在建行的同一事务里生效（不再二次询问）。
+        const importPolicy = resolveCoursewareImportPolicy(policy, confirmEscalation);
 
         const coursewareId = 'cw_' + crypto.randomBytes(8).toString('hex');
         const storageDir = path.resolve(resolveDataDir(), 'storage', 'courseware', uuid);
-        db.prepare('INSERT INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
-          coursewareId,
-          uuid,
-          name,
-          'folder',
-          entry,
-          Date.now(),
+        insertCoursewareWithImportPolicy(db, coursewareId, importPolicy, () =>
+          db
+            .prepare('INSERT INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+            .run(coursewareId, uuid, name, 'folder', entry, Date.now()),
         );
         // IL0AY5 P3-a：ZIP 上传阶段已做过重复拦截，这里只需把已落盘内容树的哈希写回。
         // 迁移 092 之前的库没有该列，忽略即可（与上传链路同一降级口径）。
@@ -2032,9 +2079,14 @@ export const BuiltinPlugin = {
                 fs.writeFileSync(path.join(newStorageDir, entry), modified);
                 writeProtocolSidecar(newStorageDir, protocol);
 
-                db.prepare(
-                  'INSERT INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-                ).run(newCwId, newUuid, `[自动提交版] ${name}`, 'folder', entry, Date.now() + 10);
+                // 派生版本继承导入期策略。
+                insertCoursewareWithImportPolicy(db, newCwId, importPolicy, () =>
+                  db
+                    .prepare(
+                      'INSERT INTO courseware (id, uuid, name, type, entry, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+                    )
+                    .run(newCwId, newUuid, `[自动提交版] ${name}`, 'folder', entry, Date.now() + 10),
+                );
                 try {
                   db.prepare('UPDATE courseware SET content_sha256 = ? WHERE id = ?').run(
                     hashCoursewareDirectory(newStorageDir),
@@ -2059,7 +2111,7 @@ export const BuiltinPlugin = {
           console.error('Failed to create AI auto-submit version for manual confirm:', aiErr);
         }
 
-        return { success: true, id: coursewareId, uuid, name, entry, protocol };
+        return { success: true, id: coursewareId, uuid, name, entry, protocol, policy: importPolicy };
       },
     });
 

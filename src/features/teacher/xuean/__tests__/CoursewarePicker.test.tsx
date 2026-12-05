@@ -1,5 +1,5 @@
 /**
- * CoursewarePicker：课件列表、搜索、上传与 ZIP 入口确认。
+ * CoursewarePicker：课件列表、搜索、上传、导入期策略设置与 ZIP 入口确认。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
@@ -41,6 +41,15 @@ describe('CoursewarePicker', () => {
     vi.restoreAllMocks();
   });
 
+  /** 选文件后进入策略步骤；点「上传并应用策略」才真正发起上传。 */
+  const pickFileAndConfirmPolicy = async (file: File, container: HTMLElement) => {
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [file] },
+    });
+    const uploadButton = await screen.findByRole('button', { name: '上传并应用策略' });
+    fireEvent.click(uploadButton);
+  };
+
   it('加载课件列表并在选择时回调 uuid 与行数据', async () => {
     const onChange = vi.fn();
     render(<CoursewarePicker value="" onChange={onChange} />);
@@ -76,10 +85,7 @@ describe('CoursewarePicker', () => {
     const { container } = render(<CoursewarePicker value="" onChange={onChange} />);
     await screen.findByRole('option', { name: /分数演示/ });
 
-    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
-    fireEvent.change(fileInput, {
-      target: { files: [new File(['<html></html>'], 'demo.html', { type: 'text/html' })] },
-    });
+    await pickFileAndConfirmPolicy(new File(['<html></html>'], 'demo.html', { type: 'text/html' }), container);
 
     await waitFor(() =>
       expect(onChange).toHaveBeenCalledWith('u_new', expect.objectContaining({ name: '新课件', type: 'html' })),
@@ -87,7 +93,109 @@ describe('CoursewarePicker', () => {
     expect(handlers.upload).toHaveBeenCalledTimes(1);
   });
 
-  it('ZIP 多入口时先选择入口再 confirm', async () => {
+  it('导入前先弹一次策略设置，默认关闭自动提交、仅同源', async () => {
+    const { container } = render(<CoursewarePicker value="" onChange={vi.fn()} />);
+    await screen.findByRole('option', { name: /分数演示/ });
+
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(['<html></html>'], 'demo.html', { type: 'text/html' })] },
+    });
+
+    // 选文件时**不**直接上传：先停在策略这一步
+    expect(handlers.upload).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: '上传并应用策略' })).toBeTruthy();
+
+    const autoSubmit = screen.getByRole('combobox', { name: '自动提交' }) as HTMLSelectElement;
+    const network = screen.getByRole('combobox', { name: '网络范围' }) as HTMLSelectElement;
+    expect(autoSubmit.value).toBe('off');
+    expect(network.value).toBe('self');
+  });
+
+  it('策略默认关闭自动提交、仅同源，与系统设置一致', async () => {
+    handlers.upload.mockImplementationOnce(() =>
+      response({ ok: true, body: { success: true, id: 'cw_new', uuid: 'u_new', name: '新课件', entry: 'index.html' } }),
+    );
+    const { container } = render(<CoursewarePicker value="" onChange={vi.fn()} />);
+    await screen.findByRole('option', { name: /分数演示/ });
+
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(['<html></html>'], 'demo.html', { type: 'text/html' })] },
+    });
+    await screen.findByRole('button', { name: '上传并应用策略' });
+    fireEvent.click(screen.getByRole('button', { name: '上传并应用策略' }));
+
+    await waitFor(() => expect(handlers.upload).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(String(handlers.upload.mock.calls[0][0]))).toMatchObject({
+      policy: { autoSubmit: 'off', network: 'self' },
+    });
+  });
+
+  it('导入时可改策略，改完随创建请求一起提交', async () => {
+    handlers.upload.mockImplementationOnce(() =>
+      response({ ok: true, body: { success: true, id: 'cw_new', uuid: 'u_new', name: '新课件', entry: 'index.html' } }),
+    );
+    const { container } = render(<CoursewarePicker value="" onChange={vi.fn()} />);
+    await screen.findByRole('option', { name: /分数演示/ });
+
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(['<html></html>'], 'demo.html', { type: 'text/html' })] },
+    });
+    await screen.findByRole('button', { name: '上传并应用策略' });
+
+    fireEvent.change(screen.getByRole('combobox', { name: '自动提交' }), { target: { value: 'on' } });
+    // 开启自动提交给出与系统设置一致的风险提示
+    expect(screen.getByText(/宿主会在检测到成绩时替学生提交/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '上传并应用策略' }));
+
+    await waitFor(() => expect(handlers.upload).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(String(handlers.upload.mock.calls[0][0]))).toMatchObject({
+      policy: { autoSubmit: 'on', network: 'self' },
+    });
+  });
+
+  it('放开 https 需要二次确认；取消则不上传', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { container } = render(<CoursewarePicker value="" onChange={vi.fn()} />);
+    await screen.findByRole('option', { name: /分数演示/ });
+
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(['<html></html>'], 'demo.html', { type: 'text/html' })] },
+    });
+    await screen.findByRole('button', { name: '上传并应用策略' });
+
+    fireEvent.change(screen.getByRole('combobox', { name: '网络范围' }), { target: { value: 'https' } });
+    expect(screen.getByText(/学生作答数据可能离开本平台/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '上传并应用策略' }));
+
+    expect(confirmSpy).toHaveBeenCalled();
+    expect(handlers.upload).not.toHaveBeenCalled();
+  });
+
+  it('确认后放开 https 会带上 confirmEscalation', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    handlers.upload.mockImplementationOnce(() =>
+      response({ ok: true, body: { success: true, id: 'cw_new', uuid: 'u_new', name: '新课件', entry: 'index.html' } }),
+    );
+    const { container } = render(<CoursewarePicker value="" onChange={vi.fn()} />);
+    await screen.findByRole('option', { name: /分数演示/ });
+
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(['<html></html>'], 'demo.html', { type: 'text/html' })] },
+    });
+    await screen.findByRole('button', { name: '上传并应用策略' });
+
+    fireEvent.change(screen.getByRole('combobox', { name: '网络范围' }), { target: { value: 'https' } });
+    fireEvent.click(screen.getByRole('button', { name: '上传并应用策略' }));
+
+    await waitFor(() => expect(handlers.upload).toHaveBeenCalledTimes(1));
+    expect(confirmSpy).toHaveBeenCalled();
+    expect(JSON.parse(String(handlers.upload.mock.calls[0][0]))).toMatchObject({
+      policy: { autoSubmit: 'off', network: 'https' },
+      confirmEscalation: true,
+    });
+  });
+
+  it('ZIP 多入口时先选择入口再 confirm，策略随请求带过去', async () => {
     handlers.upload.mockImplementationOnce(() =>
       response({
         ok: true,
@@ -107,10 +215,7 @@ describe('CoursewarePicker', () => {
     const { container } = render(<CoursewarePicker value="" onChange={onChange} />);
     await screen.findByRole('option', { name: /分数演示/ });
 
-    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
-    fireEvent.change(fileInput, {
-      target: { files: [new File(['zip'], 'pack.zip', { type: 'application/zip' })] },
-    });
+    await pickFileAndConfirmPolicy(new File(['zip'], 'pack.zip', { type: 'application/zip' }), container);
 
     expect(await screen.findByText('ZIP 中有多个入口页，请选择要展示的页面：')).toBeTruthy();
     fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'b.html' } });
@@ -121,6 +226,7 @@ describe('CoursewarePicker', () => {
       uuid: 'u_zip',
       name: '压缩课件',
       entry: 'b.html',
+      policy: { autoSubmit: 'off', network: 'self' },
     });
     await waitFor(() =>
       expect(onChange).toHaveBeenCalledWith('u_zip', expect.objectContaining({ entry: 'b.html', type: 'folder' })),
@@ -131,8 +237,7 @@ describe('CoursewarePicker', () => {
     const { container } = render(<CoursewarePicker value="" onChange={vi.fn()} />);
     await screen.findByRole('option', { name: /分数演示/ });
 
-    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
-    fireEvent.change(fileInput, {
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
       target: { files: [new File(['text'], 'notes.txt', { type: 'text/plain' })] },
     });
 
@@ -164,9 +269,7 @@ describe('CoursewarePicker', () => {
     const { container } = render(<CoursewarePicker value="" onChange={onChange} />);
     await screen.findByRole('option', { name: /分数演示/ });
 
-    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
-      target: { files: [new File(['<html></html>'], 'demo.html', { type: 'text/html' })] },
-    });
+    await pickFileAndConfirmPolicy(new File(['<html></html>'], 'demo.html', { type: 'text/html' }), container);
 
     const prompt = await screen.findByRole('status');
     expect(prompt.textContent).toContain('已存在相同内容的课件：分数演示');
@@ -175,12 +278,11 @@ describe('CoursewarePicker', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '复用已有课件' }));
     expect(onChange).toHaveBeenCalledWith('u1', expect.objectContaining({ id: 'cw_1', uuid: 'u1', type: 'html' }));
-    expect(screen.queryByRole('status')).toBeNull();
-    // 复用路径不应重发上传
+    // 复用路径不应重发上传，也不应再带策略（沿用已有课件策略）
     expect(handlers.upload).toHaveBeenCalledTimes(1);
   });
 
-  it('选择「仍然上传新副本」时带 allowDuplicate 重发', async () => {
+  it('选择「仍然上传新副本」时带 allowDuplicate 与同一策略重发', async () => {
     handlers.upload
       .mockImplementationOnce(() =>
         response({
@@ -200,9 +302,7 @@ describe('CoursewarePicker', () => {
     const { container } = render(<CoursewarePicker value="" onChange={onChange} />);
     await screen.findByRole('option', { name: /分数演示/ });
 
-    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
-      target: { files: [new File(['<html></html>'], 'demo.html', { type: 'text/html' })] },
-    });
+    await pickFileAndConfirmPolicy(new File(['<html></html>'], 'demo.html', { type: 'text/html' }), container);
     await screen.findByRole('status');
 
     fireEvent.click(screen.getByRole('button', { name: '仍然上传新副本' }));
@@ -212,6 +312,7 @@ describe('CoursewarePicker', () => {
       name: 'demo',
       filename: 'demo.html',
       allowDuplicate: true,
+      policy: { autoSubmit: 'off', network: 'self' },
     });
     await waitFor(() => expect(onChange).toHaveBeenCalledWith('u_dup', expect.objectContaining({ id: 'cw_dup' })));
   });

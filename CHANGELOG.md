@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Features
 
+- **导入互动课件时设置课件策略（Issue IL0P8S）**：教师在「互动课件」上传流程里先弹一次策略设置，选项、默认值（自动提交 `off` / 网络 `self`）与风险提示与系统设置「课件策略」完全一致 —— 两处共用新组件 `src/features/courseware/CoursewarePolicyFields.tsx`，不再各写一份文案。**方案 A**：上传者本人设置、随课件创建立即生效，管理员事后仍可在系统设置里改回。
+
+  服务端：`courseware.upload` / `courseware.confirm` 命令新增可选 `policy`（`{ autoSubmit, network }`）与 `confirmEscalation`；值域与写库复用 IL0P7A 引入的共享实现（`packages/plugins/courseware-policy-batch.ts` 的 `normalizeCoursewarePolicyPatch` / `updateCoursewarePolicies`），**不新增第二套值域或写路径**；`network: 'https'` 必须显式 `confirmEscalation: true`，否则 400 `COURSEWARE_ESCALATION_CONFIRMATION_REQUIRED`（与批量接口同码）。建行与落策略在**同一个事务**里完成（`packages/plugins/courseware-policy-import.ts`），课件一出现就带着策略，不留「课件已建、策略未设」的中间态；策略校验发生在落盘前，非法入参不留孤儿目录。ZIP 多入口时策略随上传请求带下来、由 confirm 建行时落库（教师不被二次询问）；AI 派生的「[自动提交版]」继承同一策略；旧库缺策略列时降级为默认策略而不是导入失败。响应新增 `policy` 回显生效策略。
+
 - **课件策略批量操作（Issue IL0P7A / IL0AY5 P3-c）**：管理页「课件策略」新增本页多选与批量策略写入，动作收敛为 4 个固定值：`auto-submit-off`（只关自动提交）、`network-self`（只收回同源）、`tighten`（两者同时收紧）、`network-https`（放开外网 https）。新增命令 `courseware.batch_update_policy` 与 `POST /api/courseware/policies/batch`（仅管理员，`lesson:write`）：`ids` 去重后必须 1–200 条，**全有或全无**——任一 id 已不存在则整批不写并返回 409 + `missing`；返回区分 `updatedIds`（真实变化，带 before/after）与 `unchangedIds`（已是目标值）。`network-https` 必须带 `confirmEscalation: true`，否则 400，避免只靠前端确认就放大课件 CSP 放行面；前端在原生 `confirm` 中文案写明影响数量与「学生作答数据可能离开本平台」。一批只发一条 `courseware.policy_batch_updated` 事件（payload 含 action / actorId / 更新前后快照）；单条 `PATCH /:id/policy` 改为复用同一写实现并同样发事件，结束「单条改策略无审计」的历史。刻意不标 `isHighRisk`（该标记对 administrator 直接放行，标了只制造「有审批闸」的错觉）。界面无选中时不渲染工具栏，有选中时出现「已选 N 项 / 选择本页全部 / 清除选择」+ 4 个动作按钮；成功后清空选中并重拉当前页，失败复用现有错误区展示服务端返回与缺失 id。
 
 - **第三方插件标注适配平台版本，超范围时在插件页醒目警告（Issue IL0HAI）**：`manifest.engines.openlearn` 此前只有安装/升级/重启恢复会校验，**启用路径完全不查** —— 平台升级后不兼容的插件仍能被启用，运行时才炸，而重启后又被打成 ERROR，同一份插件在两条路径上结论相反。现在把判定收敛到单一实现 `packages/core/plugin-host/platform-compat.ts`（四态：兼容 / 未声明 / 超范围 / 声明非法），安装、升级、**启用**、热重载、重启恢复五条路径共用同一结论；不兼容时抛带错误码的 `PlatformIncompatibleError`（`PLUGIN_ENGINE_INCOMPATIBLE`，HTTP 400），消息文本保持与原实现一致。

@@ -73,11 +73,20 @@ export function registerCoursewareRoutes(ctx: ServerContext) {
   // ── 1. 基础课件包管理（CommandBus）────────────────────────────────────────
   app.post('/api/courseware/upload', requireAuth('teacher', 'administrator'), async (req, res) => {
     try {
-      const { name, filename, base64Data, allowDuplicate } = req.body;
+      const { name, filename, base64Data, allowDuplicate, policy, confirmEscalation } = req.body;
       const actorId = getActorId(req) || 'teacher';
       const cmd = kernelContainer.commandBus.createCommand(
         'courseware.upload',
-        { name, filename, base64Data, allowDuplicate: allowDuplicate === true },
+        {
+          name,
+          filename,
+          base64Data,
+          allowDuplicate: allowDuplicate === true,
+          // IL0P8S：导入期策略 —— 教师在导入时设置，随课件创建立即生效。
+          // 未传 policy 时按系统默认值（自动提交 off + 网络 self）落地，与既有行为一致。
+          policy,
+          confirmEscalation: confirmEscalation === true,
+        },
         actorId,
       );
       const result = await kernelContainer.commandBus.execute(cmd);
@@ -98,9 +107,20 @@ export function registerCoursewareRoutes(ctx: ServerContext) {
 
   app.post('/api/courseware/confirm', requireAuth('teacher', 'administrator'), async (req, res) => {
     try {
-      const { uuid, name, entry } = req.body;
+      const { uuid, name, entry, policy, confirmEscalation } = req.body;
       const actorId = getActorId(req) || 'teacher';
-      const cmd = kernelContainer.commandBus.createCommand('courseware.confirm', { uuid, name, entry }, actorId);
+      const cmd = kernelContainer.commandBus.createCommand(
+        'courseware.confirm',
+        {
+          uuid,
+          name,
+          entry,
+          // IL0P8S：ZIP 多入口时，策略随上传请求带下来，在建行时生效（不二次询问）。
+          policy,
+          confirmEscalation: confirmEscalation === true,
+        },
+        actorId,
+      );
       const result = await kernelContainer.commandBus.execute(cmd);
       res.json(result);
     } catch (e: any) {

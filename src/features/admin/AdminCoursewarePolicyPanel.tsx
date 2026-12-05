@@ -21,10 +21,13 @@ import {
   X,
 } from 'lucide-react';
 import { listFromEnvelope } from '../../utils/listEnvelope';
+import {
+  CoursewarePolicyFields,
+  type CoursewareAutoSubmitPolicy as AutoSubmit,
+  type CoursewareNetworkPolicy as Network,
+} from '../courseware/CoursewarePolicyFields';
 
 type Lang = 'zh' | 'en';
-type AutoSubmit = 'on' | 'off';
-type Network = 'self' | 'https';
 
 interface CoursewareUsage {
   lessonCount: number;
@@ -702,58 +705,15 @@ export function AdminCoursewarePolicyPanel({ lang }: { lang: Lang }) {
                     </div>
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="text-xs font-semibold text-gray-600 space-y-1">
-                      <span>{zh ? '自动提交' : 'Auto-submit'}</span>
-                      <select
-                        value={draft.autoSubmit}
-                        onChange={(e) =>
-                          setDrafts((prev) => ({
-                            ...prev,
-                            [row.id]: { ...draft, autoSubmit: e.target.value as AutoSubmit },
-                          }))
-                        }
-                        disabled={saving}
-                        className="w-full px-2 py-1.5 text-xs border border-gray-200 rounded-lg bg-white cursor-pointer"
-                      >
-                        <option value="off">{zh ? '关闭（推荐）' : 'Off (recommended)'}</option>
-                        <option value="on">{zh ? '开启' : 'On'}</option>
-                      </select>
-                    </label>
-
-                    <label className="text-xs font-semibold text-gray-600 space-y-1">
-                      <span>{zh ? '网络范围' : 'Network scope'}</span>
-                      <select
-                        value={draft.network}
-                        onChange={(e) =>
-                          setDrafts((prev) => ({
-                            ...prev,
-                            [row.id]: { ...draft, network: e.target.value as Network },
-                          }))
-                        }
-                        disabled={saving}
-                        className="w-full px-2 py-1.5 text-xs border border-gray-200 rounded-lg bg-white cursor-pointer"
-                      >
-                        <option value="self">{zh ? "仅同源（'self'）" : "Same origin ('self')"}</option>
-                        <option value="https">{zh ? '允许 https 外网' : 'Allow external https'}</option>
-                      </select>
-                    </label>
-                  </div>
-
-                  {row.auto_submit_policy === 'on' && (
-                    <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
-                      {zh
-                        ? '该课件允许自动提交：宿主会在检测到成绩时替学生提交。仅对信任的课件开启。'
-                        : 'Auto-submit is enabled: the host may submit on behalf of students when it detects a score. Enable only for trusted courseware.'}
-                    </p>
-                  )}
-                  {draft.network === 'https' && (
-                    <p className="text-xs text-rose-700 bg-rose-50 border border-rose-100 rounded-lg px-3 py-2">
-                      {zh
-                        ? '该课件的 CSP 会放行 https 外网请求，学生作答数据可能离开本平台。'
-                        : 'This courseware CSP allows external https requests; student data may leave the platform.'}
-                    </p>
-                  )}
+                  {/* IL0P8S：策略编辑块与「导入互动课件」共用同一份组件，
+                      选项、默认值与风险提示不会出现两套文案。 */}
+                  <CoursewarePolicyFields
+                    value={draft}
+                    onChange={(next) => setDrafts((prev) => ({ ...prev, [row.id]: next }))}
+                    lang={lang}
+                    variant="admin"
+                    disabled={saving}
+                  />
 
                   {row.duplicate && (
                     <p data-testid={`courseware-duplicate-${row.id}`} className="text-xs text-amber-700">

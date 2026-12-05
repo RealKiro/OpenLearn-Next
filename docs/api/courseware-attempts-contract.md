@@ -27,28 +27,28 @@
 
 `server/routes/courseware.ts` 中 `registerCoursewareRoutes` 注册的全部端点（按注册顺序）：
 
-| 方法   | 路径                                           | 角色                   | 用途                                      |
-| ------ | ---------------------------------------------- | ---------------------- | ----------------------------------------- |
-| POST   | `/api/courseware/upload`                       | 教师/管理员            | 上传课件（base64）→ 落 VFS                |
-| POST   | `/api/courseware/confirm`                      | 教师/管理员            | 上传后登记 `courseware` 行                |
-| GET    | `/api/courseware`                              | 任意登录               | 课件列表（**无 `/list` 后缀**）           |
-| GET    | `/api/courseware/duplicates`                   | 任意登录               | 疑似重复课件汇总（只做建议，不合并）      |
-| PATCH  | `/api/courseware/:id/policy`                   | 管理员                 | 单条课件策略（自动提交 / 网络范围）       |
-| POST   | `/api/courseware/policies/batch`               | 管理员                 | 批量策略操作（全有或全无，见 §11.11）     |
-| DELETE | `/api/courseware/:id`                          | 教师/管理员            | 删除课件（**不是 POST**）                 |
-| POST   | `/api/courseware/attempts/:attemptId/log`      | 学生/教师              | 学生答题过程事件流                        |
-| POST   | `/api/courseware/attempts/:attemptId/submit`   | 学生/教师              | 学生最终提交分数                          |
-| POST   | `/api/courseware/attempts/:attemptId/adopt`    | 任意登录               | 把无主 attempt 认领到当前学生名下         |
-| GET    | `/api/courseware/attempts`                     | 任意登录               | 成绩榜（分页信封 + 角色脱敏，见 §4）      |
-| GET    | `/api/courseware/scores/view`                  | 任意登录（学生仅本人） | 课件成绩统一只读视图（attempt + Surface） |
-| GET    | `/api/courseware/attempts/:attemptId/raw`      | 本人/教师              | 拉取 attempt 的原始事件流                 |
-| GET    | `/api/courseware/attempts/:attemptId/progress` | 本人/教师              | 拉取 attempt 当前成绩快照                 |
-| POST   | `/api/courseware/attempts/mark-absent`         | 教师/管理员            | 教师标记缺考                              |
-| POST   | `/api/courseware/attempts/:attemptId/promote`  | 教师/管理员            | 把成绩写入作业/进度                       |
-| POST   | `/api/courseware/attempts/auto-record`         | 教师/管理员            | 按规则批量补录成绩                        |
-| GET    | `/api/courseware/:id/access-token`             | 任意登录               | 铸造绑定 attempt/user 的短时访问令牌      |
-| POST   | `/api/courseware/inline`                       | 任意登录               | 手写 HTML 课件落库（按内容 sha256 幂等）  |
-| GET    | `/api/courseware/:id`                          | 持 `?ct=` 令牌         | 单课件详情（VFS 节点 → HTML）             |
+| 方法   | 路径                                           | 角色                   | 用途                                                    |
+| ------ | ---------------------------------------------- | ---------------------- | ------------------------------------------------------- |
+| POST   | `/api/courseware/upload`                       | 教师/管理员            | 上传课件（base64）→ 落 VFS（可带导入期策略，见 §11.12） |
+| POST   | `/api/courseware/confirm`                      | 教师/管理员            | 上传后登记 `courseware` 行（可带导入期策略）            |
+| GET    | `/api/courseware`                              | 任意登录               | 课件列表（**无 `/list` 后缀**）                         |
+| GET    | `/api/courseware/duplicates`                   | 任意登录               | 疑似重复课件汇总（只做建议，不合并）                    |
+| PATCH  | `/api/courseware/:id/policy`                   | 管理员                 | 单条课件策略（自动提交 / 网络范围）                     |
+| POST   | `/api/courseware/policies/batch`               | 管理员                 | 批量策略操作（全有或全无，见 §11.11）                   |
+| DELETE | `/api/courseware/:id`                          | 教师/管理员            | 删除课件（**不是 POST**）                               |
+| POST   | `/api/courseware/attempts/:attemptId/log`      | 学生/教师              | 学生答题过程事件流                                      |
+| POST   | `/api/courseware/attempts/:attemptId/submit`   | 学生/教师              | 学生最终提交分数                                        |
+| POST   | `/api/courseware/attempts/:attemptId/adopt`    | 任意登录               | 把无主 attempt 认领到当前学生名下                       |
+| GET    | `/api/courseware/attempts`                     | 任意登录               | 成绩榜（分页信封 + 角色脱敏，见 §4）                    |
+| GET    | `/api/courseware/scores/view`                  | 任意登录（学生仅本人） | 课件成绩统一只读视图（attempt + Surface）               |
+| GET    | `/api/courseware/attempts/:attemptId/raw`      | 本人/教师              | 拉取 attempt 的原始事件流                               |
+| GET    | `/api/courseware/attempts/:attemptId/progress` | 本人/教师              | 拉取 attempt 当前成绩快照                               |
+| POST   | `/api/courseware/attempts/mark-absent`         | 教师/管理员            | 教师标记缺考                                            |
+| POST   | `/api/courseware/attempts/:attemptId/promote`  | 教师/管理员            | 把成绩写入作业/进度                                     |
+| POST   | `/api/courseware/attempts/auto-record`         | 教师/管理员            | 按规则批量补录成绩                                      |
+| GET    | `/api/courseware/:id/access-token`             | 任意登录               | 铸造绑定 attempt/user 的短时访问令牌                    |
+| POST   | `/api/courseware/inline`                       | 任意登录               | 手写 HTML 课件落库（按内容 sha256 幂等）                |
+| GET    | `/api/courseware/:id`                          | 持 `?ct=` 令牌         | 单课件详情（VFS 节点 → HTML）                           |
 
 > **路由顺序陷阱**：`/api/courseware/attempts/:attemptId/promote` 等 `:attemptId` 形态的路由与 `/api/courseware/attempts/mark-absent`、`/api/courseware/attempts/auto-record` 这类**字面量**路径共存时，Express 按注册顺序匹配。新增 `/api/courseware/attempts/<字面量>` 端点时必须注册在 `attempts/:attemptId/*` 之前，否则会被当作 attemptId 吞掉。
 >
@@ -637,7 +637,7 @@ socket.on('courseware-attempt-updated', async (payload) => {
 
 ### 11.1 `POST /api/courseware/upload` — 上传课件
 
-**角色**：教师/管理员。**Body**：`{ name, filename, base64Data, allowDuplicate? }`（base64 字符串）。转发 `courseware.upload` 命令，HTML 分支响应 `{ success: true, id, uuid, name, entry, protocol }`（以 `packages/plugins/builtin.ts` 的 `courseware.upload` handler 为准；ZIP 分支会解包并递归登记多个文件）。`protocol` 由解包后的清单识别（`imsmanifest.xml` / `tincan.xml` / `activity.json` / `h5p.json`），并写入存储目录旁车 `.openlearn-courseware.json`；`courseware.type` 仍保持 `html` / `folder` 二态。
+**角色**：教师/管理员。**Body**：`{ name, filename, base64Data, allowDuplicate?, policy?, confirmEscalation? }`（base64 字符串）。转发 `courseware.upload` 命令，HTML 分支响应 `{ success: true, id, uuid, name, entry, protocol, policy }`（以 `packages/plugins/builtin.ts` 的 `courseware.upload` handler 为准；ZIP 分支会解包并递归登记多个文件）。`policy` 为可选的导入期策略，见 §11.12。`protocol` 由解包后的清单识别（`imsmanifest.xml` / `tincan.xml` / `activity.json` / `h5p.json`），并写入存储目录旁车 `.openlearn-courseware.json`；`courseware.type` 仍保持 `html` / `folder` 二态。
 
 **内容去重（IL0AY5 P3-a）**：上传前按「解包后文件树」算 SHA-256（`packages/core/db/courseware-hash.ts`：路径排序、忽略 `__MACOSX/` 与 `.DS_Store`/`Thumbs.db`、保留大小写、单 HTML 视为单条目树）。命中已存在课件的 `content_sha256` 且未显式 `allowDuplicate: true` 时，**在落盘前**返回：
 
@@ -651,7 +651,7 @@ HTTP 409
 
 ### 11.2 `POST /api/courseware/confirm` — 登记课件
 
-**角色**：教师/管理员。**Body**：`{ uuid, name, entry }`。转发 `courseware.confirm` 命令，写入 `courseware` 表行；响应包含 `protocol`。
+**角色**：教师/管理员。**Body**：`{ uuid, name, entry, policy?, confirmEscalation? }`。转发 `courseware.confirm` 命令，写入 `courseware` 表行；响应包含 `protocol`。`policy` 为可选的导入期策略（ZIP 多入口时随上传请求带下来，见 §11.12）。
 
 ### 11.3 `GET /api/courseware` — 课件列表
 
@@ -795,3 +795,38 @@ HTTP 409
 实现：校验与写库在 `packages/plugins/courseware-policy-batch.ts`，命令与 inputSchema 由 `packages/plugins/builtin.ts` 注册，路由在 `server/routes/courseware.ts`。
 
 **为什么不用 `isHighRisk`**：内核的 `isHighRisk` 对 administrator 是直接放行（只对非管理员排队等人工审批），标了在当前权限模型下不产生任何拦截，只会制造「有审批闸」的错觉。真正的约束点是 administrator 路由 + `lesson:write` capability + 上述事件审计，外加 `network-https` 的 `confirmEscalation` 硬校验。
+
+### 11.12 导入期课件策略（Issue IL0P8S）
+
+教师在「导入互动课件」时可以直接设置一次课件策略，选择结果**随课件创建立即生效**（方案 A：上传者本人设置，管理员事后仍可在系统设置 → 课件策略里改回）。策略语义与 §11.11 的管理页完全一致：自动提交默认 `off`、网络范围默认 `self`。
+
+**请求**（`POST /api/courseware/upload` 与 `POST /api/courseware/confirm` 同形）：
+
+```json
+{
+  "name": "互动课件",
+  "filename": "demo.html",
+  "base64Data": "PGh0bWw+...",
+  "policy": { "autoSubmit": "on", "network": "https" },
+  "confirmEscalation": true
+}
+```
+
+- `policy` 可选。不传 = 沿用系统默认值（自动提交 `off` + 网络 `self`），与既有导入行为完全一致。
+- `policy.autoSubmit` ∈ `on|off`；`policy.network` ∈ `self|https`。值域与写库复用 §11.11 的共享实现（`packages/plugins/courseware-policy-batch.ts` 的 `normalizeCoursewarePolicyPatch` 与 `updateCoursewarePolicies`），**不新增第二套值域或写路径**。
+- `network: "https"` 必须同时传 `confirmEscalation: true`，否则 `400 COURSEWARE_ESCALATION_CONFIRMATION_REQUIRED`（与批量接口同码同口径）。
+- 非法值 `400`（`autoSubmit must be "on" or "off"` / `network must be "self" or "https"`）；`policy` 不是对象时 `400 COURSEWARE_INVALID_POLICY`。
+
+**生效时机**：建行与落策略在**同一个事务**里完成（`packages/plugins/courseware-policy-import.ts` 的 `insertCoursewareWithImportPolicy`），课件一出现就带着策略，不会留下「课件已建、策略未设」的中间态。策略校验发生在**落盘前**，非法入参不会留下孤儿目录。
+
+**响应**：新增 `policy` 字段回显生效策略（`{ autoSubmit, network }`；未传策略时为 `null`）。
+
+**ZIP 多入口**：`need_select_entry` 时课件行尚未建立，策略随上传请求带下来，由 `POST /api/courseware/confirm` 在建行时落库 —— 教师**不会**被二次询问策略。
+
+**AI 派生版本**：`[自动提交版]` 与源课件继承同一策略。
+
+**权限与审计**：`courseware.upload` / `courseware.confirm` 的 capability 是 `lesson:write`（教师可执行），与「教师本来就能上传任意 HTML」的事实一致；管理员在系统设置里改策略的入口与效果不变（`PATCH /api/courseware/:id/policy`）。
+
+> **旧库降级**：若 `courseware` 表缺少 `auto_submit_policy` / `network_policy` 两列（迁移 086 未跑完的极端场景），导入照常成功，课件沿用默认策略，而不是整体失败。
+
+实现：`packages/plugins/courseware-policy-import.ts`（解析 + 校验 + 事务落库），命令 inputSchema 与 handler 在 `packages/plugins/builtin.ts`，路由透传在 `server/routes/courseware.ts`，前端共用组件在 `src/features/courseware/CoursewarePolicyFields.tsx`（管理页与教师端导入步骤共用同一份选项、默认值与风险提示）。
