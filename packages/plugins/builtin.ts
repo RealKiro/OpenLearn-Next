@@ -50,6 +50,7 @@ import { hashPassword } from '../core/db/index.js';
 // IL00IP：课件元数据统一写入口（原始文件名 / 大小 / 上传者快照）。
 import { actorUserId, insertCoursewareRow, resolveUploaderName } from '../core/db/courseware-meta.js';
 import { COURSEWARE_LIST_LIMIT, listCoursewareRows } from './courseware-list.js';
+import { collectCoursewareUsage, resolveCoursewareUsage } from './courseware-usage.js';
 
 /** 平台原生课件运行时脚本注册表的引用（供 deactivate 声明式回收） */
 let nativeRuntimeScriptRegistry: any = null;
@@ -2465,6 +2466,10 @@ export const BuiltinPlugin = {
             type: 'BOOLEAN',
             description: '返回 total/limit/offset/hasMore 元数据；默认 false，保持裸数组响应',
           },
+          includeUsage: {
+            type: 'BOOLEAN',
+            description: '为每行附加课节引用、历史班级、作答统计与 cleanable 标记（管理页治理用）',
+          },
           query: {
             type: 'STRING',
             description: '按 name / id / uuid 模糊搜索（最多 100 字符）；传入即返回分页元数据',
@@ -2511,8 +2516,20 @@ export const BuiltinPlugin = {
       async execute(command) {
         const payload = command.payload as any;
         const { id } = payload;
-        const courseware = db.prepare('SELECT uuid FROM courseware WHERE id = ?').get(id) as any;
+        const courseware = db.prepare('SELECT uuid FROM courseware WHERE id = ?').get(id) as
+          { uuid: string } | undefined;
         if (courseware) {
+          // IL0AY5 P2：有课节引用或真实作答的课件禁止物理删除，避免课节断链与成绩证据丢失。
+          const usage = resolveCoursewareUsage(collectCoursewareUsage(db), courseware.uuid);
+          if (!usage.cleanable) {
+            const error = new Error(
+              `课件仍被 ${usage.lessonCount} 个课节引用，或存在 ${usage.attemptCount} 次真实作答，不能物理删除；请先解除引用或改为停用。`,
+            ) as Error & { status: number; code: string; usage?: unknown };
+            error.status = 409;
+            error.code = 'COURSEWARE_IN_USE';
+            error.usage = usage;
+            throw error;
+          }
           db.prepare('DELETE FROM courseware WHERE id = ?').run(id);
           const storageDir = path.resolve(resolveDataDir(), 'storage', 'courseware', courseware.uuid);
           if (fs.existsSync(storageDir)) {

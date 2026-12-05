@@ -46,7 +46,17 @@ function isListCall(url: unknown, init?: RequestInit) {
 }
 
 /** 用内存数据模拟服务端列表：按 created_at 倒序，并执行 query / policyFilter / limit / offset。 */
-function mockCoursewareServer(allRows: Array<(typeof rows)[number]> = rows) {
+interface MockUsage {
+  lessonCount: number;
+  classCount: number;
+  attemptCount: number;
+  lastAttemptAt: number | null;
+  cleanable: boolean;
+  lessonRefs?: Array<{ lessonId: string; lessonTitle: string | null; classNames: string[] }>;
+}
+type MockRow = (typeof rows)[number] & { usage?: MockUsage };
+
+function mockCoursewareServer(allRows: MockRow[] = rows) {
   const sorted = [...allRows].sort((a, b) => b.created_at - a.created_at);
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (isListCall(url, init)) {
@@ -73,6 +83,18 @@ function mockCoursewareServer(allRows: Array<(typeof rows)[number]> = rows) {
           hasMore: offset + page.length < matched.length,
         }),
       };
+    }
+    if (init?.method === 'DELETE') {
+      const id = decodeURIComponent(url.split('/')[2] ?? '');
+      const target = allRows.find((row) => row.id === id);
+      if (target?.usage && !target.usage.cleanable) {
+        return {
+          ok: false,
+          status: 409,
+          json: async () => ({ success: false, code: 'COURSEWARE_IN_USE', error: '课件仍被引用或存在作答' }),
+        };
+      }
+      return { ok: true, json: async () => ({ success: true }) };
     }
     return { ok: true, json: async () => ({ success: true }) };
   });
@@ -262,5 +284,69 @@ describe('AdminCoursewarePolicyPanel（服务端分页）', () => {
 
   it('每页条数与服务端单页上限一致', () => {
     expect(COURSEWARE_PAGE_SIZE).toBe(50);
+  });
+
+  it('展示引用/班级/作答统计，有引用的行不提供删除按钮', async () => {
+    const withUsage: MockRow[] = [
+      {
+        ...rows[0],
+        usage: {
+          lessonCount: 2,
+          classCount: 3,
+          attemptCount: 7,
+          lastAttemptAt: 1764833637000,
+          cleanable: false,
+          lessonRefs: [
+            { lessonId: 'les-1', lessonTitle: '二进制入门', classNames: ['高一(1)班'] },
+            { lessonId: 'les-2', lessonTitle: '信息编码', classNames: ['高一(2)班', '高一(3)班'] },
+          ],
+        },
+      },
+      {
+        ...rows[1],
+        usage: {
+          lessonCount: 0,
+          classCount: 0,
+          attemptCount: 0,
+          lastAttemptAt: null,
+          cleanable: true,
+        },
+      },
+    ];
+    mockCoursewareServer(withUsage);
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+    const usedRow = (await findByText('数学闯关.html')).closest('li') as HTMLElement;
+    expect(within(usedRow).getByTestId('courseware-usage-res_math_1').textContent).toContain('课节引用 2');
+    expect(within(usedRow).getByTestId('courseware-usage-res_math_1').textContent).toContain('历史班级 3');
+    expect(within(usedRow).getByTestId('courseware-usage-res_math_1').textContent).toContain('真实作答 7 次');
+    expect(within(usedRow).getByTestId('courseware-usage-res_math_1').textContent).toContain('二进制入门');
+    expect(within(usedRow).queryByRole('button', { name: /删除课件/ })).toBeNull();
+
+    const cleanRow = screen.getAllByText('打字版金山画王.html')[0].closest('li') as HTMLElement;
+    expect(within(cleanRow).getByText('无引用与作答，可清理')).toBeTruthy();
+    expect(within(cleanRow).getByRole('button', { name: /删除课件/ })).toBeTruthy();
+  });
+
+  it('可清理课件确认后调用 DELETE；取消则不发请求', async () => {
+    const cleanRow: MockRow = {
+      ...rows[0],
+      usage: { lessonCount: 0, classCount: 0, attemptCount: 0, lastAttemptAt: null, cleanable: true },
+    };
+    const fetchMock = mockCoursewareServer([cleanRow]);
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<AdminCoursewarePolicyPanel lang="zh" />);
+    const row = (await findByText('数学闯关.html')).closest('li') as HTMLElement;
+    fireEvent.click(within(row).getByRole('button', { name: /删除课件/ }));
+    expect(confirmSpy).toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+
+    confirmSpy.mockReturnValue(true);
+    fireEvent.click(within(row).getByRole('button', { name: /删除课件/ }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([url, init]) => url === '/api/courseware/res_math_1' && init?.method === 'DELETE'),
+      ).toBe(true);
+    });
+    expect(await screen.findByText('已删除：数学闯关.html')).toBeTruthy();
   });
 });

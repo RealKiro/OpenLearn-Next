@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Features
 
+- **课件引用治理与安全删除（Issue IL0AY5 P2）**：新增 `packages/plugins/courseware-usage.ts`，一次性聚合每个课件的课节引用、历史班级与真实作答。引用只认三类可精确解析来源：`learning_surfaces`（`html_courseware` + `source.kind=courseware`，排除已删除）、旧 `html-applet` 白板元素、`lesson_activity_blocks`；班级取 `classroom_sessions` 的历史授课记录。作答以 `learning_surface_attempts` 为权威（排除预览与 guest/teacher 哨兵），仅未关联 Surface 的 legacy `courseware_attempt` 才计入，避免一次作答重复计算；返回 `lessonCount / classCount / attemptCount / lastAttemptAt / cleanable / lessonRefs`。`courseware.list` 新增可选 `includeUsage`，`GET /api/courseware?include=usage` 直接返回；管理页每行展示引用课节与班级、作答次数与最近时间、是否可清理。`courseware.delete` 增加硬保护：`cleanable=false` 时返回 **409 `COURSEWARE_IN_USE`** 且不删行/不删文件，前端只对可清理项显示删除按钮并要求二次确认。课程包不持有可反查的包实体、VFS 未发现课件引用，因此均未纳入引用计数；历史成绩壳 JSON 也不计入课节引用。
+
 - **课件策略行补充辨认信息（Issue IL0BHW / P0-3）**：每条课件策略行在原有名称、`id`、`type` 之外，新增上传者（仅认 `uploader_name`，缺失显示 `-`，不拿 `uploader_id` 冒充姓名）、创建时间（毫秒时间戳按当前语言格式化）与 `uuid`；`original_name` 与课件名不同时才展示，避免重复信息。长文本一律 CSS 单行省略，完整值仍留在 DOM 中可选中复制；保存按钮不参与收缩，窄屏下一列排布、不产生横向溢出。仅展示 `courseware.list` 已返回的字段，不改接口、不新增数据库字段、不做引用与重复分析。
 
 - **课件策略页改为服务端搜索、策略筛选与分页（Issue IL0AY5 P1）**：`courseware.list` 新增可选 `query` / `policyFilter` / `limit` / `offset`，任一出现即返回分页信封 `{ data, total, limit, offset, hasMore }`；`total` 为筛选后总数，`hasMore = offset + data.length < total`。关键词按 `name` / `id` / `uuid` 模糊匹配（大小写不敏感、`%`/`_` 按字面转义、最长 100 字符），策略筛选支持 `all` / `autoSubmitOn` / `networkHttps` / `nonDefault`，非法值返回 400；`limit` 上限 500、负偏移归零。排序补 `id DESC` 作为次序键，避免 `created_at` 相同的行在翻页时重复或漏出。`GET /api/courseware` 透传同名 query 参数。

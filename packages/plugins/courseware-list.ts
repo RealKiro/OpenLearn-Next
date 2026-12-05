@@ -8,6 +8,7 @@
 import path from 'node:path';
 import { resolveProtocolForStorageDir } from '../courseware-adapters/node.js';
 import { resolveDataDir } from '../core/db/backup-paths.js';
+import { collectCoursewareUsage, resolveCoursewareUsage, type CoursewareUsage } from './courseware-usage.js';
 
 export const COURSEWARE_LIST_LIMIT = 500;
 
@@ -27,11 +28,15 @@ export interface CoursewareListRow {
   created_at?: number;
   auto_submit_policy?: string;
   network_policy?: string;
+  /** 仅 `includeUsage=true` 时返回：课节引用、历史班级、作答统计与可清理标记。 */
+  usage?: CoursewareUsage;
   [key: string]: unknown;
 }
 
 export interface CoursewareListPayload {
   includeTotal?: boolean;
+  /** 管理页治理视图：为每行附加 usage（一次性扫描，仅在显式请求时做）。 */
+  includeUsage?: boolean;
   /** 按 name / id / uuid 模糊匹配（大小写不敏感，最多 100 字符）。 */
   query?: string;
   policyFilter?: CoursewarePolicyFilter;
@@ -129,6 +134,11 @@ export function listCoursewareRows(db: CoursewareListDb, payload?: unknown): Cou
     .all(...normalized.whereParams, normalized.limit, normalized.offset) as CoursewareListRow[];
 
   const dataDir = resolveDataDir();
+  const includeUsage = Boolean(
+    payload && typeof payload === 'object' && (payload as CoursewareListPayload).includeUsage === true,
+  );
+  // 引用与作答是全量扫描：只在管理页显式请求时做，且一次扫描供整页复用。
+  const usageByUuid = includeUsage ? collectCoursewareUsage(db) : null;
   const data = rows.map((row) => {
     let protocol: string;
     try {
@@ -136,7 +146,11 @@ export function listCoursewareRows(db: CoursewareListDb, payload?: unknown): Cou
     } catch {
       protocol = 'html';
     }
-    return { ...row, protocol };
+    return {
+      ...row,
+      protocol,
+      ...(usageByUuid ? { usage: resolveCoursewareUsage(usageByUuid, row.uuid) } : {}),
+    };
   });
 
   if (!includeMeta) return data;

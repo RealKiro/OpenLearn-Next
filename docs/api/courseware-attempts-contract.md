@@ -651,12 +651,19 @@ socket.on('courseware-attempt-updated', async (payload) => {
 - `?limit=<n>`：单页条数，默认 500，上限 500（超过自动收敛）。
 - `?offset=<n>`：偏移，默认 0，负数按 0 处理。
 - `?include=total`：无其他参数时也返回信封（`total` / `limit` / `offset` / `hasMore`），供管理页显示总数（IL0BHV）。
+- `?include=usage`：返回分页信封，且每行附加 `usage`（IL0AY5 P2）：
+  - `lessonCount` / `classCount`：课节引用数与跨课节去重的历史班级数；引用只统计 `learning_surfaces`（`rendererId=html_courseware`、`source.kind=courseware`、排除 `deleted_at`）、旧 `html-applet` 白板元素、`lesson_activity_blocks` 三类；班级来自 `classroom_sessions` 的历史 `class_id`。
+  - `attemptCount` / `lastAttemptAt`：真实学生作答次数与最近时间（毫秒）。`learning_surface_attempts` 为权威，`is_preview=0` 且排除 guest/teacher 哨兵；仅未关联 Surface 的 legacy `courseware_attempt` 才计入，避免一次作答重复计算。
+  - `cleanable`：`lessonCount === 0 && attemptCount === 0`，仅此时允许物理删除。
+  - `lessonRefs`：最多返回全部引用课节的 `{ lessonId, lessonTitle, classIds, classNames }`（前端展示前再截取前 5 条）。
 
-`total` 是**筛选后**总数，`hasMore = offset + data.length < total`。参数归一与 SQL 拼装在 `packages/plugins/courseware-list.ts` 的 `normalizeCoursewareListQuery`，由 `packages/plugins/builtin.ts` 注册的 `courseware.list` handler 调用。管理页「课件策略」以 `limit=50` 做服务端分页（IL0AY5 P1）；`page` / `pageSize` 这两个参数名仍不支持。
+`total` 是**筛选后**总数，`hasMore = offset + data.length < total`。参数归一与 SQL 拼装在 `packages/plugins/courseware-list.ts` 的 `normalizeCoursewareListQuery`，使用统计在 `packages/plugins/courseware-usage.ts`，由 `packages/plugins/builtin.ts` 注册的 `courseware.list` handler 调用。管理页「课件策略」以 `limit=50` 做服务端分页；`page` / `pageSize` 这两个参数名仍不支持。
 
 ### 11.4 `DELETE /api/courseware/:id` — 删除课件
 
 **角色**：教师/管理员（命令侧要求 `lesson:write`）。副作用（`courseware.delete` handler）：删 `courseware` 行 → 递归删除 `storage/courseware/<uuid>/` 目录 → 发布内核事件 `courseware.deleted`。响应 `{ success: true }`。课件不存在也返回 `success: true`（幂等）。
+
+**引用与作答保护（IL0AY5 P2）**：删除前用 `collectCoursewareUsage` 复核；若 `lessonCount > 0` 或 `attemptCount > 0`，返回 **409** 与 `code=COURSEWARE_IN_USE`，响应同时带 `usage`，不删行、不删文件。只有 `cleanable=true`（无三类课节引用且无真实作答）才允许物理删除；前端对不可清理资源不展示删除按钮，对可清理资源仍需二次确认。解除引用或历史数据归档需另行设计，本端点不提供强制删除开关。
 
 ### 11.5 `POST /api/courseware/attempts/:attemptId/adopt` — 归属认领
 

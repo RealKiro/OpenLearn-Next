@@ -591,5 +591,30 @@ describe('Golden Journey 4: Courseware Sandbox & Bridge SDK Lifecycle', () => {
       // 学生无权 promote 成绩为作业成绩，必须是 teacher 或 administrator
       expect([401, 403]).toContain(res.status);
     });
+
+    it('5.6 include=usage 返回答作统计；有作答的课件 DELETE 被 409 硬拦截', async () => {
+      const usageRes = await fetch(
+        `${baseUrl}/api/courseware?include=usage&query=${encodeURIComponent('牛顿第二定律')}&limit=50`,
+        { headers: teacherCookie },
+      );
+      expect(usageRes.status).toBe(200);
+      const usageBody = (await usageRes.json()) as {
+        data: Array<{ uuid: string; usage: { attemptCount: number; cleanable: boolean; lessonCount: number } }>;
+      };
+      const target = usageBody.data.find((item) => item.uuid === createdCoursewareUuid);
+      expect(target?.usage.attemptCount).toBeGreaterThanOrEqual(1);
+      expect(target?.usage.cleanable).toBe(false);
+
+      const deleteRes = await fetch(`${baseUrl}/api/courseware/${createdCoursewareId}`, {
+        method: 'DELETE',
+        headers: teacherCookie,
+      });
+      expect(deleteRes.status).toBe(409);
+      const deleteBody = (await deleteRes.json()) as { code?: string; error?: string };
+      expect(deleteBody.code).toBe('COURSEWARE_IN_USE');
+      expect(deleteBody.error).toContain('不能物理删除');
+      const stillExists = kernelContainer.db.prepare('SELECT 1 FROM courseware WHERE id = ?').get(createdCoursewareId);
+      expect(stillExists).toBeDefined();
+    });
   });
 });
